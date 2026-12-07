@@ -23,6 +23,10 @@ on:
           - enterprise
         default: ad-hoc
 
+concurrency:
+  group: ios-package-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -186,7 +190,7 @@ jobs:
 
   signing_preflight:
     name: Check optional signing configuration
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       signing_enabled: ${{ steps.check.outputs.signing_enabled }}
