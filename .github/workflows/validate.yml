@@ -1,0 +1,56 @@
+name: Validate
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  static-check:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse Swift sources
+        run: |
+          set -euo pipefail
+          swift_files=$(git ls-files 'MagpieApp/UI/*.swift' 'MagpieShare/*.swift')
+          test -n "$swift_files"
+          swiftc -parse $swift_files
+      - name: Validate project and property lists
+        run: |
+          python3 - <<'PY'
+          import plistlib
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          root = pathlib.Path('.')
+          plist_paths = [
+              root / 'MagpieApp/Info.plist',
+              root / 'MagpieApp/MagpieApp.entitlements',
+              root / 'MagpieShare/Info.plist',
+              root / 'MagpieShare/MagpieShare.entitlements',
+          ]
+          for path in plist_paths:
+              ET.parse(path)
+              with path.open('rb') as stream:
+                  value = plistlib.load(stream)
+              assert isinstance(value, dict), path
+
+          app = plistlib.load((root / 'MagpieApp/Info.plist').open('rb'))
+          schemes = [scheme for item in app['CFBundleURLTypes'] for scheme in item['CFBundleURLSchemes']]
+          assert 'magpie' in schemes
+
+          project = (root / 'project.yml').read_text()
+          assert '\t' not in project
+          assert all((len(line) - len(line.lstrip(' '))) % 2 == 0 for line in project.splitlines())
+          for required in (
+              'path: MagpieApp/UI',
+              'path: MagpieApp/Core',
+              'target: MagpieShare',
+              'embed: true',
+              'path: MagpieApp/Info.plist',
+              'path: MagpieApp/MagpieApp.entitlements',
+              'path: MagpieShare/Info.plist',
+              'path: MagpieShare/MagpieShare.entitlements',
+          ):
+              assert required in project, required
+          PY

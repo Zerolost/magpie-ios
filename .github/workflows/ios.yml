@@ -1,0 +1,490 @@
+name: iOS Package
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Build and export a signed IPA when all signing secrets exist
+        required: false
+        type: boolean
+        default: false
+      export_method:
+        description: Export method for the signed IPA
+        required: false
+        type: choice
+        options:
+          - ad-hoc
+          - app-store
+          - development
+          - enterprise
+        default: ad-hoc
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: Magpie
+  PROJECT_FILE: Magpie.xcodeproj
+  SCHEME: Magpie
+  CONFIGURATION: Release
+
+jobs:
+  unsigned:
+    name: Unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Initialize build directories
+        run: mkdir -p build/logs
+
+      - name: Select available Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          selected=""
+          for developer_dir in \
+            /Applications/Xcode_16.4.app/Contents/Developer \
+            /Applications/Xcode_16.3.app/Contents/Developer \
+            /Applications/Xcode_16.2.app/Contents/Developer \
+            /Applications/Xcode_16.1.app/Contents/Developer \
+            /Applications/Xcode.app/Contents/Developer
+          do
+            if [ -d "$developer_dir" ]; then
+              selected="$developer_dir"
+              break
+            fi
+          done
+          test -n "$selected"
+          sudo xcode-select --switch "$selected"
+          xcode-select -p
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Validate source configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          plutil -lint MagpieApp/Info.plist
+          plutil -lint MagpieApp/MagpieApp.entitlements
+          plutil -lint MagpieShare/Info.plist
+          plutil -lint MagpieShare/MagpieShare.entitlements
+          python3 - <<'PY'
+          from pathlib import Path
+          import plistlib
+          import xml.etree.ElementTree as ET
+
+          root = Path('.')
+          plist_paths = [
+              root / 'MagpieApp/Info.plist',
+              root / 'MagpieApp/MagpieApp.entitlements',
+              root / 'MagpieShare/Info.plist',
+              root / 'MagpieShare/MagpieShare.entitlements',
+          ]
+          for path in plist_paths:
+              ET.parse(path)
+              with path.open('rb') as stream:
+                  assert isinstance(plistlib.load(stream), dict), path
+          project = (root / 'project.yml').read_text()
+          required = (
+              'name: Magpie',
+              'target: MagpieShare',
+              'embed: true',
+              'path: MagpieApp/WebConsole',
+              'type: folder',
+              'path: MagpieApp/Info.plist',
+              'path: MagpieApp/MagpieApp.entitlements',
+              'path: MagpieShare/Info.plist',
+              'path: MagpieShare/MagpieShare.entitlements',
+              'schemes:\n  Magpie:',
+          )
+          assert '\t' not in project
+          for value in required:
+              assert value in project, value
+          assert (root / 'MagpieApp/UI').is_dir()
+          assert (root / 'MagpieApp/Core').is_dir()
+          assert (root / 'MagpieShare').is_dir()
+          app = plistlib.load((root / 'MagpieApp/Info.plist').open('rb'))
+          schemes = [scheme for item in app['CFBundleURLTypes'] for scheme in item['CFBundleURLSchemes']]
+          assert 'magpie' in schemes
+          PY
+
+      - name: Generate Xcode project
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodegen generate --spec project.yml | tee build/logs/xcodegen.log
+          test -d "$PROJECT_FILE"
+
+      - name: Validate generated scheme and targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -list -project "$PROJECT_FILE" | tee build/logs/xcodebuild-list.log
+          xcodebuild -showBuildSettings -project "$PROJECT_FILE" -scheme "$SCHEME" -configuration "$CONFIGURATION" | tee build/logs/xcodebuild-settings.log
+
+      - name: Archive without code signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project "$PROJECT_FILE" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIGURATION" \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$GITHUB_WORKSPACE/build/Magpie-unsigned.xcarchive" \
+            -derivedDataPath "$GITHUB_WORKSPACE/build/DerivedData-unsigned" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=- \
+            | tee build/logs/xcodebuild-archive-unsigned.log
+
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          app_path="$GITHUB_WORKSPACE/build/Magpie-unsigned.xcarchive/Products/Applications/Magpie.app"
+          test -d "$app_path"
+          test -d "$app_path/PlugIns/MagpieShare.appex"
+          rm -rf build/unsigned-payload build/Magpie-unsigned.ipa
+          mkdir -p build/unsigned-payload/Payload
+          ditto "$app_path" build/unsigned-payload/Payload/Magpie.app
+          (cd build/unsigned-payload && /usr/bin/zip -qry ../Magpie-unsigned.ipa Payload)
+          python3 - "build/Magpie-unsigned.ipa" <<'PY'
+          from pathlib import Path
+          import sys
+          import zipfile
+
+          ipa = Path(sys.argv[1])
+          with zipfile.ZipFile(ipa) as archive:
+              names = set(archive.namelist())
+          assert any(name.startswith('Payload/Magpie.app/') for name in names)
+          assert 'Payload/Magpie.app/PlugIns/MagpieShare.appex/Info.plist' in names
+          PY
+
+      - name: Upload unsigned IPA, archive, and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: magpie-ios-unsigned
+          if-no-files-found: warn
+          compression-level: 0
+          path: |
+            build/Magpie-unsigned.ipa
+            build/Magpie-unsigned.xcarchive
+            build/logs
+
+  signing_preflight:
+    name: Check optional signing configuration
+    runs-on: macos-15
+    timeout-minutes: 5
+    outputs:
+      signing_enabled: ${{ steps.check.outputs.signing_enabled }}
+    steps:
+      - name: Check signing request and required secrets
+        id: check
+        shell: bash
+        env:
+          SIGN_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.sign == true }}
+          IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_APP_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_APP_PROVISIONING_PROFILE_BASE64 }}
+          IOS_SHARE_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_SHARE_PROVISIONING_PROFILE_BASE64 }}
+          IOS_KEYCHAIN_PASSWORD: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          signing_enabled=false
+          if [ "$SIGN_REQUESTED" = "true" ]; then
+            signing_enabled=true
+            required_vars=(
+              IOS_CERTIFICATE_BASE64
+              IOS_CERTIFICATE_PASSWORD
+              IOS_APP_PROVISIONING_PROFILE_BASE64
+              IOS_SHARE_PROVISIONING_PROFILE_BASE64
+              IOS_KEYCHAIN_PASSWORD
+              IOS_TEAM_ID
+            )
+            for required_var in "${required_vars[@]}"; do
+              if [ -z "${!required_var:-}" ]; then
+                signing_enabled=false
+              fi
+            done
+          fi
+          echo "signing_enabled=$signing_enabled" >> "$GITHUB_OUTPUT"
+
+  signed:
+    name: Signed IPA
+    needs: signing_preflight
+    if: ${{ needs.signing_preflight.outputs.signing_enabled == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      EXPORT_METHOD: ${{ inputs.export_method || 'ad-hoc' }}
+      IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+      IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+      IOS_APP_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_APP_PROVISIONING_PROFILE_BASE64 }}
+      IOS_SHARE_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_SHARE_PROVISIONING_PROFILE_BASE64 }}
+      IOS_KEYCHAIN_PASSWORD: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
+      IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Initialize build directories
+        run: mkdir -p build/logs
+
+      - name: Select available Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          selected=""
+          for developer_dir in \
+            /Applications/Xcode_16.4.app/Contents/Developer \
+            /Applications/Xcode_16.3.app/Contents/Developer \
+            /Applications/Xcode_16.2.app/Contents/Developer \
+            /Applications/Xcode_16.1.app/Contents/Developer \
+            /Applications/Xcode.app/Contents/Developer
+          do
+            if [ -d "$developer_dir" ]; then
+              selected="$developer_dir"
+              break
+            fi
+          done
+          test -n "$selected"
+          sudo xcode-select --switch "$selected"
+          xcode-select -p
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Validate source configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          plutil -lint MagpieApp/Info.plist
+          plutil -lint MagpieApp/MagpieApp.entitlements
+          plutil -lint MagpieShare/Info.plist
+          plutil -lint MagpieShare/MagpieShare.entitlements
+          python3 - <<'PY'
+          from pathlib import Path
+          import plistlib
+          import xml.etree.ElementTree as ET
+
+          root = Path('.')
+          plist_paths = [
+              root / 'MagpieApp/Info.plist',
+              root / 'MagpieApp/MagpieApp.entitlements',
+              root / 'MagpieShare/Info.plist',
+              root / 'MagpieShare/MagpieShare.entitlements',
+          ]
+          for path in plist_paths:
+              ET.parse(path)
+              with path.open('rb') as stream:
+                  assert isinstance(plistlib.load(stream), dict), path
+          project = (root / 'project.yml').read_text()
+          required = (
+              'name: Magpie',
+              'target: MagpieShare',
+              'embed: true',
+              'path: MagpieApp/WebConsole',
+              'type: folder',
+              'path: MagpieApp/Info.plist',
+              'path: MagpieApp/MagpieApp.entitlements',
+              'path: MagpieShare/Info.plist',
+              'path: MagpieShare/MagpieShare.entitlements',
+              'schemes:\n  Magpie:',
+          )
+          assert '\t' not in project
+          for value in required:
+              assert value in project, value
+          assert (root / 'MagpieApp/UI').is_dir()
+          assert (root / 'MagpieApp/Core').is_dir()
+          assert (root / 'MagpieShare').is_dir()
+          PY
+
+      - name: Prepare signing certificate and profiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$IOS_TEAM_ID" in
+            ""|*[!A-Za-z0-9]*) exit 1 ;;
+          esac
+          certificate_path="$RUNNER_TEMP/magpie-signing.p12"
+          app_profile_path="$RUNNER_TEMP/magpie-app.mobileprovision"
+          share_profile_path="$RUNNER_TEMP/magpie-share.mobileprovision"
+          app_profile_plist="$RUNNER_TEMP/magpie-app-profile.plist"
+          share_profile_plist="$RUNNER_TEMP/magpie-share-profile.plist"
+          keychain_path="$RUNNER_TEMP/magpie-signing.keychain-db"
+          printf '%s' "$IOS_CERTIFICATE_BASE64" | /usr/bin/base64 -D > "$certificate_path"
+          printf '%s' "$IOS_APP_PROVISIONING_PROFILE_BASE64" | /usr/bin/base64 -D > "$app_profile_path"
+          printf '%s' "$IOS_SHARE_PROVISIONING_PROFILE_BASE64" | /usr/bin/base64 -D > "$share_profile_path"
+          security cms -D -i "$app_profile_path" > "$app_profile_plist"
+          security cms -D -i "$share_profile_path" > "$share_profile_plist"
+          app_profile_uuid=$(/usr/bin/plutil -extract UUID raw -o - "$app_profile_plist")
+          share_profile_uuid=$(/usr/bin/plutil -extract UUID raw -o - "$share_profile_plist")
+          case "$app_profile_uuid" in
+            ????????-????-????-????-????????????) ;;
+            *) exit 1 ;;
+          esac
+          case "$share_profile_uuid" in
+            ????????-????-????-????-????????????) ;;
+            *) exit 1 ;;
+          esac
+          profiles_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$profiles_dir"
+          cp "$app_profile_path" "$profiles_dir/$app_profile_uuid.mobileprovision"
+          cp "$share_profile_path" "$profiles_dir/$share_profile_uuid.mobileprovision"
+          security create-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$keychain_path"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$keychain_path"
+          security import "$certificate_path" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain_path"
+          security list-keychains -d user -s "$keychain_path" login.keychain-db
+          security default-keychain -s "$keychain_path"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$IOS_KEYCHAIN_PASSWORD" "$keychain_path"
+          printf 'APP_PROFILE_UUID=%s\n' "$app_profile_uuid" >> "$GITHUB_ENV"
+          printf 'SHARE_PROFILE_UUID=%s\n' "$share_profile_uuid" >> "$GITHUB_ENV"
+          printf 'SIGNING_KEYCHAIN_PATH=%s\n' "$keychain_path" >> "$GITHUB_ENV"
+
+      - name: Generate signing project
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$GITHUB_WORKSPACE/project-signing.yml" "$IOS_TEAM_ID" "$APP_PROFILE_UUID" "$SHARE_PROFILE_UUID" <<'PY'
+          from pathlib import Path
+          import sys
+
+          source = Path('project.yml').read_text()
+          destination = Path(sys.argv[1])
+          team = sys.argv[2]
+          app_profile = sys.argv[3]
+          share_profile = sys.argv[4]
+          app_old = '        CODE_SIGN_STYLE: Automatic\n    dependencies:'
+          app_new = f'        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: "Apple Distribution"\n        DEVELOPMENT_TEAM: "{team}"\n        PROVISIONING_PROFILE_SPECIFIER: "{app_profile}"\n    dependencies:'
+          share_old = '        CODE_SIGN_STYLE: Automatic\nschemes:'
+          share_new = f'        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: "Apple Distribution"\n        DEVELOPMENT_TEAM: "{team}"\n        PROVISIONING_PROFILE_SPECIFIER: "{share_profile}"\nschemes:'
+          assert source.count(app_old) == 1
+          assert source.count(share_old) == 1
+          destination.write_text(source.replace(app_old, app_new).replace(share_old, share_new))
+          PY
+          xcodegen generate --spec "$GITHUB_WORKSPACE/project-signing.yml" | tee build/logs/xcodegen-signing.log
+          test -d "$PROJECT_FILE"
+
+      - name: Validate generated signed scheme and targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -list -project "$PROJECT_FILE" | tee build/logs/xcodebuild-list-signing.log
+          xcodebuild -showBuildSettings -project "$PROJECT_FILE" -scheme "$SCHEME" -configuration "$CONFIGURATION" | tee build/logs/xcodebuild-settings-signing.log
+
+      - name: Archive with configured signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project "$PROJECT_FILE" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIGURATION" \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$GITHUB_WORKSPACE/build/Magpie-signed.xcarchive" \
+            -derivedDataPath "$GITHUB_WORKSPACE/build/DerivedData-signed" \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=YES \
+            | tee build/logs/xcodebuild-archive-signed.log
+
+      - name: Export signed IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$EXPORT_METHOD" in
+            ad-hoc|app-store|development|enterprise) ;;
+            *) exit 1 ;;
+          esac
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>method</key>
+              <string>$EXPORT_METHOD</string>
+              <key>signingStyle</key>
+              <string>manual</string>
+              <key>teamID</key>
+              <string>$IOS_TEAM_ID</string>
+              <key>provisioningProfiles</key>
+              <dict>
+                  <key>com.magpie.client</key>
+                  <string>$APP_PROFILE_UUID</string>
+                  <key>com.magpie.client.share</key>
+                  <string>$SHARE_PROFILE_UUID</string>
+              </dict>
+          </dict>
+          </plist>
+          PLIST
+          plutil -lint "$RUNNER_TEMP/ExportOptions.plist"
+          rm -rf build/export build/Magpie-signed.ipa
+          xcodebuild -exportArchive \
+            -archivePath "$GITHUB_WORKSPACE/build/Magpie-signed.xcarchive" \
+            -exportPath "$GITHUB_WORKSPACE/build/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            | tee build/logs/xcodebuild-export-signed.log
+          signed_ipa=$(python3 - "$GITHUB_WORKSPACE/build/export" <<'PY'
+          from pathlib import Path
+          import sys
+
+          paths = sorted(Path(sys.argv[1]).glob('*.ipa'))
+          if len(paths) != 1:
+              raise SystemExit(1)
+          print(paths[0])
+          PY
+          )
+          ditto "$signed_ipa" build/Magpie-signed.ipa
+          signed_ipa_contents=$(mktemp -d)
+          trap 'rm -rf "$signed_ipa_contents"' EXIT
+          unzip -q build/Magpie-signed.ipa -d "$signed_ipa_contents"
+          test -d "$signed_ipa_contents/Payload/Magpie.app/PlugIns/MagpieShare.appex"
+          python3 - "build/Magpie-signed.ipa" <<'PY'
+          from pathlib import Path
+          import sys
+          import zipfile
+
+          ipa = Path(sys.argv[1])
+          with zipfile.ZipFile(ipa) as archive:
+              names = set(archive.namelist())
+          assert 'Payload/Magpie.app/PlugIns/MagpieShare.appex/Info.plist' in names
+          PY
+
+      - name: Upload signed IPA, archive, and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: magpie-ios-signed
+          if-no-files-found: warn
+          compression-level: 0
+          path: |
+            build/Magpie-signed.ipa
+            build/Magpie-signed.xcarchive
+            build/logs
+
+      - name: Clean up signing keychain
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          if [ -n "${SIGNING_KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$SIGNING_KEYCHAIN_PATH" >/dev/null 2>&1
+          fi
+          rm -f "$RUNNER_TEMP/magpie-signing.p12" "$RUNNER_TEMP/magpie-app.mobileprovision" "$RUNNER_TEMP/magpie-share.mobileprovision" "$RUNNER_TEMP/magpie-app-profile.plist" "$RUNNER_TEMP/magpie-share-profile.plist" "$RUNNER_TEMP/ExportOptions.plist" "$GITHUB_WORKSPACE/project-signing.yml"

@@ -1,0 +1,64 @@
+name: Magpie
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+settings:
+  base:
+    SWIFT_VERSION: 5.9
+    IPHONEOS_DEPLOYMENT_TARGET: 17.0
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SWIFT_EMIT_LOC_STRINGS: YES
+configs:
+  Debug: debug
+  Release: release
+targets:
+  Magpie:
+    type: application
+    platform: iOS
+    sources:
+      - path: MagpieApp/UI
+      - path: MagpieApp/Core
+    resources:
+      - path: MagpieApp/WebConsole
+        type: folder
+    info:
+      path: MagpieApp/Info.plist
+    entitlements:
+      path: MagpieApp/MagpieApp.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.magpie.client
+        PRODUCT_NAME: Magpie
+        INFOPLIST_FILE: MagpieApp/Info.plist
+        CODE_SIGN_STYLE: Automatic
+    dependencies:
+      - target: MagpieShare
+        embed: true
+  MagpieShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: MagpieShare
+    info:
+      path: MagpieShare/Info.plist
+    entitlements:
+      path: MagpieShare/MagpieShare.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.magpie.client.share
+        PRODUCT_NAME: MagpieShare
+        INFOPLIST_FILE: MagpieShare/Info.plist
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_STYLE: Automatic
+schemes:
+  Magpie:
+    build:
+      targets:
+        Magpie: all
+        MagpieShare: all
+    run:
+      config: Debug
+    archive:
+      config: Release

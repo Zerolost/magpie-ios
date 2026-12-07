@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Magpie Console</title>
+<link rel="stylesheet" href="console.css">
+</head>
+<body>
+<main class="shell">
+<header class="hero">
+<div>
+<p class="eyebrow">MAGPIE GATEWAY</p>
+<h1>Web Console</h1>
+<p class="subtitle">Inspect runtime state and route traffic from one place.</p>
+</div>
+<div id="statusPill" class="pill stopped"><span class="dot"></span><span>Stopped</span></div>
+</header>
+<section class="actions glass">
+<button id="toggleButton" class="primary">Start runtime</button>
+<button id="exportButton">Export JSON</button>
+<label class="file-button">Import JSON<input id="importInput" type="file" accept="application/json,.json"></label>
+</section>
+<section class="grid">
+<article class="glass card"><div class="card-heading"><h2>Providers</h2><span id="providerCount">0</span></div><div id="providers" class="rows"></div></article>
+<article class="glass card"><div class="card-heading"><h2>Routes</h2><span id="routeCount">0</span></div><div id="routes" class="rows"></div></article>
+</section>
+<section class="glass card"><div class="card-heading"><h2>Recent requests</h2><span id="logCount">0</span></div><div id="logs" class="rows"></div></section>
+<p id="message" class="message" aria-live="polite"></p>
+</main>
+<script src="console.js"></script>
+</body>
+</html>
