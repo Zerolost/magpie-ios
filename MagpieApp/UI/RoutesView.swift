@@ -57,7 +57,7 @@ struct RouteRow: View {
     var body: some View {
         HStack(spacing: 14) {
             Image(systemName: "arrow.triangle.branch")
-                .foregroundStyle(route.enabled ? .tint : .secondary)
+                .foregroundStyle(route.enabled ? Color.accentColor : Color.secondary)
                 .frame(width: 36, height: 36)
                 .background((route.enabled ? Color.accentColor : Color.secondary).opacity(0.13), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
@@ -72,7 +72,7 @@ struct RouteRow: View {
             }
             Spacer()
             Image(systemName: route.enabled ? "checkmark.circle.fill" : "pause.circle")
-                .foregroundStyle(route.enabled ? .green : .secondary)
+                .foregroundStyle(route.enabled ? Color.green : Color.secondary)
         }
         .padding(.vertical, 7)
     }

@@ -39,6 +39,20 @@ private final class CompletionBox: @unchecked Sendable {
     }
 }
 
+private enum HTTPServerError: Error, LocalizedError, Sendable {
+    case invalidPort(UInt16)
+    case listenerPortUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidPort(let port):
+            return "HTTP server port \(port) is invalid; expected a value from 1 to 65535."
+        case .listenerPortUnavailable:
+            return "HTTP server became ready without reporting a listening port."
+        }
+    }
+}
+
 public final class HTTPServer: @unchecked Sendable {
     public typealias LogHandler = (String, String, Int, TimeInterval, String?) -> Void
     public private(set) var port: UInt16 = 0
@@ -65,19 +79,27 @@ public final class HTTPServer: @unchecked Sendable {
             guard let self = self else { completionBox.call(nil); return }
             guard !self.isRunning else { completionBox.call(nil); return }
             do {
-                let listener = try NWListener(using: .tcp, on: NWEndpoint.Port(rawValue: port))
+                guard let endpointPort = NWEndpoint.Port(rawValue: port) else {
+                    completionBox.call(HTTPServerError.invalidPort(port))
+                    return
+                }
+                let listener = try NWListener(using: .tcp, on: endpointPort)
                 self.listener = listener
-                listener.stateUpdateHandler = { [weak self, completionBox] state in
+                listener.stateUpdateHandler = { [weak self, completionBox, listener] state in
                     guard let self else { return }
                     self.queue.async { [weak self, completionBox, listener, state] in
                         guard let self else { return }
                         switch state {
                         case .ready:
-                            if let actual = listener.port?.rawValue {
-                                self.port = actual
-                                self.isRunning = true
-                                completionBox.call(nil)
+                            guard let actual = listener.port?.rawValue else {
+                                self.isRunning = false
+                                completionBox.call(HTTPServerError.listenerPortUnavailable)
+                                listener.cancel()
+                                return
                             }
+                            self.port = actual
+                            self.isRunning = true
+                            completionBox.call(nil)
                         case .failed(let error):
                             self.isRunning = false
                             completionBox.call(error)
@@ -88,7 +110,9 @@ public final class HTTPServer: @unchecked Sendable {
                         }
                     }
                 }
-                listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+                listener.newConnectionHandler = { [weak self] connection in
+                    self?.accept(connection)
+                }
                 listener.start(queue: self.queue)
             } catch {
                 completionBox.call(error)

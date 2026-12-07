@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import WebKit
 
+@MainActor
 struct WebConsoleView: UIViewControllerRepresentable {
     @ObservedObject var runtime: MagpieAppModel
 
@@ -20,6 +21,7 @@ struct WebConsoleView: UIViewControllerRepresentable {
         controller.pushSnapshot()
     }
 
+    @MainActor
     final class Coordinator: NSObject, WebConsoleViewControllerDelegate {
         private let runtime: MagpieAppModel
 
@@ -42,6 +44,7 @@ struct WebConsoleView: UIViewControllerRepresentable {
     }
 }
 
+@MainActor
 protocol WebConsoleViewControllerDelegate: AnyObject {
     func webConsoleDidRequestToggle()
     func webConsoleDidRequestExport() -> String?

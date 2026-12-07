@@ -42,7 +42,7 @@ struct DashboardView: View {
             HStack(spacing: 16) {
                 Image(systemName: runtime.isRunning ? "bolt.fill" : "pause.fill")
                     .font(.title2)
-                    .foregroundStyle(runtime.isRunning ? .green : .secondary)
+                    .foregroundStyle(runtime.isRunning ? Color.green : Color.secondary)
                     .frame(width: 48, height: 48)
                     .background((runtime.isRunning ? Color.green : Color.secondary).opacity(0.15), in: Circle())
                 VStack(alignment: .leading, spacing: 4) {
@@ -113,7 +113,7 @@ struct LogRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: log.level == .error ? "xmark.octagon.fill" : "checkmark.circle.fill")
-                .foregroundStyle(log.level == .error ? .red : .green)
+                .foregroundStyle(log.level == .error ? Color.red : Color.green)
             VStack(alignment: .leading, spacing: 3) {
                 Text("\(log.method) \(log.path)")
                     .font(.subheadline.weight(.semibold))

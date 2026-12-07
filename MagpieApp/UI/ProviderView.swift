@@ -45,7 +45,7 @@ struct ProviderView: View {
     private func providerRow(_ provider: Provider) -> some View {
         HStack(spacing: 14) {
             Image(systemName: "server.rack")
-                .foregroundStyle(provider.enabled ? .tint : .secondary)
+                .foregroundStyle(provider.enabled ? Color.accentColor : Color.secondary)
                 .frame(width: 36, height: 36)
                 .background((provider.enabled ? Color.accentColor : Color.secondary).opacity(0.13), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
@@ -59,7 +59,7 @@ struct ProviderView: View {
             Spacer()
             Text(provider.enabled ? "On" : "Off")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(provider.enabled ? .green : .secondary)
+                .foregroundStyle(provider.enabled ? Color.green : Color.secondary)
         }
         .padding(.vertical, 7)
     }
