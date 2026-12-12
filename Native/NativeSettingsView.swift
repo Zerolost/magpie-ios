@@ -10,10 +10,10 @@ struct NativeSettingsScreen: View {
   var body: some View {
     NavigationStack {
       Form {
-        Section("Local Magpie core") {
-          LabeledContent("Status", value: model.localState.title)
+        Section("本地 Magpie 核心") {
+          LabeledContent("状态", value: model.localState.title)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Status")
+            .accessibilityLabel("状态")
             .accessibilityValue(model.localState.title)
             .accessibilityIdentifier("magpie.status")
           if let notice = model.foregroundNotice {
@@ -25,30 +25,30 @@ struct NativeSettingsScreen: View {
             Button(role: .destructive) {
               model.stopLocal()
             } label: {
-              Label("Stop local service", systemImage: "stop.fill")
+              Label("停止本地服务", systemImage: "stop.fill")
             }
           } else if model.localState == .stopped {
             Button {
               showingRestartInfo = true
             } label: {
-              Label("Restart local service", systemImage: "arrow.clockwise")
+              Label("重新启动本地服务", systemImage: "arrow.clockwise")
             }
             .disabled(true)
           } else {
-            Text("If the service failed or was stopped, restart the app before trying again. The Go bridge may support only one start per process.")
+            Text("服务启动失败或停止后，请退出并重新打开 App 再试。本地 Go 核心每个进程只启动一次。")
               .font(.footnote)
               .foregroundStyle(.secondary)
           }
-          Text("iOS may suspend this foreground process after you leave Magpie. The app does not claim that a local gateway remains available in the background.")
+          Text("离开 Magpie 后，iOS 可能会暂停本地进程。本 App 不保证网关在后台仍持续可用。")
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
 
-        Section("Files") {
+        Section("文件") {
           Button {
             showingFileImporter = true
           } label: {
-            Label("Choose a file", systemImage: "doc.badge.plus")
+            Label("选择文件", systemImage: "doc.badge.plus")
           }
           .disabled(model.isUITest)
           if let selected = model.selectedDocumentURL {
@@ -56,34 +56,42 @@ struct NativeSettingsScreen: View {
               Text(selected.lastPathComponent)
                 .lineLimit(1)
               Spacer()
-              Button("Share") { onShareFile(selected) }
+              Button("分享") { onShareFile(selected) }
             }
           }
-          Text("The document picker uses the iOS Files provider. Selecting a file does not import or modify Magpie configuration; use Share to pass it to another app.")
+          Text("通过 iOS“文件”选择器选取文件。选取操作不会导入或修改 Magpie 配置；使用“分享”可将文件发送到其他 App。")
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
 
-        Section("Privacy and compatibility") {
-          Label("Remote pages use WKWebView's persistent cookie store and receive no native JavaScript bridge.", systemImage: "hand.raised")
-          Label("Saved endpoints are stored in the app container. Remote keys are stored in Keychain.", systemImage: "lock.shield")
-          Label("App is compatible with iOS 17+. iOS 26 uses native Liquid Glass surfaces where available.", systemImage: "sparkles")
+        Section("插件运行") {
+          Text("插件标签打开 Magpie 原版插件管理页面，使用原版 API 管理内置插件与网关扩展。")
+            .font(.footnote)
+          Text("OpenCode、pi、npm 与 Git 社区插件需要 Bun 子进程。请在插件页顶部的实例菜单切换到远程 Magpie，由服务器安装并运行。")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        }
+
+        Section("隐私与兼容性") {
+          Label("远程页面使用 WKWebView 持久 Cookie 存储，不会获得原生 JavaScript 权限桥接。", systemImage: "hand.raised")
+          Label("服务地址保存在 App 沙盒中，远程密钥保存在钥匙串。", systemImage: "lock.shield")
+          Label("支持 iOS 17 及以上版本；在 iOS 26 上使用系统原生 Liquid Glass 效果。", systemImage: "sparkles")
         }
 
         if model.isUITest {
-          Section("UI test isolation") {
-            Label("MAGPIE_UI_TEST is active. A unique temporary data root is used and remote networking is disabled.", systemImage: "checkmark.shield")
+          Section("UI 测试隔离") {
+            Label("当前处于 UI 测试模式，使用独立临时数据目录并关闭远程网络。", systemImage: "checkmark.shield")
           }
         }
       }
-      .navigationTitle("Settings")
+      .navigationTitle("设置")
       .fileImporter(isPresented: $showingFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
         model.selectDocument(result)
       }
-      .alert("Restart required", isPresented: $showingRestartInfo) {
-        Button("OK", role: .cancel) { }
+      .alert("需要重启", isPresented: $showingRestartInfo) {
+        Button("知道了", role: .cancel) { }
       } message: {
-        Text("The local Go core is intentionally not restarted in the same process after Stop. Restart Magpie to initialize it again.")
+        Text("停止后不会在同一进程内重新启动本地 Go 核心。请退出并重新打开 Magpie。")
       }
     }
     .accessibilityIdentifier("magpie.settings")

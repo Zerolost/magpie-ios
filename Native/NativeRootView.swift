@@ -11,27 +11,40 @@ struct NativeRootView: View {
 
   var body: some View {
     TabView(selection: $selectedTab) {
-      NativeWebScreen(model: model)
+      NativeWebScreen(model: model, requestedView: "providers")
         .tabItem { Label("Magpie", systemImage: "bird") }
         .tag(0)
         .accessibilityIdentifier("magpie.web")
+      NativePluginsScreen(model: model)
+        .tabItem { Label("插件", systemImage: "puzzlepiece.extension") }
+        .tag(1)
+        .accessibilityIdentifier("magpie.plugins")
       NativeConnectionsScreen(model: model) { connection in
         model.openRemote(connection)
         selectedTab = 0
       }
-      .tabItem { Label("Connections", systemImage: "network") }
-      .tag(1)
+      .tabItem { Label("连接", systemImage: "network") }
+      .tag(2)
       .accessibilityIdentifier("magpie.connections")
       NativeSettingsScreen(model: model) { url in
         shareItem = NativeShareItem(url: url)
       }
-      .tabItem { Label("Settings", systemImage: "gearshape") }
-      .tag(2)
+      .tabItem { Label("设置", systemImage: "gearshape") }
+      .tag(3)
       .accessibilityIdentifier("magpie.settings")
     }
     .tint(.indigo)
+    .toolbarBackground(.visible, for: .tabBar)
     .onAppear {
       model.startLocalIfNeeded()
+      model.openWebView("providers")
+    }
+    .onChange(of: selectedTab) { _, tab in
+      if tab == 0 {
+        model.openWebView("providers")
+      } else if tab == 1 {
+        model.openWebView("plugins")
+      }
     }
     .onOpenURL { url in
       model.handleIncomingURL(url)
@@ -68,6 +81,7 @@ struct NativeRootView: View {
       if let preview = model.pendingRemoteLink {
         NativeRemoteSignInConfirmation(preview: preview) {
           model.confirmRemoteSignInLink(preview)
+          selectedTab = 0
         } onCancel: {
           model.cancelRemoteSignInLink()
         }
@@ -80,17 +94,17 @@ struct NativeRootView: View {
         .presentationDetents([.medium, .large])
     }
     .confirmationDialog(externalTitle, isPresented: externalDialogBinding, titleVisibility: .visible) {
-      Button("Open in another app") {
+      Button("在其他 App 中打开") {
         model.confirmExternalURL()
       }
-      Button("Cancel", role: .cancel) {
+      Button("取消", role: .cancel) {
         model.cancelExternalURL()
       }
     } message: {
-      Text("This link leaves Magpie. Confirm that you trust the destination. The link query is not shown here.")
+      Text("此链接会离开 Magpie。请确认你信任该目标位置；链接中的查询参数不会显示在此处。")
     }
     .alert("Magpie", isPresented: $showingNotice) {
-      Button("OK") { model.clearNotice() }
+      Button("知道了") { model.clearNotice() }
     } message: {
       Text(model.notice ?? "")
     }
@@ -98,9 +112,9 @@ struct NativeRootView: View {
 
   private var externalTitle: String {
     guard let host = model.pendingExternalURL?.host, !host.isEmpty else {
-      return "Open external link?"
+      return "打开外部链接？"
     }
-    return "Open \(host)?"
+    return "打开 \(host)？"
   }
 
   private var externalDialogBinding: Binding<Bool> {
@@ -118,26 +132,26 @@ private struct NativeRemoteSignInConfirmation: View {
   var body: some View {
     NavigationStack {
       List {
-        Section("Remote Web UI") {
-          LabeledContent("Host", value: preview.host)
-          Label("A Web UI key is present. Its value is hidden and will be stored in Keychain.", systemImage: "key.fill")
-          Text("After confirmation, the key is sent only to this origin in the initial ?k= request. The Magpie page can exchange it for its HttpOnly session cookie. No privileged JavaScript bridge is enabled.")
+        Section("远程 Web 管理界面") {
+          LabeledContent("主机", value: preview.host)
+          Label("已检测到 Web 管理密钥。密钥内容会隐藏并安全存入钥匙串。", systemImage: "key.fill")
+          Text("确认后，密钥只会随首次 ?k= 请求发送到此来源。Magpie 页面可将其换成 HttpOnly 会话 Cookie。远程页面不会获得原生 JavaScript 权限桥接。")
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
         Section {
-          Text("The sign-in URL is not saved with its key. The endpoint is stored without query parameters.")
+          Text("登录链接中的密钥不会留在链接里。保存的服务地址不包含查询参数。")
             .foregroundStyle(.secondary)
         }
       }
-      .navigationTitle("Connect to Magpie?")
+      .navigationTitle("连接到 Magpie？")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", action: onCancel)
+          Button("取消", action: onCancel)
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Connect", action: onConfirm)
+          Button("连接", action: onConfirm)
         }
       }
     }
@@ -152,21 +166,21 @@ private struct NativeImportConfirmation: View {
   var body: some View {
     NavigationStack {
       List {
-        Section("Provider") {
-          LabeledContent("Name", value: preview.name)
+        Section("服务商") {
+          LabeledContent("名称", value: preview.name)
           if let preset = preview.preset, !preset.isEmpty {
-            LabeledContent("Preset", value: preset)
+            LabeledContent("预设", value: preset)
           }
           if !preview.modelNames.isEmpty {
-            LabeledContent("Models", value: preview.modelNames.joined(separator: ", "))
+            LabeledContent("模型", value: preview.modelNames.joined(separator: ", "))
           }
           if preview.containsCredential {
-            Label("The link includes an API key. Its value is hidden.", systemImage: "key.fill")
+            Label("链接中包含 API 密钥，密钥内容已隐藏。", systemImage: "key.fill")
           }
         }
-        Section("Destinations") {
+        Section("服务地址") {
           if preview.endpoints.isEmpty {
-            Text("No endpoint is supplied.")
+            Text("链接没有提供服务地址。")
               .foregroundStyle(.secondary)
           }
           ForEach(Array(preview.endpoints.enumerated()), id: \.offset) { _, endpoint in
@@ -176,25 +190,25 @@ private struct NativeImportConfirmation: View {
           }
         }
         if let rejection = preview.rejection {
-          Section("Cannot import") {
+          Section("无法导入") {
             Text(rejection)
               .foregroundStyle(.red)
           }
         } else {
           Section {
-            Text("Continue to Magpie's original import preview. Review the provider, routing group, plugin, or library item there before saving anything.")
+            Text("继续打开 Magpie 原版导入预览。保存前，请在原版页面检查服务商、路由组、插件或资源库条目。")
               .foregroundStyle(.secondary)
           }
         }
       }
-      .navigationTitle("Review import link")
+      .navigationTitle("检查导入链接")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", action: onCancel)
+          Button("取消", action: onCancel)
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Confirm") { onConfirm() }
+          Button("确认") { onConfirm() }
             .disabled(preview.rejection != nil)
         }
       }
@@ -205,7 +219,7 @@ private struct NativeImportConfirmation: View {
     guard let components = URLComponents(string: rawValue),
           let scheme = components.scheme,
           let host = components.host else {
-      return "Invalid endpoint"
+      return "地址无效"
     }
     let path = components.path.isEmpty ? "" : components.path
     return "\(scheme)://\(host)\(path)"

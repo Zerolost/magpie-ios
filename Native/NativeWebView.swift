@@ -5,11 +5,11 @@ import WebKit
 
 struct NativeWebScreen: View {
   @ObservedObject var model: NativeHostModel
+  var requestedView: String
 
   var body: some View {
     NavigationStack {
-      VStack(spacing: 0) {
-        NativeStatusCard(model: model)
+      Group {
         if model.pageURL != nil {
           NativeMagpieWebView(model: model)
             .id(model.pageDataStoreIdentifier)
@@ -21,12 +21,12 @@ struct NativeWebScreen: View {
             Text(model.pageMessage)
           } actions: {
             if model.localState == .stopped {
-              Button("Start local Magpie") { model.startLocal() }
+              Button("启动本地 Magpie") { model.startLocal() }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.isUITest && model.localState != .stopped)
             }
             if case .failed = model.localState {
-              Text("The local core did not start. No working server is assumed.")
+              Text("本地核心未能启动；不会假设服务已运行。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             }
@@ -35,55 +35,79 @@ struct NativeWebScreen: View {
           .accessibilityIdentifier("magpie.web")
         }
       }
-      .navigationTitle("Magpie")
+      .background(Color(uiColor: .systemBackground))
+      .navigationTitle(requestedView == "plugins" ? "插件" : "Magpie")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Menu {
+            Section("切换实例") {
+              Button("本机 Magpie") {
+                model.openLocalView(requestedView)
+              }
+              ForEach(model.remoteConnections) { connection in
+                Button(connection.name) {
+                  _ = model.openRemote(connection, requestedView: requestedView)
+                }
+              }
+            }
+            Section("Magpie 页面") {
+              Button("智能体") { model.openWebView("agents") }
+              Button("会话") { model.openWebView("sessions") }
+              Button("资源库") { model.openWebView("library") }
+              Button("供应商") { model.openWebView("providers") }
+              Button("路由") { model.openWebView("routing") }
+              Button("用量") { model.openWebView("usage") }
+              Button("网关") { model.openWebView("gateway") }
+              Button("制品") { model.openWebView("artifacts") }
+            }
+          } label: {
+            HStack(spacing: 6) {
+              Circle()
+                .fill(model.pageIsRemote ? Color.blue : localStatusColor)
+                .frame(width: 7, height: 7)
+              Text(model.pageIsRemote ? "远程" : "本机")
+                .font(.caption.weight(.semibold))
+              Image(systemName: "chevron.down")
+                .font(.caption2.weight(.semibold))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .modifier(NativeGlassSurface())
+            .accessibilityLabel(model.currentPageStatus)
+          }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+          if requestedView == "plugins" && !model.pageIsRemote {
+            Button {
+              model.setNotice("本机模式运行 Go 内置插件。OpenCode、pi、npm 与 Git 插件需要 Bun 子进程，请在实例菜单切换到远程 Magpie 运行。")
+            } label: {
+              Image(systemName: "info.circle")
+            }
+            .accessibilityLabel("插件运行说明")
+          }
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Button {
             model.reloadPage()
           } label: {
-            Label("Reload", systemImage: "arrow.clockwise")
+            if model.pageIsLoading {
+              ProgressView(value: model.pageProgress)
+                .frame(width: 24)
+            } else {
+              Image(systemName: "arrow.clockwise")
+            }
           }
-          .disabled(model.pageURL == nil)
+          .accessibilityLabel("刷新")
+          .disabled(model.pageURL == nil || model.pageIsLoading)
         }
       }
+      .toolbarBackground(.visible, for: .navigationBar)
     }
     .accessibilityIdentifier("magpie.web")
   }
-}
 
-private struct NativeStatusCard: View {
-  @ObservedObject var model: NativeHostModel
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 7) {
-      HStack(spacing: 8) {
-        Circle()
-          .fill(statusColor)
-          .frame(width: 9, height: 9)
-        Text(model.localState.title)
-          .font(.subheadline.weight(.semibold))
-        Spacer()
-        if model.pageIsLoading {
-          ProgressView(value: model.pageProgress)
-            .frame(width: 72)
-        }
-      }
-      Text(model.foregroundNotice ?? model.pageMessage)
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-        .lineLimit(2)
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 11)
-    .modifier(NativeGlassSurface())
-    .padding(.horizontal)
-    .padding(.top, 8)
-    .accessibilityElement(children: .combine)
-    .accessibilityIdentifier("magpie.status")
-  }
-
-  private var statusColor: Color {
+  private var localStatusColor: Color {
     switch model.localState {
     case .running:
       return .green
@@ -109,6 +133,16 @@ struct NativeGlassSurface: ViewModifier {
 
 private struct NativeMagpieWebView: UIViewRepresentable {
   @ObservedObject var model: NativeHostModel
+  private static let nativeShellScript: String = """
+  (() => {
+    const root = document.documentElement;
+    if (!root || root.querySelector('#magpie-ios-native-shell')) return;
+    const style = document.createElement('style');
+    style.id = 'magpie-ios-native-shell';
+    style.textContent = 'body.web:not(.panel) .top #nav { display:none !important } body.web .top .brand { display:none !important } @media (max-width:760px),(pointer:coarse) and (max-width:1024px) and (max-height:500px) { body.web:not(.panel) { --tabbar:0px !important; padding-bottom:0 !important } }';
+    root.appendChild(style);
+  })();
+  """
 
   func makeCoordinator() -> Coordinator {
     Coordinator(model: model)
@@ -123,6 +157,7 @@ private struct NativeMagpieWebView: UIViewRepresentable {
     }
     configuration.allowsInlineMediaPlayback = true
     configuration.mediaTypesRequiringUserActionForPlayback = .all
+    configuration.userContentController.addUserScript(WKUserScript(source: Self.nativeShellScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     let webView = WKWebView(frame: .zero, configuration: configuration)
     webView.navigationDelegate = context.coordinator
     webView.uiDelegate = context.coordinator
@@ -244,42 +279,42 @@ private struct NativeMagpieWebView: UIViewRepresentable {
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
-      presentMessage(title: "Magpie page", message: Self.safeScriptMessage(message), buttons: [("OK", .default)], completion: { _ in completionHandler() })
+      presentMessage(title: "Magpie 页面", message: Self.safeScriptMessage(message), buttons: [("知道了", .default)], completion: { _ in completionHandler() })
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-      presentMessage(title: "Confirm", message: Self.safeScriptMessage(message), buttons: [("Cancel", .cancel), ("OK", .default)], completion: { index in completionHandler(index == 1) })
+      presentMessage(title: "确认", message: Self.safeScriptMessage(message), buttons: [("取消", .cancel), ("知道了", .default)], completion: { index in completionHandler(index == 1) })
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
-      let alert = UIAlertController(title: "Magpie page", message: Self.safeScriptMessage(prompt), preferredStyle: .alert)
+      let alert = UIAlertController(title: "Magpie 页面", message: Self.safeScriptMessage(prompt), preferredStyle: .alert)
       alert.addTextField { field in
         field.text = defaultText
         field.clearButtonMode = .whileEditing
       }
-      alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
-      alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(alert.textFields?.first?.text) })
+      alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(nil) })
+      alert.addAction(UIAlertAction(title: "知道了", style: .default) { _ in completionHandler(alert.textFields?.first?.text) })
       topViewController()?.present(alert, animated: true)
     }
 
     @available(iOS 15.0, *)
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-      let host = origin.host.isEmpty ? "this page" : origin.host
+      let host = origin.host.isEmpty ? "此页面" : origin.host
       let title: String
       switch type {
       case .camera:
-        title = "Allow camera for \(host)?"
+        title = "允许“\(host)”使用相机？"
       case .microphone:
-        title = "Allow microphone for \(host)?"
+        title = "允许“\(host)”使用麦克风？"
       case .cameraAndMicrophone:
-        title = "Allow camera and microphone for \(host)?"
+        title = "允许“\(host)”使用相机和麦克风？"
       @unknown default:
         decisionHandler(.deny)
         return
       }
-      let alert = UIAlertController(title: title, message: "The request is handled only after you confirm and iOS grants access.", preferredStyle: .alert)
-      alert.addAction(UIAlertAction(title: "Deny", style: .cancel) { _ in decisionHandler(.deny) })
-      alert.addAction(UIAlertAction(title: "Allow", style: .default) { _ in
+      let alert = UIAlertController(title: title, message: "只有在你确认且 iOS 授权后才会处理此请求。", preferredStyle: .alert)
+      alert.addAction(UIAlertAction(title: "拒绝", style: .cancel) { _ in decisionHandler(.deny) })
+      alert.addAction(UIAlertAction(title: "允许", style: .default) { _ in
         self.requestCapturePermission(type: type) { granted in
           decisionHandler(granted ? .grant : .deny)
         }
@@ -328,13 +363,13 @@ private struct NativeMagpieWebView: UIViewRepresentable {
         completionHandler(destination)
       } catch {
         completionHandler(nil)
-        model?.setNotice("The download destination could not be prepared.")
+        model?.setNotice("无法准备下载位置。")
       }
     }
 
     func downloadDidFinish(_ download: WKDownload) {
       guard let destination = activeDownloadURLs.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
-        model?.setNotice("The download finished, but its file could not be found.")
+        model?.setNotice("下载已完成，但找不到文件。")
         return
       }
       activeDownloadURLs.remove(destination)
@@ -342,7 +377,7 @@ private struct NativeMagpieWebView: UIViewRepresentable {
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-      model?.setNotice("The download failed. No file was shared.")
+      model?.setNotice("下载失败，未分享文件。")
     }
 
     private func isTrustedOrigin(_ url: URL) -> Bool {

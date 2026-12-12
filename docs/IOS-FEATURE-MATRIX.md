@@ -2,7 +2,7 @@
 
 ## 当前移植方案
 
-固定上游版本见项目根目录 `UPSTREAM_SHA`。iOS App 将 Magpie 原版 Go 服务编译为静态核心，随 App 运行；原版嵌入式 Web UI 通过本机 HTTP 服务提供，SwiftUI/WKWebView 仅负责 iOS 生命周期、Keychain、文件选择、分享及 Liquid Glass 外壳。远程连接模式加载用户自己的 Magpie Web UI，不向远程页面注入本机权限桥。
+固定上游版本见项目根目录 `UPSTREAM_SHA`。iOS App 将 Magpie 原版 Go 服务编译为静态核心随 App 在前台运行；原版嵌入式 Web UI 通过本机 HTTP 服务提供。SwiftUI 的 Liquid Glass 标签栏承载主页面、插件入口、连接和设置；WKWebView 复用原版页面并由原生路由菜单切换页面。远程连接模式打开用户自己的 Magpie Web UI，不向远程页面注入原生权限桥。
 
 本地模式运行的是原版 Web 服务和 API，不是 mock。只有 GitHub Actions 中的 iOS 设备构建、安装和端到端检查通过后，才把该部分标记为已验收。
 
@@ -17,7 +17,7 @@
 | Library、MCP、Skills、Rules、Memory、Artifacts、备份与同步 | 使用上游 Web/API；受本机沙盒路径及运行时限制 | 由远端主机提供完整上下文 |
 | Agent 配置、历史会话、终端恢复 | 仅能访问 App 自身容器或用户通过 Files 明确选择/导入的文件；不能读取其他 iOS App 私有数据 | 可访问远端主机上 Magpie 被授权访问的 Agent 配置和会话 |
 | CLI、TUI、托盘、系统登录启动、外部进程 | 不适用或需 iOS 原生替代 | 保留在远端主机 |
-| Bun/npm 插件、任意 shell、stdio MCP、桌面浏览器扩展 | 不承诺在 iOS 沙盒内原样运行 | 放在具备相应运行时和浏览器的远端主机 |
+| Magpie 插件 | 本机 Go 内置插件及 Go 内运行的网关中间件可通过原版插件页管理；完整插件入口已接入原版 UI | OpenCode/pi/npm/Git 插件在远程 Magpie 主机运行，iOS 客户端打开同一套原版插件管理页面 |
 | 长时间后台代理、预热、定时整理 | iOS 可能挂起 App；本地服务不保证锁屏或退出后持续运行 | 远端主机可持续运行 |
 
 ## 安全与分发
@@ -30,7 +30,6 @@
 
 ## 验收状态
 
-- AppIcon：1024×1024 不透明 PNG 已加入 Xcode Asset Catalog。
-- 源码：固定 Magpie 上游 commit。
-- Go iOS 静态核心、Swift 宿主、原版 Web UI：待 GitHub Actions 实际编译和验收；签名 IPA 不上传到公开仓库，用户选择本地证书签名。
-- 真机安装、局域网权限、后台恢复、所有订阅登录流程：待设备实测。
+- AppIcon：使用 Magpie 上游 `site/public/img/icon-256.png` 素材生成 1024px iOS 单尺寸图标，不额外绘制遮罩圆角，由系统图标算法适配。
+- 既有构建基线：上游 Go 核心已通过真机与模拟器编译；本地 Web UI 启动及 9 项模拟器测试通过。当前原生导航、插件标签与全中文 UI 的本轮修改尚待 Actions 重验。
+- 真机安装、局域网权限、后台恢复、各订阅登录流程：待设备实测。

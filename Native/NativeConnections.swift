@@ -23,18 +23,18 @@ enum NativeConnectionStatus: Equatable {
   var title: String {
     switch self {
     case .idle:
-      return "Not checked"
+      return "尚未检查"
     case .connecting:
-      return "Checking connection"
+      return "正在检查连接"
     case .connected(let modelCount):
       if let modelCount {
-        return "Connected · \(modelCount) models"
+        return "已连接 · \(modelCount) 个模型"
       }
-      return "Connected"
+      return "已连接"
     case .failed(let message):
       return message
     case .needsGatewayCredential:
-      return "Add a Gateway API key to check models."
+      return "添加网关 API 密钥后即可检查模型。"
     }
   }
 }
@@ -56,7 +56,7 @@ struct NativeRemoteSignInPreview: Identifiable {
   var webKey: String
 
   var host: String {
-    endpoint.host ?? "Remote Magpie"
+    endpoint.host ?? "远程 Magpie"
   }
 }
 
@@ -83,23 +83,23 @@ enum NativeConnectionError: Error, LocalizedError {
   var errorDescription: String? {
     switch self {
     case .invalidName:
-      return "Enter a connection name."
+      return "请输入连接名称。"
     case .invalidURL:
-      return "Enter a valid base URL without credentials or query parameters."
+      return "请输入有效的基础地址，不要包含凭据或查询参数。"
     case .insecureRemote:
-      return "Use HTTPS for remote hosts. HTTP is allowed only for loopback or private LAN hosts."
+      return "远程主机必须使用 HTTPS。HTTP 仅允许回环地址或私有局域网地址。"
     case .keychain:
-      return "The credential could not be stored securely."
+      return "无法安全保存凭据。"
     case .missingConnection:
-      return "This connection is no longer available."
+      return "此连接已不可用。"
     case .testMode:
-      return "Remote networking is disabled in UI test mode."
+      return "UI 测试模式已关闭远程网络。"
     case .invalidResponse:
-      return "The server returned an invalid response."
+      return "服务器返回了无效响应。"
     case .serverRejected:
-      return "The server rejected the connection. Check its access key."
+      return "服务器拒绝了连接，请检查访问密钥。"
     case .network:
-      return "The server could not be reached."
+      return "无法连接到服务器。"
     }
   }
 }

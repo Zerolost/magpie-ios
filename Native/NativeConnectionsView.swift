@@ -11,7 +11,7 @@ struct NativeConnectionsScreen: View {
       List {
         Section {
           if model.remoteConnections.isEmpty {
-            ContentUnavailableView("No remote instances", systemImage: "network", description: Text("Add a Magpie Web UI URL. Web UI and Gateway API keys are stored separately."))
+            ContentUnavailableView("没有远程实例", systemImage: "network", description: Text("添加 Magpie Web 管理地址。Web 管理密钥与网关 API 密钥分开保存。"))
           } else {
             ForEach(model.remoteConnections) { connection in
               connectionRow(connection)
@@ -19,32 +19,32 @@ struct NativeConnectionsScreen: View {
                   Button(role: .destructive) {
                     connectionToDelete = connection
                   } label: {
-                    Label("Remove", systemImage: "trash")
+                    Label("移除", systemImage: "trash")
                   }
                 }
             }
           }
         } header: {
-          Text("Remote Magpie")
+          Text("远程 Magpie")
         } footer: {
-          Text("Remote Web UI keys are sent only as ?k= to the saved origin. Gateway API keys are separate and are used only for an explicit /v1/models check. No JavaScript bridge is installed in remote pages.")
+          Text("Web 管理密钥只会以 ?k= 方式发送到已保存的来源。网关 API 密钥单独保存，仅在你主动检查 /v1/models 时使用。远程页面不会获得原生 JavaScript 权限桥接。")
         }
 
-        Section("Local instance") {
+        Section("本地实例") {
           Label(model.localState.title, systemImage: localStatusSymbol)
             .accessibilityIdentifier("magpie.status")
-          Text("The bundled Go core runs only while iOS lets this app execute. For continuous gateway service, use a remote instance.")
+          Text("内置 Go 核心仅在 iOS 允许运行此 App 时提供服务。若需持续运行网关，请使用远程实例。")
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
       }
-      .navigationTitle("Connections")
+      .navigationTitle("连接")
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Button {
             showingEditor = true
           } label: {
-            Label("Add remote", systemImage: "plus")
+            Label("添加远程实例", systemImage: "plus")
           }
           .disabled(model.isUITest)
         }
@@ -54,18 +54,18 @@ struct NativeConnectionsScreen: View {
           .presentationDetents([.medium, .large])
           .presentationDragIndicator(.visible)
       }
-      .confirmationDialog("Remove this remote instance?", isPresented: deleteDialogBinding, titleVisibility: .visible) {
-        Button("Remove", role: .destructive) {
+      .confirmationDialog("确定移除此远程实例？", isPresented: deleteDialogBinding, titleVisibility: .visible) {
+        Button("移除", role: .destructive) {
           if let connectionToDelete {
             model.removeRemoteConnection(connectionToDelete)
           }
           connectionToDelete = nil
         }
-        Button("Cancel", role: .cancel) {
+        Button("取消", role: .cancel) {
           connectionToDelete = nil
         }
       } message: {
-        Text("Its saved credentials will also be removed from Keychain.")
+        Text("同时从钥匙串中删除已保存的凭据。")
       }
     }
     .accessibilityIdentifier("magpie.connections")
@@ -93,7 +93,7 @@ struct NativeConnectionsScreen: View {
         Button {
           onOpen(connection)
         } label: {
-          Label("Open Web UI", systemImage: "safari")
+          Label("打开 Web 管理页", systemImage: "safari")
         }
         .buttonStyle(.borderedProminent)
         .disabled(model.isUITest)
@@ -101,7 +101,7 @@ struct NativeConnectionsScreen: View {
         Button {
           model.checkRemoteConnection(connection)
         } label: {
-          Label("Check API", systemImage: "checkmark.icloud")
+          Label("检查 API", systemImage: "checkmark.icloud")
         }
         .buttonStyle(.bordered)
         .disabled(model.isUITest || model.remoteStatuses[connection.id] == .connecting)
@@ -147,7 +147,7 @@ struct NativeConnectionsScreen: View {
   }
 
   private static func endpointLabel(_ rawValue: String) -> String {
-    guard let url = URL(string: rawValue), let host = url.host else { return "Invalid endpoint" }
+    guard let url = URL(string: rawValue), let host = url.host else { return "地址无效" }
     let path = url.path.isEmpty ? "" : url.path
     return "\(url.scheme ?? "https")://\(host)\(path)"
   }
@@ -167,8 +167,8 @@ private struct NativeConnectionEditor: View {
   var body: some View {
     NavigationStack {
       Form {
-        Section("Instance") {
-          TextField("Connection name", text: $name)
+        Section("实例") {
+          TextField("连接名称", text: $name)
             .textInputAutocapitalization(.words)
             .accessibilityIdentifier("magpie.connection.name")
           TextField("https://magpie.example", text: $endpoint)
@@ -178,49 +178,49 @@ private struct NativeConnectionEditor: View {
             .accessibilityIdentifier("magpie.connection.endpoint")
         }
 
-        Section("Import a Web UI sign-in link") {
-          SecureField("Paste full URL containing ?k=…", text: $signInLink)
+        Section("导入 Web 管理登录链接") {
+          SecureField("粘贴包含 ?k=… 的完整链接", text: $signInLink)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .accessibilityIdentifier("magpie.connection.signin")
-          Button("Extract and validate link") {
+          Button("提取并验证链接") {
             extractSignInLink()
           }
           .disabled(signInLink.isEmpty)
-          Text("The key is removed from the saved endpoint and stored in Keychain only after you save.")
+          Text("保存时会从服务地址中移除密钥，并将其存入钥匙串。")
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
 
-        Section("Credentials") {
-          SecureField("Web UI key (k)", text: $webKey)
+        Section("凭据") {
+          SecureField("Web 管理密钥（k）", text: $webKey)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .accessibilityIdentifier("magpie.connection.webkey")
-          SecureField("Gateway API key (optional)", text: $gatewayKey)
+          SecureField("网关 API 密钥（可选）", text: $gatewayKey)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .accessibilityIdentifier("magpie.connection.gatewaykey")
-          Text("Web UI authentication and gateway API authentication are distinct. The Web UI key is sent as ?k= during the first page load. The Gateway API key is sent as Authorization: Bearer only when you tap Check API.")
+          Text("Web 管理认证与网关 API 认证相互独立。首次加载页面时会以 ?k= 发送 Web 管理密钥。只有点击“检查 API”时，才会以 Authorization: Bearer 发送网关 API 密钥。")
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
       }
-      .navigationTitle("Add remote instance")
+      .navigationTitle("添加远程实例")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { dismiss() }
+          Button("取消") { dismiss() }
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { save() }
+          Button("保存") { save() }
             .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || endpoint.isEmpty || model.isUITest)
         }
       }
-      .alert("Connection not saved", isPresented: $showingError) {
-        Button("OK", role: .cancel) { }
+      .alert("连接未保存", isPresented: $showingError) {
+        Button("知道了", role: .cancel) { }
       } message: {
-        Text(errorMessage ?? "The connection could not be saved.")
+        Text(errorMessage ?? "无法保存此连接。")
       }
     }
   }
@@ -231,11 +231,11 @@ private struct NativeConnectionEditor: View {
       endpoint = parsed.endpoint.absoluteString
       webKey = parsed.webKey
       if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        name = parsed.endpoint.host ?? "Remote Magpie"
+        name = parsed.endpoint.host ?? "远程 Magpie"
       }
       signInLink = ""
     } catch {
-      errorMessage = "The sign-in link must contain only a valid k parameter and use HTTPS or private-LAN HTTP."
+      errorMessage = "登录链接只能包含有效的 k 参数，并使用 HTTPS 或私有局域网 HTTP。"
       showingError = true
     }
   }

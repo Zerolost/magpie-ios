@@ -25,8 +25,12 @@ targets:
           - Info.plist
           - Licenses
           - Magpie-Bridging-Header.h
+          - zh-Hans.lproj
       - path: MagpieApp/Assets.xcassets
       - path: Native/Licenses
+        type: folder
+        buildPhase: resources
+      - path: Native/zh-Hans.lproj
         type: folder
         buildPhase: resources
     settings:

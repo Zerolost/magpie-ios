@@ -21,13 +21,13 @@ final class NativeHostModel: ObservableObject {
     var title: String {
       switch self {
       case .stopped:
-        return "Local service stopped"
+        return "本地服务已停止"
       case .starting:
-        return "Starting local service"
+        return "正在启动本地服务"
       case .running:
-        return "Local service running"
+        return "本地服务运行中"
       case .stopping:
-        return "Stopping local service"
+        return "正在停止本地服务"
       case .failed(let message):
         return message
       }
@@ -45,7 +45,7 @@ final class NativeHostModel: ObservableObject {
   @Published private(set) var pageIsRemote = false
   @Published private(set) var pageDataStoreIdentifier: UUID?
   @Published private(set) var pageProgress: Double = 0
-  @Published private(set) var pageMessage = "Starting local Magpie service."
+  @Published private(set) var pageMessage = "正在启动本地 Magpie 服务。"
   @Published private(set) var pageIsLoading = false
   @Published private(set) var pageReloadRevision = 0
   @Published private(set) var shareFileURL: URL?
@@ -66,6 +66,8 @@ final class NativeHostModel: ObservableObject {
   private var startGeneration = 0
   private var coreStartAttempted = false
   private var selectedDocumentHasAccess = false
+  private var pendingWebView: String?
+  private var localWebSessionReady = false
 
   init() {
     let environment: [String: String] = ProcessInfo.processInfo.environment
@@ -89,11 +91,11 @@ final class NativeHostModel: ObservableObject {
 
   var foregroundNotice: String? {
     guard appActivity == .background, localState == .running else { return nil }
-    return "iOS may suspend the local service while Magpie is in the background. Use a remote instance for continuous availability."
+    return "Magpie 切到后台后，iOS 可能暂停本地服务。需要持续可用时请使用远程实例。"
   }
 
   var currentPageStatus: String {
-    pageIsRemote ? "Remote Magpie Web UI" : localState.title
+    pageIsRemote ? "远程 Magpie Web 管理界面" : localState.title
   }
 
   func startLocalIfNeeded() {
@@ -103,7 +105,7 @@ final class NativeHostModel: ObservableObject {
 
   func startLocal() {
     guard localState == .stopped, !coreStartAttempted else {
-      notice = "The local core can be started once per app process. Restart Magpie before starting it again."
+      notice = "本地核心每个 App 进程只能启动一次。请退出并重新打开 Magpie 后再试。"
       return
     }
     coreStartAttempted = true
@@ -114,7 +116,7 @@ final class NativeHostModel: ObservableObject {
     pageIsRemote = false
     pageDataStoreIdentifier = nil
     pageURL = nil
-    pageMessage = "Starting the local Magpie service."
+    pageMessage = "正在启动本地 Magpie 服务。"
     pageIsLoading = true
     worker.async { [weak self] in
       let result = Self.startCore(rootPath: rootPath)
@@ -133,7 +135,7 @@ final class NativeHostModel: ObservableObject {
           self.localURL = url
           self.pageURL = url
           self.localState = .running
-          self.pageMessage = "Loading the local Magpie interface."
+          self.pageMessage = "正在加载本地 Magpie 页面。"
         case .failure(let failure):
           self.localState = .failed(failure.message)
           self.pageMessage = failure.message
@@ -159,7 +161,7 @@ final class NativeHostModel: ObservableObject {
         guard let self else { return }
         self.localState = .stopped
         if !keepRemotePage {
-          self.pageMessage = "Local service stopped. Restart the app before starting the core again."
+          self.pageMessage = "本地服务已停止。请退出并重新打开 App 后再启动核心。"
         }
       }
     }
@@ -172,10 +174,56 @@ final class NativeHostModel: ObservableObject {
     }
   }
 
+  func openLocalView(_ view: String) {
+    guard localState == .running, let localURL else {
+      notice = "请先启动本地 Magpie 服务。"
+      return
+    }
+    pageIsRemote = false
+    pageDataStoreIdentifier = nil
+    if !localWebSessionReady {
+      pendingWebView = view
+      pageURL = localURL
+      pageIsLoading = true
+      pageReloadRevision += 1
+      return
+    }
+    pageURL = localURL
+    pageIsLoading = false
+    pendingWebView = nil
+    openWebView(view)
+  }
+
+  func openWebView(_ view: String) {
+    guard ["agents", "sessions", "library", "providers", "routing", "usage", "gateway", "artifacts", "plugins"].contains(view) else { return }
+    guard let currentURL = pageURL else {
+      pendingWebView = view
+      return
+    }
+    guard !pageIsLoading else {
+      pendingWebView = view
+      return
+    }
+    guard var components = URLComponents(url: currentURL, resolvingAgainstBaseURL: false) else { return }
+    let currentView: String? = components.queryItems?.first(where: { $0.name == "view" })?.value
+    if currentView == view || (currentView == nil && view == "providers") {
+      pendingWebView = nil
+      return
+    }
+    components.queryItems = [URLQueryItem(name: "view", value: view)]
+    guard let destination = components.url else { return }
+    pendingWebView = nil
+    pageURL = destination
+    pageMessage = view == "plugins" ? "正在打开 Magpie 插件管理页面。" : "正在打开 Magpie 服务商页面。"
+    pageProgress = 0
+    pageIsLoading = true
+    pageReloadRevision += 1
+  }
+
   func pageDidStart() {
     pageProgress = 0
     pageIsLoading = true
-    pageMessage = "Loading Magpie."
+    pageMessage = "正在加载 Magpie。"
   }
 
   func pageProgressDidChange(_ progress: Double) {
@@ -185,17 +233,19 @@ final class NativeHostModel: ObservableObject {
   func pageDidFinish() {
     pageProgress = 1
     pageIsLoading = false
-    if !pageIsRemote, localState == .running {
-      pageMessage = "Local Magpie interface loaded."
-    } else if pageURL != nil {
-      pageMessage = "Remote Magpie interface loaded."
+    if !pageIsRemote, let pageURL, let localURL, pageURL.host == localURL.host, pageURL.port == localURL.port {
+      localWebSessionReady = true
+    }
+    pageMessage = pageIsRemote ? "远程 Magpie 页面已加载。" : "Magpie 页面已加载。"
+    if let requestedView = pendingWebView {
+      openWebView(requestedView)
     }
   }
 
   func pageDidFail(_ error: Error) {
     pageIsLoading = false
     pageProgress = 0
-    pageMessage = "The Magpie page could not be loaded. Check the connection and try again."
+    pageMessage = "无法加载 Magpie 页面，请检查连接后重试。"
   }
 
   func reloadPage() {
@@ -262,13 +312,13 @@ final class NativeHostModel: ObservableObject {
       remoteStatuses[connection.id] = nil
       remoteConnections = updated
     } catch {
-      notice = "The connection could not be removed."
+      notice = "无法移除此连接。"
     }
   }
 
   func checkRemoteConnection(_ connection: NativeConnection) {
     guard !isUITest else {
-      remoteStatuses[connection.id] = .failed("Remote networking is disabled in UI test mode.")
+      remoteStatuses[connection.id] = .failed("UI 测试模式已关闭远程网络。")
       return
     }
     guard let endpoint = URL(string: connection.endpoint) else {
@@ -292,30 +342,33 @@ final class NativeHostModel: ObservableObject {
     }
   }
 
-  func openRemote(_ connection: NativeConnection) {
+  @discardableResult
+  func openRemote(_ connection: NativeConnection, requestedView: String? = nil) -> Bool {
     guard !isUITest, let endpoint = URL(string: connection.endpoint) else {
-      notice = isUITest ? "Remote networking is disabled in UI test mode." : "This remote URL is invalid."
-      return
+      notice = isUITest ? "UI 测试模式已关闭远程网络。" : "远程地址无效。"
+      return false
     }
     guard let webKey = credentialVault.read(for: connection.id, kind: .webUI), !webKey.isEmpty else {
-      notice = "No Web UI sign-in key is saved for this instance. Add its sign-in URL or Web UI key first."
-      return
+      notice = "此实例尚未保存 Web 管理密钥。请添加登录链接或 Web 管理密钥。"
+      return false
     }
     guard var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {
-      notice = "This remote URL is invalid."
-      return
+      notice = "远程地址无效。"
+      return false
     }
     components.queryItems = [URLQueryItem(name: "k", value: webKey)]
     guard let url = components.url else {
-      notice = "This remote URL is invalid."
-      return
+      notice = "远程地址无效。"
+      return false
     }
+    pendingWebView = requestedView
     pageURL = url
     pageIsRemote = true
     pageDataStoreIdentifier = connection.id
-    pageMessage = "Opening remote Magpie. The Web UI key is sent only to this saved origin."
+    pageMessage = "正在打开远程 Magpie。Web 管理密钥只会发送到此实例的来源。"
     pageProgress = 0
     pageIsLoading = true
+    return true
   }
 
   func handleIncomingURL(_ url: URL) {
@@ -329,7 +382,7 @@ final class NativeHostModel: ObservableObject {
         let parsed = try NativeEndpointPolicy.parseRemoteSignInLink(url.absoluteString)
         pendingRemoteLink = NativeRemoteSignInPreview(endpoint: parsed.endpoint, webKey: parsed.webKey)
       } catch {
-        notice = "This sign-in URL is invalid or contains unsupported query parameters."
+        notice = "登录链接无效或包含不支持的查询参数。"
       }
       return
     }
@@ -341,7 +394,7 @@ final class NativeHostModel: ObservableObject {
     do {
       try saveRemoteConnection(name: preview.host, endpoint: preview.endpoint.absoluteString, webKey: preview.webKey, gatewayKey: "")
       guard let connection = remoteConnections.first(where: { $0.endpoint == preview.endpoint.absoluteString }) else {
-        notice = "The remote instance was not saved."
+        notice = "远程实例未能保存。"
         return
       }
       openRemote(connection)
@@ -357,14 +410,14 @@ final class NativeHostModel: ObservableObject {
   func confirmImport(_ preview: NativeImportPreview) {
     pendingImport = nil
     guard localState == .running, let localURL else {
-      notice = "Start the local Magpie service before importing a link."
+      notice = "请先启动本地 Magpie 服务，再导入链接。"
       return
     }
     let response: UnsafeMutablePointer<CChar>? = preview.source.absoluteString.withCString { (value: UnsafePointer<CChar>) in
       MagpieImportURL(UnsafeMutablePointer(mutating: value))
     }
     guard let response else {
-      notice = "The import link could not be prepared."
+      notice = "无法准备此导入链接。"
       return
     }
     defer { MagpieFree(response) }
@@ -375,14 +428,14 @@ final class NativeHostModel: ObservableObject {
           let destination: URL = URL(string: path, relativeTo: localURL)?.absoluteURL,
           destination.host == localURL.host,
           destination.port == localURL.port else {
-      notice = "The import link could not be opened. Check its format."
+      notice = "无法打开此导入链接，请检查链接格式。"
       return
     }
     pageURL = destination
     pageIsRemote = false
     pageDataStoreIdentifier = nil
     pageReloadRevision += 1
-    pageMessage = "Review the import in Magpie before saving it."
+    pageMessage = "请在 Magpie 原版导入页面检查内容并确认保存。"
   }
 
   func cancelImport() {
@@ -391,7 +444,7 @@ final class NativeHostModel: ObservableObject {
 
   func requestExternalURL(_ url: URL) {
     guard ["https", "http", "mailto", "tel"].contains(url.scheme?.lowercased() ?? "") else {
-      notice = "This link type is not allowed."
+      notice = "不支持此链接类型。"
       return
     }
     pendingExternalURL = url
@@ -412,12 +465,12 @@ final class NativeHostModel: ObservableObject {
     case .success(let urls):
       selectedDocumentURL = urls.first
       if urls.count > 1 {
-        notice = "Selected \(urls.count) documents. The first is ready to share. The Go bridge does not expose document import yet."
+        notice = "已选择 \(urls.count) 个文件，可分享第一个文件。"
       } else if let url = urls.first {
-        notice = "Selected \(url.lastPathComponent). It has not been copied or imported into Magpie."
+        notice = "已选择 \(url.lastPathComponent)，可以分享；尚未导入或修改 Magpie 配置。"
       }
     case .failure:
-      notice = "The document picker was cancelled or could not read the selection."
+      notice = "已取消选择文件，或 iOS 无法读取所选文件。"
     }
   }
 
@@ -434,22 +487,22 @@ final class NativeHostModel: ObservableObject {
     do {
       try FileManager.default.createDirectory(atPath: rootPath, withIntermediateDirectories: true)
     } catch {
-      return .failure(NativeCoreStartFailure(message: "Magpie could not prepare its private storage."))
+      return .failure(NativeCoreStartFailure(message: "无法准备 Magpie 私有存储空间。"))
     }
     let response: UnsafeMutablePointer<CChar>? = rootPath.withCString { path in
       MagpieStart(UnsafeMutablePointer(mutating: path))
     }
     guard let response else {
-      return .failure(NativeCoreStartFailure(message: "The local Magpie core did not start."))
+      return .failure(NativeCoreStartFailure(message: "本地 Magpie 核心启动失败。"))
     }
     defer { MagpieFree(response) }
     let responseString = String(cString: response)
     guard let data = responseString.data(using: .utf8),
           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      return .failure(NativeCoreStartFailure(message: "The local Magpie core returned an invalid response."))
+      return .failure(NativeCoreStartFailure(message: "本地核心返回了无效状态。"))
     }
     if let rawError = object["error"] as? String, !rawError.isEmpty {
-      return .failure(NativeCoreStartFailure(message: "The local Magpie core could not start. Check the build and private storage settings."))
+      return .failure(NativeCoreStartFailure(message: "本地 Magpie 核心启动失败，请检查 App 私有目录。"))
     }
     guard let rawURL = object["url"] as? String,
           let url = URL(string: rawURL),
@@ -458,7 +511,7 @@ final class NativeHostModel: ObservableObject {
           let host = components.host?.lowercased(),
           ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host),
           components.queryItems?.contains(where: { $0.name == "k" && !($0.value ?? "").isEmpty }) == true else {
-      return .failure(NativeCoreStartFailure(message: "The local Magpie core returned an unsafe or incomplete local URL."))
+      return .failure(NativeCoreStartFailure(message: "本地核心返回的地址不安全或不完整。"))
     }
     return .success(url)
   }
@@ -492,20 +545,20 @@ final class NativeHostModel: ObservableObject {
   private static func makeImportPreview(from url: URL) -> NativeImportPreview {
     guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
           components.scheme?.lowercased() == "magpie" else {
-      return NativeImportPreview(source: URL(string: "magpie://import")!, name: "Invalid link", endpoints: [], modelNames: [], containsCredential: false, rejection: "This is not a valid Magpie import link.")
+      return NativeImportPreview(source: URL(string: "magpie://import")!, name: "无效链接", endpoints: [], modelNames: [], containsCredential: false, rejection: "这不是有效的 Magpie 导入链接。")
     }
     let action = components.host?.lowercased() ?? components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
     if ["plugin", "group", "rule", "instructions"].contains(action) {
       return NativeImportPreview(source: url, name: action.capitalized, endpoints: [], modelNames: [], containsCredential: false, rejection: nil)
     }
     guard action == "import" else {
-      return NativeImportPreview(source: url, name: "Unsupported Magpie link", endpoints: [], modelNames: [], containsCredential: false, rejection: "This link type is not supported by Magpie.")
+      return NativeImportPreview(source: url, name: "不支持的 Magpie 链接", endpoints: [], modelNames: [], containsCredential: false, rejection: "Magpie 不支持此链接类型。")
     }
     let values = components.queryItems ?? []
     let allowed = Set(["preset", "region", "name", "id", "key", "chat", "responses", "anthropic", "gemini", "models", "catalog", "website", "keys", "icon", "balance", "balance_path", "balance_method"])
     guard values.allSatisfy({ allowed.contains($0.name) }),
           !values.contains(where: { $0.value == nil }) else {
-      return NativeImportPreview(source: url, name: "Invalid import link", endpoints: [], modelNames: [], containsCredential: false, rejection: "The link contains unsupported or malformed parameters.")
+      return NativeImportPreview(source: url, name: "无效的导入链接", endpoints: [], modelNames: [], containsCredential: false, rejection: "链接包含不支持或格式错误的参数。")
     }
     let map = Dictionary(values.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
     let name = map["name"]?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -515,12 +568,12 @@ final class NativeHostModel: ObservableObject {
       return value
     }
     if preset?.isEmpty != false && (name?.isEmpty != false || endpoints.isEmpty) {
-      return NativeImportPreview(source: url, name: name ?? "Invalid import", preset: preset, endpoints: endpoints, modelNames: [], containsCredential: map["key"]?.isEmpty == false, rejection: "The link lacks a provider preset or a name and endpoint.")
+      return NativeImportPreview(source: url, name: name ?? "无效服务商", preset: preset, endpoints: endpoints, modelNames: [], containsCredential: map["key"]?.isEmpty == false, rejection: "链接缺少服务商预设，或缺少名称与服务地址。")
     }
     if endpoints.contains(where: { !NativeEndpointPolicy.isAllowedImportEndpoint($0) }) {
-      return NativeImportPreview(source: url, name: name ?? preset ?? "Provider", preset: preset, endpoints: endpoints, modelNames: [], containsCredential: map["key"]?.isEmpty == false, rejection: "An endpoint is invalid or uses insecure transport to a public host.")
+      return NativeImportPreview(source: url, name: name ?? preset ?? "服务商", preset: preset, endpoints: endpoints, modelNames: [], containsCredential: map["key"]?.isEmpty == false, rejection: "服务地址无效，或向公共主机使用了不安全的 HTTP。")
     }
     let models = (map["models"] ?? "").split(separator: ",").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-    return NativeImportPreview(source: url, name: name?.isEmpty == false ? name! : (preset ?? "Provider"), preset: preset, endpoints: endpoints, modelNames: models, containsCredential: map["key"]?.isEmpty == false, rejection: nil)
+    return NativeImportPreview(source: url, name: name?.isEmpty == false ? name! : (preset ?? "服务商"), preset: preset, endpoints: endpoints, modelNames: models, containsCredential: map["key"]?.isEmpty == false, rejection: nil)
   }
 }
