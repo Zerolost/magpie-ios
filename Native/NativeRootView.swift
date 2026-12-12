@@ -10,29 +10,7 @@ struct NativeRootView: View {
   @State private var shareItem: NativeShareItem?
 
   var body: some View {
-    TabView(selection: $selectedTab) {
-      NativeWebScreen(model: model, requestedView: "providers")
-        .tabItem { Label("Magpie", systemImage: "bird") }
-        .tag(0)
-        .accessibilityIdentifier("magpie.web")
-      NativePluginsScreen(model: model)
-        .tabItem { Label("插件", systemImage: "puzzlepiece.extension") }
-        .tag(1)
-        .accessibilityIdentifier("magpie.plugins")
-      NativeConnectionsScreen(model: model) { connection in
-        model.openRemote(connection)
-        selectedTab = 0
-      }
-      .tabItem { Label("连接", systemImage: "network") }
-      .tag(2)
-      .accessibilityIdentifier("magpie.connections")
-      NativeSettingsScreen(model: model) { url in
-        shareItem = NativeShareItem(url: url)
-      }
-      .tabItem { Label("设置", systemImage: "gearshape") }
-      .tag(3)
-      .accessibilityIdentifier("magpie.settings")
-    }
+    rootTabs
     .tint(.indigo)
     .toolbarBackground(.visible, for: .tabBar)
     .onAppear {
@@ -108,6 +86,48 @@ struct NativeRootView: View {
     } message: {
       Text(model.notice ?? "")
     }
+  }
+
+  private var rootTabs: some View {
+    TabView(selection: $selectedTab) {
+      magpieTab
+      pluginsTab
+      connectionsTab
+      settingsTab
+    }
+  }
+
+  private var magpieTab: some View {
+    NativeWebScreen(model: model, requestedView: "providers")
+      .tabItem { Label("Magpie", systemImage: "bird") }
+      .tag(0)
+      .accessibilityIdentifier("magpie.web")
+  }
+
+  private var pluginsTab: some View {
+    NativePluginsScreen(model: model)
+      .tabItem { Label("插件", systemImage: "puzzlepiece.extension") }
+      .tag(1)
+      .accessibilityIdentifier("magpie.plugins")
+  }
+
+  private var connectionsTab: some View {
+    NativeConnectionsScreen(model: model) { connection in
+      model.openRemote(connection)
+      selectedTab = 0
+    }
+    .tabItem { Label("连接", systemImage: "network") }
+    .tag(2)
+    .accessibilityIdentifier("magpie.connections")
+  }
+
+  private var settingsTab: some View {
+    NativeSettingsScreen(model: model) { url in
+      shareItem = NativeShareItem(url: url)
+    }
+    .tabItem { Label("设置", systemImage: "gearshape") }
+    .tag(3)
+    .accessibilityIdentifier("magpie.settings")
   }
 
   private var externalTitle: String {
