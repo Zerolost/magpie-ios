@@ -75,7 +75,7 @@ struct NativeRootView: View {
   }
 }
 
-private struct NativeRemoteSignInConfirmation: View {
+struct NativeRemoteSignInConfirmation: View {
   var preview: NativeRemoteSignInPreview
   var onConfirm: () -> Void
   var onCancel: () -> Void
@@ -109,7 +109,7 @@ private struct NativeRemoteSignInConfirmation: View {
   }
 }
 
-private struct NativeImportConfirmation: View {
+struct NativeImportConfirmation: View {
   var preview: NativeImportPreview
   var onConfirm: () -> Void
   var onCancel: () -> Void
