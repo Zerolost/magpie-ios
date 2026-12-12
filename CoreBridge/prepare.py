@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+UPSTREAM_URL: str = "https://github.com/yetone/magpie.git"
+UPSTREAM_SHA: str = "47b14ccb35d2bc91afae4532be212b2216d706ae"
+REPOSITORY: Path = Path(__file__).resolve().parents[1]
+SOURCE: Path = Path(os.environ.get("UPSTREAM_DIR", str(REPOSITORY / "build" / "upstream"))).resolve()
+DESTINATION: Path = REPOSITORY / "build" / "core" / "source"
+
+
+def run(arguments: list[str], directory: Path | None = None) -> str:
+  result: subprocess.CompletedProcess[str] = subprocess.run(arguments, cwd=directory, check=True, text=True, stdout=subprocess.PIPE)
+  return result.stdout.strip()
+
+
+def original(path: str) -> str:
+  return run(["git", "show", f"{UPSTREAM_SHA}:{path}"], SOURCE) + "\n"
+
+
+def write(path: str, content: str) -> None:
+  destination: Path = DESTINATION / path
+  destination.parent.mkdir(parents=True, exist_ok=True)
+  destination.write_text(content)
+
+
+def retag(path: str, condition: str) -> None:
+  content: str = original(path)
+  if not content.startswith("//go:build "):
+    raise RuntimeError(f"Expected build constraint in {path}")
+  write(path, f"//go:build {condition}\n" + content.split("\n", 1)[1])
+
+
+def replace(path: str, old: str, new: str, count: int = 1) -> None:
+  content: str = original(path)
+  if content.count(old) != count:
+    raise RuntimeError(f"Patch no longer matches {path}")
+  write(path, content.replace(old, new))
+
+
+def prepare(source: Path | None) -> None:
+  global SOURCE
+  if source is not None:
+    SOURCE = source.resolve()
+  if not (SOURCE / ".git").exists():
+    SOURCE.parent.mkdir(parents=True, exist_ok=True)
+    run(["git", "init", str(SOURCE)])
+    run(["git", "remote", "add", "origin", UPSTREAM_URL], SOURCE)
+    run(["git", "fetch", "--depth", "1", "origin", UPSTREAM_SHA], SOURCE)
+    run(["git", "checkout", "--detach", UPSTREAM_SHA], SOURCE)
+  revision: str = run(["git", "rev-parse", "HEAD"], SOURCE)
+  if revision != UPSTREAM_SHA:
+    raise RuntimeError(f"Expected upstream revision {UPSTREAM_SHA}, got {revision}")
+  DESTINATION.mkdir(parents=True, exist_ok=True)
+  archive: subprocess.Popen[bytes] = subprocess.Popen(["git", "archive", UPSTREAM_SHA], cwd=SOURCE, stdout=subprocess.PIPE)
+  subprocess.run(["tar", "-xf", "-", "-C", str(DESTINATION)], stdin=archive.stdout, check=True)
+  if archive.stdout is not None:
+    archive.stdout.close()
+  if archive.wait() != 0:
+    raise RuntimeError("Cannot materialize pinned source")
+  excluded: dict[str, str] = {
+    "internal/proc/conn_darwin.go": "darwin && cgo && !ios",
+    "internal/proc/disclaim_darwin.go": "darwin && cgo && !ios",
+    "internal/autostart/autostart_sm_darwin.go": "darwin && cgo && !ios",
+    "internal/dirent/watch_darwin.go": "darwin && cgo && !ios",
+    "internal/agent/applink_darwin.go": "darwin && cgo && !ios",
+    "internal/awake/nap_darwin.go": "darwin && cgo && !ios",
+    "internal/gui/trayimage_darwin.go": "darwin && cgo && !ios",
+    "internal/gui/trayimage_click_darwin.go": "darwin && cgo && !ios",
+    "internal/gui/dockflap_darwin.go": "darwin && cgo && !ios",
+    "internal/gui/terminal_apps_darwin.go": "darwin && cgo && !ios",
+    "internal/gui/terminal_apps_darwin.m": "darwin && !ios",
+  }
+  fallbacks: dict[str, str] = {
+    "internal/proc/conn_other.go": "ios || (!darwin && !linux && !windows)",
+    "internal/proc/disclaim_other.go": "ios || !darwin || !cgo",
+    "internal/dirent/watch_other.go": "ios || !darwin || !cgo",
+    "internal/agent/applink_other.go": "ios || (!windows && !(darwin && cgo))",
+    "internal/awake/nap_other.go": "ios || !darwin || !cgo",
+    "internal/gui/trayimage_other.go": "ios || !darwin || !cgo",
+    "internal/gui/dockflap_other.go": "ios || !darwin || !cgo",
+    "internal/gui/terminal_apps_other.go": "ios || !darwin || !cgo",
+  }
+  path: str
+  condition: str
+  for path, condition in (excluded | fallbacks).items():
+    retag(path, condition)
+  path = "internal/pii/guard/coreml/coreml_darwin.go"
+  content: str = original(path)
+  content = content.replace("@available(macOS 13, *)", "@available(iOS 16.0, macOS 13.0, *)")
+  content = content.replace("@available(macOS 14.4, *)", "@available(iOS 17.4, macOS 14.4, *)")
+  write(path, content)
+  shutil.copyfile(REPOSITORY / "CoreBridge" / "overlay" / "gui_ios.go", DESTINATION / "internal" / "gui" / "bridge_ios.go")
+  bridge: Path = DESTINATION / "cmd" / "magpieios"
+  bridge.mkdir(parents=True, exist_ok=True)
+  filename: str
+  for filename in ("main.go", "log.go", "startup.go", "free.c"):
+    shutil.copyfile(REPOSITORY / "CoreBridge" / filename, bridge / filename)
+  include: Path = REPOSITORY / "build" / "core" / "include"
+  include.mkdir(parents=True, exist_ok=True)
+  shutil.copyfile(REPOSITORY / "CoreBridge" / "MagpieCore.h", include / "MagpieCore.h")
+  manifest: dict[str, object] = {"repository": UPSTREAM_URL, "revision": UPSTREAM_SHA, "tags": ["nogui"], "excluded": list(excluded), "fallbacks": list(fallbacks), "native": ["Foundation", "CoreFoundation", "CoreGraphics", "Vision", "CoreML", "Security"]}
+  (REPOSITORY / "build" / "core-preparation.json").write_text(json.dumps(manifest, indent=2) + "\n")
+  print(f"Prepared Magpie {UPSTREAM_SHA} at {DESTINATION}")
+
+
+def main() -> None:
+  parser: argparse.ArgumentParser = argparse.ArgumentParser()
+  parser.add_argument("--source", type=Path)
+  arguments: argparse.Namespace = parser.parse_args()
+  prepare(arguments.source)
+
+
+if __name__ == "__main__":
+  main()

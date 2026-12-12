@@ -1,0 +1,1 @@
+#include "../CoreBridge/MagpieCore.h"

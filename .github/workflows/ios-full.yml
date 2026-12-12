@@ -1,0 +1,79 @@
+name: iOS Full unsigned (pinned Go core)
+
+on:
+  push:
+    branches: [port/upstream-ios-20261212]
+    paths:
+      - 'CoreBridge/**'
+      - 'Native/**'
+      - 'Tests/**'
+      - 'MagpieApp/Assets.xcassets/**'
+      - 'UPSTREAM_SHA'
+      - 'project-full.yml'
+      - 'ci/full/**'
+      - 'ci/test-ios.sh'
+      - '.github/workflows/ios-full.yml'
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: 'Bundle ID for later local certificate signing'
+        type: string
+        required: true
+        default: com.magpie.client
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-full-unsigned-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+  GOTOOLCHAIN: local
+  UPSTREAM_DIR: build/upstream
+  PROJECT_FILE: MagpieFull.xcodeproj
+  SCHEME: MagpieFull
+  CONFIGURATION: Release
+  MAGPIE_BUNDLE_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_id || 'com.magpie.client' }}
+
+jobs:
+  unsigned:
+    name: Test and package unsigned device IPA
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Check out the triggering commit without persisting a token
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate bundle ID and fetch the locked upstream revision
+        run: bash ci/full/prepare.sh source
+      - name: Install the upstream's exact Go toolchain
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: build/upstream/go.mod
+          check-latest: false
+          cache: false
+      - name: Build device and simulator core and generate Full project
+        run: bash ci/full/prepare.sh build
+      - name: Simulator unit and UI test gate
+        run: bash ci/test-ios.sh
+      - name: Archive and package unsigned IPA for local signing
+        run: bash ci/full/package.sh unsigned
+      - name: Upload only unsigned deliverables
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: magpie-full-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/full/dist/unsigned/MagpieFull-unsigned.ipa
+            build/full/dist/unsigned/SHA256SUMS
+            build/full/dist/unsigned/build-manifest.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

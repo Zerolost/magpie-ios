@@ -3,3 +3,6 @@ build/
 DerivedData/
 *.xcuserstate
 *.xcworkspace/xcuserdata/
+__pycache__/
+*.pyc
+artifacts/
