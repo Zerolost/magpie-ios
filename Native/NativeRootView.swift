@@ -11,81 +11,12 @@ struct NativeRootView: View {
 
   var body: some View {
     rootTabs
-    .tint(.indigo)
-    .toolbarBackground(.visible, for: .tabBar)
-    .onAppear {
-      model.startLocalIfNeeded()
-      model.openWebView("providers")
-    }
-    .onChange(of: selectedTab) { _, tab in
-      if tab == 0 {
-        model.openWebView("providers")
-      } else if tab == 1 {
-        model.openWebView("plugins")
-      }
-    }
-    .onOpenURL { url in
-      model.handleIncomingURL(url)
-    }
-    .onChange(of: scenePhase) { _, phase in
-      model.updateActivity(phase)
-    }
-    .onChange(of: model.pendingImport?.id) { _, value in
-      showingImport = value != nil
-    }
-    .onChange(of: model.pendingRemoteLink?.id) { _, value in
-      showingRemoteLink = value != nil
-    }
-    .onChange(of: model.notice) { _, value in
-      showingNotice = value != nil
-    }
-    .onChange(of: model.selectedDocumentURL) { _, value in
-      if let value {
-        shareItem = NativeShareItem(url: value)
-      }
-    }
-    .sheet(isPresented: $showingImport, onDismiss: model.cancelImport) {
-      if let preview = model.pendingImport {
-        NativeImportConfirmation(preview: preview, onConfirm: {
-          model.confirmImport(preview)
-        }, onCancel: {
-          model.cancelImport()
-        })
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-      }
-    }
-    .sheet(isPresented: $showingRemoteLink, onDismiss: model.cancelRemoteSignInLink) {
-      if let preview = model.pendingRemoteLink {
-        NativeRemoteSignInConfirmation(preview: preview) {
-          model.confirmRemoteSignInLink(preview)
-          selectedTab = 0
-        } onCancel: {
-          model.cancelRemoteSignInLink()
-        }
-        .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
-      }
-    }
-    .sheet(item: $shareItem) { item in
-      NativeActivitySheet(items: [item.url])
-        .presentationDetents([.medium, .large])
-    }
-    .confirmationDialog(externalTitle, isPresented: externalDialogBinding, titleVisibility: .visible) {
-      Button("在其他 App 中打开") {
-        model.confirmExternalURL()
-      }
-      Button("取消", role: .cancel) {
-        model.cancelExternalURL()
-      }
-    } message: {
-      Text("此链接会离开 Magpie。请确认你信任该目标位置；链接中的查询参数不会显示在此处。")
-    }
-    .alert("Magpie", isPresented: $showingNotice) {
-      Button("知道了") { model.clearNotice() }
-    } message: {
-      Text(model.notice ?? "")
-    }
+      .tint(.indigo)
+      .toolbarBackground(.visible, for: .tabBar)
+      .modifier(NativeRootLifecycleModifier(model: model, selectedTab: $selectedTab))
+      .modifier(NativeRootPresentationStateModifier(model: model, showingImport: $showingImport, showingRemoteLink: $showingRemoteLink, showingNotice: $showingNotice, shareItem: $shareItem))
+      .modifier(NativeRootSheetsModifier(model: model, selectedTab: $selectedTab, showingImport: $showingImport, showingRemoteLink: $showingRemoteLink, shareItem: $shareItem))
+      .modifier(NativeRootAlertsModifier(model: model, showingNotice: $showingNotice))
   }
 
   private var rootTabs: some View {
