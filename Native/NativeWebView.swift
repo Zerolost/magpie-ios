@@ -12,6 +12,7 @@ struct NativeWebScreen: View {
         NativeStatusCard(model: model)
         if model.pageURL != nil {
           NativeMagpieWebView(model: model)
+            .id(model.pageDataStoreIdentifier)
             .accessibilityIdentifier("magpie.web")
         } else {
           ContentUnavailableView {
@@ -115,7 +116,11 @@ private struct NativeMagpieWebView: UIViewRepresentable {
 
   func makeUIView(context: Context) -> WKWebView {
     let configuration = WKWebViewConfiguration()
-    configuration.websiteDataStore = .default()
+    if #available(iOS 17.0, *), let identifier = model.pageDataStoreIdentifier {
+      configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: identifier)
+    } else {
+      configuration.websiteDataStore = .default()
+    }
     configuration.allowsInlineMediaPlayback = true
     configuration.mediaTypesRequiringUserActionForPlayback = .all
     let webView = WKWebView(frame: .zero, configuration: configuration)

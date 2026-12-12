@@ -43,6 +43,7 @@ final class NativeHostModel: ObservableObject {
   @Published private(set) var localURL: URL?
   @Published private(set) var pageURL: URL?
   @Published private(set) var pageIsRemote = false
+  @Published private(set) var pageDataStoreIdentifier: UUID?
   @Published private(set) var pageProgress: Double = 0
   @Published private(set) var pageMessage = "Starting local Magpie service."
   @Published private(set) var pageIsLoading = false
@@ -111,6 +112,7 @@ final class NativeHostModel: ObservableObject {
     let rootPath = storageRoot.path
     localState = .starting
     pageIsRemote = false
+    pageDataStoreIdentifier = nil
     pageURL = nil
     pageMessage = "Starting the local Magpie service."
     pageIsLoading = true
@@ -310,6 +312,7 @@ final class NativeHostModel: ObservableObject {
     }
     pageURL = url
     pageIsRemote = true
+    pageDataStoreIdentifier = connection.id
     pageMessage = "Opening remote Magpie. The Web UI key is sent only to this saved origin."
     pageProgress = 0
     pageIsLoading = true
@@ -377,6 +380,7 @@ final class NativeHostModel: ObservableObject {
     }
     pageURL = destination
     pageIsRemote = false
+    pageDataStoreIdentifier = nil
     pageReloadRevision += 1
     pageMessage = "Review the import in Magpie before saving it."
   }
@@ -491,8 +495,11 @@ final class NativeHostModel: ObservableObject {
       return NativeImportPreview(source: URL(string: "magpie://import")!, name: "Invalid link", endpoints: [], modelNames: [], containsCredential: false, rejection: "This is not a valid Magpie import link.")
     }
     let action = components.host?.lowercased() ?? components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+    if ["plugin", "group", "rule", "instructions"].contains(action) {
+      return NativeImportPreview(source: url, name: action.capitalized, endpoints: [], modelNames: [], containsCredential: false, rejection: nil)
+    }
     guard action == "import" else {
-      return NativeImportPreview(source: url, name: "Unsupported Magpie link", endpoints: [], modelNames: [], containsCredential: false, rejection: "Only magpie://import links are handled here. Plugin, group, and library links are not installed or opened automatically.")
+      return NativeImportPreview(source: url, name: "Unsupported Magpie link", endpoints: [], modelNames: [], containsCredential: false, rejection: "This link type is not supported by Magpie.")
     }
     let values = components.queryItems ?? []
     let allowed = Set(["preset", "region", "name", "id", "key", "chat", "responses", "anthropic", "gemini", "models", "catalog", "website", "keys", "icon", "balance", "balance_path", "balance_method"])

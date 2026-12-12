@@ -12,6 +12,9 @@ struct NativeSettingsScreen: View {
       Form {
         Section("Local Magpie core") {
           LabeledContent("Status", value: model.localState.title)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Status")
+            .accessibilityValue(model.localState.title)
             .accessibilityIdentifier("magpie.status")
           if let notice = model.foregroundNotice {
             Label(notice, systemImage: "moon.zzz")

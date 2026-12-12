@@ -182,7 +182,7 @@ private struct NativeImportConfirmation: View {
           }
         } else {
           Section {
-            Text("Nothing is saved until you confirm. The current Go bridge does not expose the upstream import operation, so confirming will not add a provider.")
+            Text("Continue to Magpie's original import preview. Review the provider, routing group, plugin, or library item there before saving anything.")
               .foregroundStyle(.secondary)
           }
         }

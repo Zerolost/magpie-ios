@@ -25,7 +25,7 @@
   <key>NSCameraUsageDescription</key><string>Capture an image for a page or artifact only when you choose the camera.</string>
   <key>NSPhotoLibraryUsageDescription</key><string>Select an image to upload when you choose a photo.</string>
   <key>NSAppTransportSecurity</key>
-  <dict><key>NSAllowsLocalNetworking</key><true/><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
+  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>UIFileSharingEnabled</key><true/>
   <key>LSSupportsOpeningDocumentsInPlace</key><true/>
 </dict>

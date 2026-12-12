@@ -21,6 +21,8 @@ final class NativeSmokeTests: XCTestCase {
     XCTAssertTrue(app.navigationBars["Connections"].waitForExistence(timeout: 10))
     app.tabBars.buttons["Settings"].tap()
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
-    XCTAssertTrue(app.staticTexts["Local service running"].firstMatch.exists)
+    let status: XCUIElement = app.descendants(matching: .any)["magpie.status"]
+    XCTAssertTrue(status.waitForExistence(timeout: 10))
+    XCTAssertEqual(status.value as? String, "Local service running")
   }
 }
