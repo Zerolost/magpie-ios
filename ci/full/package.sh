@@ -25,7 +25,7 @@ xcodebuild archive \
 declare app="$archive/Products/Applications/Magpie.app"
 test -s "$app/Info.plist"
 test -s "$app/Magpie"
-xcrun lipo -verify_arch arm64 "$app/Magpie"
+xcrun lipo "$app/Magpie" -verify_arch arm64
 python3 - "$app" <<'PY'
 from typing import Any
 from pathlib import Path
