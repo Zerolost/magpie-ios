@@ -257,7 +257,9 @@ enum NativeEndpointPolicy {
     if host == "localhost" || host == "::1" || host == "[::1]" || host.hasSuffix(".local") {
       return true
     }
-    let octets = host.split(separator: ".").compactMap { UInt8($0) }
+    let parts: [Substring] = host.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 4, parts.allSatisfy({ UInt8($0) != nil }) else { return false }
+    let octets: [UInt8] = parts.compactMap { UInt8($0) }
     guard octets.count == 4 else { return false }
     if octets[0] == 10 || octets[0] == 127 {
       return true

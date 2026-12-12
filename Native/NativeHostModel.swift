@@ -67,11 +67,12 @@ final class NativeHostModel: ObservableObject {
   private var selectedDocumentHasAccess = false
 
   init() {
-    let environment = ProcessInfo.processInfo.environment
-    isUITest = environment["MAGPIE_UI_TEST"] != nil
-    let fileManager = FileManager.default
+    let environment: [String: String] = ProcessInfo.processInfo.environment
+    let testing: Bool = environment["MAGPIE_UI_TEST"] != nil
+    isUITest = testing
+    let fileManager: FileManager = FileManager.default
     let baseURL: URL
-    if isUITest {
+    if testing {
       baseURL = fileManager.temporaryDirectory
         .appendingPathComponent("MagpieUITest-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
     } else {
@@ -80,8 +81,9 @@ final class NativeHostModel: ObservableObject {
       baseURL = applicationSupport.appendingPathComponent("Magpie", isDirectory: true)
     }
     storageRoot = baseURL
-    repository = NativeConnectionRepository(rootURL: baseURL)
-    remoteConnections = isUITest ? [] : repository.load()
+    let connectionRepository: NativeConnectionRepository = NativeConnectionRepository(rootURL: baseURL)
+    repository = connectionRepository
+    remoteConnections = testing ? [] : connectionRepository.load()
   }
 
   var foregroundNotice: String? {
