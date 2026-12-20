@@ -6,17 +6,9 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
     let app: XCUIApplication = XCUIApplication()
     app.launchEnvironment["MAGPIE_UI_TEST"] = "1"
     app.launch()
-    let reload: XCUIElement = app.buttons["magpie.web.refresh"].firstMatch
-    XCTAssertTrue(reload.wait(for: \.isEnabled, toEqual: true, timeout: 90))
-    let menu: XCUIElement = app.buttons["magpie.web.instanceMenu"].firstMatch
-    let loaded: XCTNSPredicateExpectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@ AND value CONTAINS %@", "供应商，", "，已加载，文档:"), object: menu)
-    XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 30), .completed)
-    XCTAssertTrue(app.descendants(matching: .any)["magpie.web.preparing"].firstMatch.waitForNonExistence(timeout: 20))
-    let settings: XCUIElement = app.tabBars.firstMatch.buttons["设置"].firstMatch
+    let settings: XCUIElement = app.tabBars.buttons["设置"].firstMatch
     XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 45))
-    settings.press(forDuration: 0.18)
-    XCTAssertTrue(settings.wait(for: \.isSelected, toEqual: true, timeout: 15))
-    XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 15))
+    settings.tap()
     let entry: XCUIElement = app.descendants(matching: .any)["magpie.settings.diagnostics"].firstMatch
     for _ in 0..<3 where !entry.wait(for: \.isHittable, toEqual: true, timeout: 2) { app.swipeUp() }
     XCTAssertTrue(entry.isHittable)

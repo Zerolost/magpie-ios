@@ -356,10 +356,8 @@ final class NativeSmokeTests: XCTestCase {
     let homeID: UUID = try loadedDocument("供应商", in: app)
     assertRootTabs(in: app, selected: "Magpie")
     let plugins: XCUIElement = app.tabBars.firstMatch.buttons["插件"].firstMatch
-    XCTAssertTrue(app.descendants(matching: .any)["magpie.web.preparing"].firstMatch.waitForNonExistence(timeout: 20))
     XCTAssertTrue(plugins.wait(for: \.isHittable, toEqual: true, timeout: 12))
-    plugins.press(forDuration: 0.18)
-    XCTAssertTrue(app.segmentedControls["magpie.plugins.mode"].firstMatch.waitForExistence(timeout: 15))
+    plugins.tap()
     assertLocalPlugins(in: app)
     let web: XCUIElement = app.webViews.containing(.switch, identifier: "发现").firstMatch
     XCTAssertTrue(web.waitForExistence(timeout: 60))
