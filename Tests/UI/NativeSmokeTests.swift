@@ -353,10 +353,15 @@ final class NativeSmokeTests: XCTestCase {
 
   func testPluginManualKeyboardRestoresViewport() throws {
     let app: XCUIApplication = launchProviders("dark")
-    app.tabBars.buttons["插件"].tap()
-    let web: XCUIElement = app.webViews.firstMatch
+    let homeID: UUID = try loadedDocument("供应商", in: app)
+    assertRootTabs(in: app, selected: "Magpie")
+    let plugins: XCUIElement = app.tabBars.firstMatch.buttons["插件"].firstMatch
+    XCTAssertTrue(plugins.wait(for: \.isHittable, toEqual: true, timeout: 12))
+    plugins.tap()
+    assertLocalPlugins(in: app)
+    let web: XCUIElement = app.webViews.containing(.switch, identifier: "发现").firstMatch
     XCTAssertTrue(web.waitForExistence(timeout: 60))
-    _ = try loadedDocument("插件", in: app)
+    XCTAssertNotEqual(try loadedDocument("插件", in: app), homeID)
     let discover: XCUIElement = web.switches["发现"].firstMatch
     XCTAssertTrue(discover.wait(for: \.isHittable, toEqual: true, timeout: 90))
     discover.tap()

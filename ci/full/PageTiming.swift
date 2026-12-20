@@ -12,10 +12,14 @@ final class PageTiming: XCTestCase {
     let heading: XCUIElement = app.staticTexts["magpie.web.pageTitle"].firstMatch
     XCTAssertTrue(reload.wait(for: \.isEnabled, toEqual: true, timeout: 90))
     XCTAssertTrue(heading.wait(for: \.label, toEqual: "供应商", timeout: 20))
-    let ready: Double = now() - start
     let tabs: XCUIElement = app.tabBars.firstMatch
-    let modern: Bool = tabs.buttons["插件"].exists
     let menu: XCUIElement = app.buttons["magpie.web.instanceMenu"].firstMatch
+    let document: XCTNSPredicateExpectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@ AND value CONTAINS %@", "供应商，", "，已加载，文档:"), object: menu)
+    XCTAssertEqual(XCTWaiter.wait(for: [document], timeout: 30), .completed)
+    XCTAssertTrue(tabs.buttons["Magpie"].wait(for: \.isSelected, toEqual: true, timeout: 20))
+    let modern: Bool = tabs.buttons["插件"].exists
+    XCTAssertTrue(modern)
+    let ready: Double = now() - start
     let plugins: XCUIElement = tabs.buttons["插件"].firstMatch
     let home: XCUIElement = tabs.buttons["Magpie"].firstMatch
     var open: [Double] = []

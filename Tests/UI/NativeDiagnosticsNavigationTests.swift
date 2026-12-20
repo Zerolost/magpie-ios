@@ -17,11 +17,25 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
     let panel: XCUIElement = app.descendants(matching: .any)["magpie.diagnostics.readout"].firstMatch
     func toggle(_ name: String) {
       let control: XCUIElement = app.switches["magpie.diagnostics." + name].firstMatch
-      for _ in 0..<3 where !control.wait(for: \.isHittable, toEqual: true, timeout: 2) {
-        if name == "enabled" { app.swipeDown() } else { app.swipeUp() }
+      let bar: XCUIElement = app.navigationBars["诊断模式"].firstMatch
+      let tabs: XCUIElement = app.tabBars.firstMatch
+      func exposed() -> Bool {
+        guard control.exists, control.isHittable else { return false }
+        let frame: CGRect = control.frame
+        return frame.minY >= bar.frame.maxY && frame.maxY <= tabs.frame.minY - 4
       }
-      XCTAssertTrue(control.isHittable, name)
-      control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+      for _ in 0..<6 {
+        if exposed() { break }
+        let above: Bool = control.exists ? control.frame.midY < app.frame.midY : name == "enabled"
+        let start: XCUICoordinate = app.coordinate(withNormalizedOffset: CGVector(dx: 0.44, dy: 0.54))
+        let finish: XCUICoordinate = start.withOffset(CGVector(dx: 0, dy: above ? 160 : -160))
+        start.press(forDuration: 0.08, thenDragTo: finish, withVelocity: .slow, thenHoldForDuration: 0.35)
+      }
+      XCTAssertTrue(exposed(), name)
+      let expected: String = control.value as? String == "1" ? "0" : "1"
+      control.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
+      let changed: XCTNSPredicateExpectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: control)
+      XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed, name)
     }
     XCTAssertFalse(panel.exists)
     toggle("enabled")
