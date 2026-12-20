@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/images/magpie.png" width="88" alt="Magpie 图标">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/magpie-dark.png">
+    <img src="docs/images/magpie.png" width="88" height="88" alt="Magpie 喜鹊图标">
+  </picture>
 </p>
 
 <h1 align="center">Magpie iOS</h1>
