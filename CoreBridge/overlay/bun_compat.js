@@ -2039,7 +2039,7 @@ const require = (() => {
     if (name === 'bun') return Bun
     if (!workerArgs && name === '@opencode-ai/plugin') return {tool}
     if (!workerArgs && name === '@opencode-ai/plugin/bun/node:crypto') return crypto
-    throw new Error('iPhone 暂不支持此依赖')
+    throw new Error('本机暂不支持此依赖，请切换到远程实例')
   }
   load.resolve = name => { load(name); return name }
   const createRequire = source => {

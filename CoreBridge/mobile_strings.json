@@ -1,0 +1,394 @@
+{
+  "A computer asleep then checks in when it wakes.": {
+    "en": "If iOS suspends Magpie, check-in may be delayed until the app resumes.",
+    "zh": "如果到点时 Magpie 已被 iOS 挂起，签到可能会延后。",
+    "zh-TW": "如果時間到了但 iOS 已暫停 Magpie，簽到可能會延後。",
+    "ja": "iOS が Magpie を一時停止すると、チェックインは再開後になることがあります。",
+    "de": "Wenn iOS Magpie pausiert, kann sich der Check-in bis zur Fortsetzung verzögern.",
+    "ko": "iOS가 Magpie를 일시 정지하면 앱이 다시 실행될 때까지 출석 확인이 지연될 수 있습니다."
+  },
+  "Closing the window keeps magpie running in the menu bar.": {
+    "en": "iOS may suspend Magpie in the background. Keep the app open while using the gateway.",
+    "zh": "切到后台后，iOS 可能会挂起 Magpie。使用本机网关时，请尽量让 App 保持在前台。",
+    "zh-TW": "切到背景後，iOS 可能會暫停 Magpie。使用本機閘道時，請盡量讓 App 保持在前景。",
+    "ja": "iOS はバックグラウンドで Magpie を一時停止することがあります。ゲートウェイの使用中はアプリを開いたままにしてください。",
+    "de": "iOS kann Magpie im Hintergrund pausieren. Lass die App während der Gateway-Nutzung im Vordergrund.",
+    "ko": "iOS가 백그라운드에서 Magpie를 일시 정지할 수 있습니다. 게이트웨이를 사용하는 동안 앱을 열어 두세요."
+  },
+  "Closing the window keeps magpie running in the system tray.": {
+    "en": "iOS may suspend Magpie in the background. Keep the app open while using the gateway.",
+    "zh": "切到后台后，iOS 可能会挂起 Magpie。使用本机网关时，请尽量让 App 保持在前台。",
+    "zh-TW": "切到背景後，iOS 可能會暫停 Magpie。使用本機閘道時，請盡量讓 App 保持在前景。",
+    "ja": "iOS はバックグラウンドで Magpie を一時停止することがあります。ゲートウェイの使用中はアプリを開いたままにしてください。",
+    "de": "iOS kann Magpie im Hintergrund pausieren. Lass die App während der Gateway-Nutzung im Vordergrund.",
+    "ko": "iOS가 백그라운드에서 Magpie를 일시 정지할 수 있습니다. 게이트웨이를 사용하는 동안 앱을 열어 두세요."
+  },
+  "A closed window frees about 100 MB after a minute; the gateway and tasks keep running, only the page reloads": {
+    "en": "iOS may suspend Magpie in the background. Keep the app open while using the gateway.",
+    "zh": "切到后台后，iOS 可能会挂起 Magpie。使用本机网关时，请尽量让 App 保持在前台。",
+    "zh-TW": "切到背景後，iOS 可能會暫停 Magpie。使用本機閘道時，請盡量讓 App 保持在前景。",
+    "ja": "iOS はバックグラウンドで Magpie を一時停止することがあります。ゲートウェイの使用中はアプリを開いたままにしてください。",
+    "de": "iOS kann Magpie im Hintergrund pausieren. Lass die App während der Gateway-Nutzung im Vordergrund.",
+    "ko": "iOS가 백그라운드에서 Magpie를 일시 정지할 수 있습니다. 게이트웨이를 사용하는 동안 앱을 열어 두세요."
+  },
+  "Prevent sleep": {
+    "en": "Screen and background activity",
+    "zh": "亮屏与后台运行",
+    "zh-TW": "螢幕與背景執行",
+    "ja": "画面とバックグラウンド動作",
+    "de": "Bildschirm und Hintergrundaktivität",
+    "ko": "화면 및 백그라운드 동작"
+  },
+  "Keeps this computer awake while magpie runs tasks; closing the lid still puts it to sleep": {
+    "en": "To keep the screen on, use Settings in the Magpie app. iOS controls background activity.",
+    "zh": "如需保持亮屏，请在 App 的「设置」里开启「本机服务运行时保持亮屏」。后台运行时间由 iOS 决定。",
+    "zh-TW": "如需保持螢幕開啟，請在 App 的「設定」裡開啟本機服務的螢幕常亮選項。背景執行時間由 iOS 決定。",
+    "ja": "画面の自動ロックはアプリの設定で調整できます。バックグラウンドでの動作時間は iOS が決めます。",
+    "de": "Du kannst den Bildschirm in den App-Einstellungen eingeschaltet lassen. iOS begrenzt die Laufzeit im Hintergrund.",
+    "ko": "앱 설정에서 화면을 켜 둘 수 있습니다. 백그라운드 실행 시간은 iOS가 결정합니다."
+  },
+  "Keeps this computer and its screen awake while magpie runs tasks; closing the lid still puts it to sleep": {
+    "en": "To keep the screen on, use Settings in the Magpie app. iOS controls background activity.",
+    "zh": "如需保持亮屏，请在 App 的「设置」里开启「本机服务运行时保持亮屏」。后台运行时间由 iOS 决定。",
+    "zh-TW": "如需保持螢幕開啟，請在 App 的「設定」裡開啟本機服務的螢幕常亮選項。背景執行時間由 iOS 決定。",
+    "ja": "画面の自動ロックはアプリの設定で調整できます。バックグラウンドでの動作時間は iOS が決めます。",
+    "de": "Du kannst den Bildschirm in den App-Einstellungen eingeschaltet lassen. iOS begrenzt die Laufzeit im Hintergrund.",
+    "ko": "앱 설정에서 화면을 켜 둘 수 있습니다. 백그라운드 실행 시간은 iOS가 결정합니다."
+  },
+  "A computer asleep then sends it on waking, up to an hour late; later than that, the day is left be.": {
+    "en": "If iOS suspends Magpie, it can send the request up to an hour late. After that it skips the day.",
+    "zh": "如果 iOS 挂起了 Magpie，恢复运行时会补发一小时内错过的请求。超过一小时就跳过当天。",
+    "zh-TW": "若 iOS 暫停 Magpie，恢復執行時會補送一小時內錯過的請求。超過一小時就跳過當天。",
+    "ja": "一時停止中のリクエストは、1 時間以内に再開すると送信されます。それ以降はその日をスキップします。",
+    "de": "Nach einer Pause sendet Magpie bis zu eine Stunde später. Danach entfällt die Anfrage für diesen Tag.",
+    "ko": "앱이 1시간 이내에 다시 실행되면 놓친 요청을 보냅니다. 그 이후에는 해당 일정을 건너뜁니다."
+  },
+  "Nothing is sent while the computer sleeps: a window that resets then starts when it wakes, and counts from then.": {
+    "en": "Magpie cannot send requests while suspended. If the window resets then, timing starts when the app resumes.",
+    "zh": "Magpie 被挂起时无法发送请求。如果额度在这段时间重置，新周期从 App 恢复运行时开始计时。",
+    "zh-TW": "Magpie 暫停時無法傳送請求。如果額度在這段時間重設，新週期從 App 恢復執行時開始計時。",
+    "ja": "一時停止中は送信できません。その間にリセットされた利用枠はアプリの再開時から計測します。",
+    "de": "Während einer Pause sendet Magpie nichts. In dieser Zeit zurückgesetzte Zeitfenster beginnen beim Fortsetzen.",
+    "ko": "일시 정지 중에는 요청을 보낼 수 없습니다. 이때 초기화된 사용 한도는 앱이 다시 실행될 때부터 계산됩니다."
+  },
+  "magpie made no reading: it wasn't running, the computer slept, or nothing asked for one (Background refresh off)": {
+    "en": "No reading was taken. Magpie may have been closed or suspended, or background refresh was off.",
+    "zh": "这段时间没有读取额度。可能是 Magpie 未运行、被 iOS 挂起，或没有开启后台刷新。",
+    "zh-TW": "這段時間沒有讀取額度。可能是 Magpie 未執行、被 iOS 暫停，或未開啟背景重新整理。",
+    "ja": "利用枠を取得できませんでした。アプリが終了または一時停止していたか、バックグラウンド更新がオフだった可能性があります。",
+    "de": "Keine Messung. Magpie war möglicherweise geschlossen oder pausiert oder die Hintergrundaktualisierung war aus.",
+    "ko": "한도 기록이 없습니다. 앱이 닫혔거나 일시 정지되었거나 백그라운드 새로 고침이 꺼져 있었을 수 있습니다."
+  },
+  "In magpie's own folder: a reinstalled system or a lost disk takes these backups too. Pick a folder on another disk, or one a cloud drive syncs": {
+    "en": "These backups are stored in Magpie and are deleted with the app. Export a copy or set up sync before deleting it.",
+    "zh": "备份保存在 Magpie 里，删除 App 时也会一起删除。请先导出一份备份，或确认需要的内容已同步。",
+    "zh-TW": "備份儲存在 Magpie 裡，刪除 App 時也會一起刪除。請先匯出一份備份，或確認需要的內容已同步。",
+    "ja": "アプリを削除するとバックアップも消えます。先にエクスポートするか、同期を確認してください。",
+    "de": "Beim Löschen der App gehen auch diese Backups verloren. Exportiere sie vorher oder prüfe die Synchronisierung.",
+    "ko": "앱을 삭제하면 백업도 삭제됩니다. 먼저 내보내거나 동기화 여부를 확인하세요."
+  },
+  "Your providers, settings and profiles, without API keys or sign-ins, into a folder on this computer": {
+    "en": "Saves providers, settings and profiles on this device without API keys or sign-ins.",
+    "zh": "供应商、设置和配置方案会备份到本机，不含 API 密钥或登录信息。",
+    "zh-TW": "供應商、設定和設定檔會備份到本機，不含 API 金鑰或登入資訊。",
+    "ja": "プロバイダ、設定、プロファイルをこのデバイスに保存します。API キーとログイン情報は含みません。",
+    "de": "Sichert Anbieter, Einstellungen und Profile auf diesem Gerät, ohne API-Schlüssel oder Anmeldedaten.",
+    "ko": "이 기기에 공급자, 설정, 프로필을 저장합니다. API 키와 로그인 정보는 제외합니다."
+  },
+  "Your providers, settings and profiles, without API keys, and the sign-ins sealed with a passphrase, into a folder on this computer": {
+    "en": "Saves providers, settings and profiles on this device. Sign-ins are encrypted with your passphrase. API keys are excluded.",
+    "zh": "供应商、设置和配置方案会备份到本机。登录信息用口令加密，API 密钥不会备份。",
+    "zh-TW": "供應商、設定和設定檔會備份到本機。登入資訊以密碼加密，API 金鑰不會備份。",
+    "ja": "プロバイダ、設定、プロファイルをこのデバイスに保存します。ログイン情報はパスフレーズで暗号化し、API キーは含めません。",
+    "de": "Sichert Anbieter, Einstellungen und Profile auf diesem Gerät. Die Passphrase schützt die Anmeldedaten. API-Schlüssel sind ausgenommen.",
+    "ko": "이 기기에 공급자, 설정, 프로필을 저장합니다. 로그인 정보는 암호로 암호화하고 API 키는 제외합니다."
+  },
+  "Animations stand still, as with the system's Reduce Motion, so magpie keeps the computer less busy": {
+    "en": "Reduce animations to save power, like Reduce Motion in iOS.",
+    "zh": "减少界面动画，效果类似 iOS 的「减弱动态效果」。",
+    "zh-TW": "減少介面動畫，效果類似 iOS 的「減少動態效果」。",
+    "ja": "iOS の「視差効果を減らす」と同様にアニメーションを減らします。",
+    "de": "Reduziert Animationen wie „Bewegung reduzieren“ unter iOS.",
+    "ko": "iOS의 동작 줄이기와 비슷하게 애니메이션을 줄입니다."
+  },
+  "Saved, but {host} didn't answer on port {port}: that computer may be off or asleep, at another address, or its firewall blocks the port. Share on local network must be on there too": {
+    "en": "Saved. No response from {host} on port {port}. Check the address, network and LAN sharing on the other device.",
+    "zh": "已保存，但 {host} 的 {port} 端口没有响应。请检查地址和网络，并确认对方设备已开启局域网共享。",
+    "zh-TW": "已儲存，但 {host} 的 {port} 連接埠沒有回應。請檢查位址與網路，並確認對方裝置已開啟區域網路共享。",
+    "ja": "保存しました。{host} のポート {port} から応答がありません。アドレス、ネットワーク、相手の LAN 共有設定を確認してください。",
+    "de": "Gespeichert. Keine Antwort von {host} an Port {port}. Prüfe Adresse, Netzwerk und LAN-Freigabe am anderen Gerät.",
+    "ko": "저장했습니다. {host}의 {port} 포트에서 응답이 없습니다. 주소, 네트워크 및 상대 기기의 LAN 공유 설정을 확인하세요."
+  },
+  "start it with magpie serve, or open magpie at login": {
+    "en": "If the local service has stopped, quit Magpie completely and reopen it.",
+    "zh": "如果本机服务已停止，请完全退出 Magpie 后重新打开。",
+    "zh-TW": "如果本機服務已停止，請完全結束 Magpie 後再重新開啟。",
+    "ja": "ローカルサービスが停止している場合は、Magpie を完全に終了してから開き直してください。",
+    "de": "Falls der lokale Dienst angehalten wurde, beende Magpie vollständig und öffne die App erneut.",
+    "ko": "로컬 서비스가 중지된 경우 Magpie를 완전히 종료한 후 다시 열어 주세요."
+  },
+  "{name}'s page can't be shown in magpie's window: its local service allows only other windows to frame it ({policy}). Update the plugin; if it is up to date, tell its author.": {
+    "en": "The {name} plugin blocks embedded pages ({policy}). Update it or contact its author.",
+    "zh": "插件 {name} 不允许在 App 内显示此页面（{policy}）。请更新插件，或联系插件作者。",
+    "zh-TW": "外掛 {name} 不允許在 App 內顯示此頁面（{policy}）。請更新外掛，或聯絡作者。",
+    "ja": "{name} はアプリ内表示を許可していません（{policy}）。更新するか作者に連絡してください。",
+    "de": "{name} blockiert eingebettete Seiten ({policy}). Aktualisiere das Plugin oder kontaktiere den Autor.",
+    "ko": "{name}에서 앱 내 표시를 허용하지 않습니다({policy}). 플러그인을 업데이트하거나 제작자에게 문의하세요."
+  },
+  "Right-click to test just this model": {
+    "en": "Test a single model from its menu.",
+    "zh": "在模型菜单里可以单独测试这个模型。",
+    "zh-TW": "可在模型選單裡單獨測試這個模型。",
+    "ja": "このモデルだけをテスト",
+    "de": "Nur dieses Modell testen",
+    "ko": "이 모델만 테스트"
+  },
+  "Right-click a model to test just it": {
+    "en": "Test a single model from its menu.",
+    "zh": "在模型菜单里可以单独测试这个模型。",
+    "zh-TW": "可在模型選單裡單獨測試這個模型。",
+    "ja": "このモデルだけをテスト",
+    "de": "Nur dieses Modell testen",
+    "ko": "이 모델만 테스트"
+  },
+  "{kind}, as you said; right-click to change": {
+    "en": "Model type set manually to {kind}",
+    "zh": "已手动设为{kind}",
+    "zh-TW": "已手動設為{kind}",
+    "ja": "手動設定済み：{kind}",
+    "de": "Manuell festgelegt auf {kind}",
+    "ko": "직접 지정한 유형 {kind}"
+  },
+  "Asked on {api} alone; right-click to change": {
+    "en": "Only use {api} for requests",
+    "zh": "仅使用 {api} 发送请求",
+    "zh-TW": "僅使用 {api} 傳送請求",
+    "ja": "{api} のみ使用",
+    "de": "Nur {api} verwenden",
+    "ko": "{api}만 사용"
+  },
+  "Right-click to change": {
+    "en": "Edit in the model menu",
+    "zh": "在模型菜单中修改",
+    "zh-TW": "在模型選單中修改",
+    "ja": "モデルメニューで変更",
+    "de": "Im Modellmenü ändern",
+    "ko": "모델 메뉴에서 변경"
+  },
+  "right-click to move it to the top or the bottom": {
+    "en": "Move to the top or bottom",
+    "zh": "可移到顶部或底部",
+    "zh-TW": "可移到最上方或最下方",
+    "ja": "先頭または末尾へ移動",
+    "de": "Nach oben oder unten verschieben",
+    "ko": "맨 위나 맨 아래로 이동"
+  },
+  "To make videos with a provider's model, right-click it in the provider's Model settings and choose Makes › Video model": {
+    "en": "In the provider’s Model settings, set the model type to Video model to generate videos.",
+    "zh": "在供应商的「模型设置」里，将模型类型设为「视频模型」，就可以用它生成视频。",
+    "zh-TW": "在供應商的「模型設定」裡，將模型類型設為「影片模型」，就可以用它產生影片。",
+    "ja": "モデル設定で種類を動画モデルにすると、動画を生成できます。",
+    "de": "Wähle in den Modelleinstellungen den Typ Videomodell, um Videos zu erstellen.",
+    "ko": "모델 설정에서 유형을 동영상 모델로 지정하면 동영상을 생성할 수 있습니다."
+  },
+  "{name} hidden. Right-click a section to show it again": {
+    "en": "{name} hidden. Use the section menu to show it again.",
+    "zh": "已隐藏 {name}，可在分区菜单中重新显示。",
+    "zh-TW": "已隱藏 {name}，可在分區選單中重新顯示。",
+    "ja": "{name} を非表示にしました。セクションメニューで再表示できます。",
+    "de": "{name} ausgeblendet. Im Abschnittsmenü kannst du es wieder einblenden.",
+    "ko": "{name} 숨김. 섹션 메뉴에서 다시 표시할 수 있습니다."
+  },
+  "Enter adds {id}": {
+    "en": "Use Return on the keyboard to add {id}",
+    "zh": "轻点键盘上的换行键添加 {id}",
+    "zh-TW": "點一下鍵盤上的換行鍵來加入 {id}",
+    "ja": "キーボードの改行キーで {id} を追加",
+    "de": "Mit der Eingabetaste {id} hinzufügen",
+    "ko": "키보드의 리턴 키로 {id} 추가"
+  },
+  "Hiding is for this panel only: routing, the Usage page and the menu bar still use what's hidden. The order is the Usage page's too.": {
+    "en": "Hiding a subscription here does not affect routing or Usage. This panel follows the order on the Usage page.",
+    "zh": "隐藏订阅只影响这个面板，路由和用量统计不受影响。这里的顺序与「用量」页一致。",
+    "zh-TW": "隱藏訂閱只影響這個面板，路由與用量統計不受影響。這裡的順序與「用量」頁一致。",
+    "ja": "ここで非表示にしてもルーティングと使用量には影響しません。順番は使用量ページと共通です。",
+    "de": "Ausblenden betrifft nur dieses Feld. Routing und Nutzung bleiben unverändert. Die Reihenfolge entspricht der Nutzungsseite.",
+    "ko": "여기에서 숨겨도 라우팅 및 사용량에 영향을 주지 않습니다. 순서는 사용량 페이지와 같습니다."
+  },
+  "When I ask: opening or refreshing the Usage page, a card's refresh, and magpie quota or accounts read them; routing, the menu bar and alerts go by the last reading till then. An account a vendor turns away for its quota is still read.": {
+    "en": "Open or refresh Usage, or refresh a card, to update allowances. Routing and alerts use the last reading. Magpie still checks accounts rejected for quota.",
+    "zh": "打开或刷新「用量」页，也可以单独刷新卡片。路由和提醒会沿用上次读到的额度。如果供应商因额度不足拒绝请求，Magpie 仍会检查该账号的额度。",
+    "zh-TW": "開啟或重新整理「用量」頁，也可以單獨重新整理卡片。路由和提醒沿用上次讀取的額度。如果供應商因額度不足拒絕請求，Magpie 仍會檢查該帳號的額度。",
+    "ja": "使用量ページを開くかページやカードを更新して取得します。ルーティングと通知には前回の値を使い、利用枠不足で拒否されると再確認します。",
+    "de": "Öffne oder aktualisiere die Nutzungsseite oder eine Karte. Routing und Hinweise nutzen den letzten Wert. Bei Ablehnung wegen des Limits prüft Magpie erneut.",
+    "ko": "사용량 페이지를 열거나 페이지 또는 카드를 새로 고쳐 한도를 확인합니다. 라우팅과 알림에는 최근 값을 사용하며 한도 초과로 거절되면 다시 확인합니다."
+  },
+  "When I ask: opening or refreshing the Usage page, a card's refresh, and magpie quota or accounts read them; routing, the tray and alerts go by the last reading till then. An account a vendor turns away for its quota is still read.": {
+    "en": "Open or refresh Usage, or refresh a card, to update allowances. Routing and alerts use the last reading. Magpie still checks accounts rejected for quota.",
+    "zh": "打开或刷新「用量」页，也可以单独刷新卡片。路由和提醒会沿用上次读到的额度。如果供应商因额度不足拒绝请求，Magpie 仍会检查该账号的额度。",
+    "zh-TW": "開啟或重新整理「用量」頁，也可以單獨重新整理卡片。路由和提醒沿用上次讀取的額度。如果供應商因額度不足拒絕請求，Magpie 仍會檢查該帳號的額度。",
+    "ja": "使用量ページを開くかページやカードを更新して取得します。ルーティングと通知には前回の値を使い、利用枠不足で拒否されると再確認します。",
+    "de": "Öffne oder aktualisiere die Nutzungsseite oder eine Karte. Routing und Hinweise nutzen den letzten Wert. Bei Ablehnung wegen des Limits prüft Magpie erneut.",
+    "ko": "사용량 페이지를 열거나 페이지 또는 카드를 새로 고쳐 한도를 확인합니다. 라우팅과 알림에는 최근 값을 사용하며 한도 초과로 거절되면 다시 확인합니다."
+  },
+  "How much of each window is used, or how much is left, on the Usage page, the panel and the menu bar": {
+    "en": "Show the used or remaining allowance for each period in Usage and the summary.",
+    "zh": "在用量页和用量速览里显示每个周期的已用额度或剩余额度。",
+    "zh-TW": "在用量頁與用量摘要中顯示每個週期的已用額度或剩餘額度。",
+    "ja": "使用量と概要に各期間の使用量または残量を表示します。",
+    "de": "Zeigt Verbrauch oder Restmenge je Zeitraum in Nutzung und Übersicht.",
+    "ko": "사용량과 요약에 기간별 사용량 또는 잔여량을 표시합니다."
+  },
+  "How much of each window is used, or how much is left, on the Usage page, the panel and the tray": {
+    "en": "Show the used or remaining allowance for each period in Usage and the summary.",
+    "zh": "在用量页和用量速览里显示每个周期的已用额度或剩余额度。",
+    "zh-TW": "在用量頁與用量摘要中顯示每個週期的已用額度或剩餘額度。",
+    "ja": "使用量と概要に各期間の使用量または残量を表示します。",
+    "de": "Zeigt Verbrauch oder Restmenge je Zeitraum in Nutzung und Übersicht.",
+    "ko": "사용량과 요약에 기간별 사용량 또는 잔여량을 표시합니다."
+  },
+  "What a cost — the Usage page's, the tray panel's, the TUI's and the CLI's — is shown as; a vendor's own balance, already in its own currency, is never converted": {
+    "en": "Display costs in this currency. Provider balances keep their original currency.",
+    "zh": "用此币种显示费用。供应商的账户余额仍按原币种显示。",
+    "zh-TW": "以此幣別顯示費用。供應商的帳戶餘額仍以原幣別顯示。",
+    "ja": "費用の表示通貨です。残高は元の通貨で表示します。",
+    "de": "Kosten in dieser Währung anzeigen. Guthaben bleiben in der ursprünglichen Währung.",
+    "ko": "비용을 이 통화로 표시합니다. 잔액은 원래 통화로 표시합니다."
+  },
+  "Downloading Bun {v}, which plugins run on, then installing…": {
+    "en": "Preparing plugin…",
+    "zh": "正在准备安装插件…",
+    "zh-TW": "正在準備安裝外掛…",
+    "ja": "インストールの準備中…",
+    "de": "Installation wird vorbereitet…",
+    "ko": "설치 준비 중…"
+  },
+  "Getting Bun…": {
+    "en": "Preparing plugin…",
+    "zh": "正在准备安装插件…",
+    "zh-TW": "正在準備安裝外掛…",
+    "ja": "インストールの準備中…",
+    "de": "Installation wird vorbereitet…",
+    "ko": "설치 준비 중…"
+  },
+  "Plugins run on Bun {v}, downloaded once": {
+    "en": "Uses the built-in plugin runtime",
+    "zh": "使用 App 内置的插件运行环境",
+    "zh-TW": "使用 App 內建的外掛執行環境",
+    "ja": "アプリ内で実行",
+    "de": "Integrierte Plugin-Laufzeit",
+    "ko": "앱 내장 환경에서 실행"
+  },
+  "Plugins run on Bun {v}": {
+    "en": "Uses the built-in plugin runtime",
+    "zh": "使用 App 内置的插件运行环境",
+    "zh-TW": "使用 App 內建的外掛執行環境",
+    "ja": "アプリ内で実行",
+    "de": "Integrierte Plugin-Laufzeit",
+    "ko": "앱 내장 환경에서 실행"
+  },
+  "Download the plugin list, plugins and Bun from mirrors in China first (npmmirror, jsDelivr), their official addresses after. Each is a copy of the very file, checked as the original is": {
+    "en": "Try mirrors in China for the plugin list and packages, then the official sources. Files are verified either way.",
+    "zh": "优先从国内镜像下载插件列表和安装包，失败后再从官方来源下载。两种方式都会校验文件。",
+    "zh-TW": "優先從中國大陸鏡像下載外掛清單與安裝套件，失敗後再從官方來源下載。兩種方式都會驗證檔案。",
+    "ja": "プラグイン一覧とパッケージは中国のミラーを優先し、失敗時は公式サイトから取得します。どちらも検証されます。",
+    "de": "Plugin-Liste und Pakete zuerst von chinesischen Spiegelservern laden, sonst aus der offiziellen Quelle. Dateien werden immer geprüft.",
+    "ko": "플러그인 목록과 패키지를 중국 미러에서 먼저 받고 실패하면 공식 서버에서 받습니다. 파일은 항상 검증합니다."
+  },
+  "Plugins sign in to coding plans and make their requests; the models then work in every agent, like any provider's. They're OpenCode's provider plugins or pi's packages, run on Bun.": {
+    "en": "Compatible plugins can sign in to a subscription and send requests. Add their models in Providers. Plugins that need a full Bun installation require a remote instance.",
+    "zh": "安装兼容的插件后，可以在「供应商」里登录订阅账号并添加模型。需要完整 Bun 环境的插件请在远程实例中运行。",
+    "zh-TW": "安裝相容的外掛後，可在「供應商」裡登入訂閱帳號並加入模型。需要完整 Bun 環境的外掛請在遠端執行個體中執行。",
+    "ja": "対応するプラグインでサインインし、モデルを追加できます。完全な Bun 環境が必要な場合はリモートを使ってください。",
+    "de": "Über kompatible Plugins kannst du dich anmelden und Modelle hinzufügen. Nutze für Plugins, die eine vollständige Bun-Installation benötigen, eine entfernte Instanz.",
+    "ko": "호환 플러그인으로 로그인하고 모델을 추가할 수 있습니다. 전체 Bun 환경이 필요하면 원격 인스턴스를 사용하세요."
+  },
+  "npm package or a folder on this computer": {
+    "en": "npm package or github:owner/repo",
+    "zh": "npm 包名或 github:用户名/仓库名",
+    "zh-TW": "npm 套件名稱或 github:使用者名稱/儲存庫名稱",
+    "ja": "npm パッケージ名または github:owner/repo",
+    "de": "npm-Paket oder github:owner/repo",
+    "ko": "npm 패키지 또는 github:owner/repo"
+  },
+  "npm package, GitHub repo (github:owner/repo) or a folder": {
+    "en": "npm package or github:owner/repo",
+    "zh": "npm 包名或 github:用户名/仓库名",
+    "zh-TW": "npm 套件名稱或 github:使用者名稱/儲存庫名稱",
+    "ja": "npm パッケージ名または github:owner/repo",
+    "de": "npm-Paket oder github:owner/repo",
+    "ko": "npm 패키지 또는 github:owner/repo"
+  },
+  "macOS is running magpie from a temporary copy, so it can't update itself; move magpie to Applications and open it from there.": {
+    "en": "Open Settings → Version Updates in the Magpie app to get the latest version.",
+    "zh": "请打开 App 的「设置」→「版本更新」，选择要下载的版本。",
+    "zh-TW": "請開啟 App 的「設定」→「版本更新」，選擇要下載的版本。",
+    "ja": "Magpie の設定でバージョン更新を開いてください。",
+    "de": "Öffne die Versionsupdates in den Magpie-Einstellungen.",
+    "ko": "Magpie 설정에서 버전 업데이트를 여세요."
+  },
+  "magpie is running from its disk image, so it can't update itself; drag it to Applications and open it from there.": {
+    "en": "Open Settings → Version Updates in the Magpie app to get the latest version.",
+    "zh": "请打开 App 的「设置」→「版本更新」，选择要下载的版本。",
+    "zh-TW": "請開啟 App 的「設定」→「版本更新」，選擇要下載的版本。",
+    "ja": "Magpie の設定でバージョン更新を開いてください。",
+    "de": "Öffne die Versionsupdates in den Magpie-Einstellungen.",
+    "ko": "Magpie 설정에서 버전 업데이트를 여세요."
+  },
+  "The app serves this window’s page with a key in its link, as magpie web does, while it runs. For a tunnel such as Cloudflare Tunnel, point it at http://127.0.0.1:{port}": {
+    "en": "Use LAN web sharing in the Magpie app to open the management page on another device. Check the port ({port}) and use the web key.",
+    "zh": "在 App 的「设置」里开启「共享管理网页」，用其他设备访问共享地址并输入网页密钥。请确认网页端口（{port}）。",
+    "zh-TW": "在 App 的「設定」裡開啟「共享管理網頁」，用其他裝置開啟共享位址並輸入網頁金鑰。請確認網頁連接埠（{port}）。",
+    "ja": "Magpie の設定で管理ページの共有をオンにし、ポート（{port}）を確認して別の端末から Web キーで開いてください。",
+    "de": "Aktiviere die Freigabe der Verwaltungsseite in Magpie. Prüfe den Port ({port}) und öffne die Seite mit dem Webschlüssel auf einem anderen Gerät.",
+    "ko": "Magpie 설정에서 관리 페이지 공유를 켜고 포트({port})를 확인한 뒤 다른 기기에서 웹 키로 여세요."
+  },
+  "Any key · no key attribution": {
+    "en": "Use the API key in Settings → Local proxy",
+    "zh": "使用「设置」里「本机代理」的 API 密钥",
+    "zh-TW": "使用「設定」中「本機代理」的 API 金鑰",
+    "ja": "設定のローカルプロキシにある API キーを使用",
+    "de": "API-Schlüssel unter Einstellungen → Lokaler Proxy verwenden",
+    "ko": "설정의 로컬 프록시 API 키 사용"
+  },
+  "Gateway keys are for other computers, a tunnel to this one such as Cloudflare Tunnel, and web pages: they are added here once Share on local network is on, or a web page is listed in Settings. Agents on this computer need none.": {
+    "en": "For a client on this device, copy the address and API key from Local proxy in Magpie Settings. Other devices need LAN sharing and a valid gateway key.",
+    "zh": "在同一台设备上使用其他 App 时，请从 Magpie 的「设置」→「本机代理」复制地址和 API 密钥。其他设备接入时，还需开启「允许局域网访问」并使用有效的网关密钥。",
+    "zh-TW": "在同一部裝置上使用其他 App 時，請從 Magpie 的「設定」→「本機代理」複製位址和 API 金鑰。其他裝置需開啟區域網路存取並使用有效的閘道金鑰。",
+    "ja": "同じ端末では Magpie の設定のローカルプロキシからアドレスと API キーをコピーします。別の端末では LAN 共有と有効なゲートウェイキーが必要です。",
+    "de": "Kopiere für Apps auf diesem Gerät Adresse und API-Schlüssel unter Einstellungen → Lokaler Proxy. Andere Geräte benötigen LAN-Freigabe und einen gültigen Gateway-Schlüssel.",
+    "ko": "같은 기기에서는 Magpie 설정의 로컬 프록시에서 주소와 API 키를 복사하세요. 다른 기기에는 LAN 공유와 유효한 게이트웨이 키가 필요합니다."
+  },
+  "{host} doesn’t answer as a magpie page: check the address and port (magpie web’s is 3430)": {
+    "en": "No Magpie page at {host}. Check the management page address and port on the other device.",
+    "zh": "无法在 {host} 打开 Magpie 管理页。请在对方设备上核对网页地址和端口。",
+    "zh-TW": "無法在 {host} 開啟 Magpie 管理頁。請在對方裝置上核對網頁位址和連接埠。",
+    "ja": "{host} で管理ページを開けません。相手の端末でアドレスとポートを確認してください。",
+    "de": "Keine Magpie-Seite unter {host}. Prüfe Adresse und Port der Verwaltungsseite auf dem anderen Gerät.",
+    "ko": "{host}에서 관리 페이지를 열 수 없습니다. 상대 기기에서 주소와 포트를 확인하세요."
+  },
+  "Everything on this page, larger, in this browser only": {
+    "en": "Adjust the size of text and controls on this page only",
+    "zh": "仅调整当前网页的文字和控件大小",
+    "zh-TW": "僅調整目前網頁的文字與控制項大小",
+    "ja": "このページの文字とボタンのサイズを調整",
+    "de": "Größe von Text und Bedienelementen nur für diese Seite ändern",
+    "ko": "이 페이지의 글자와 컨트롤 크기만 조절합니다"
+  },
+  "Now on: magpie web was started with --gateway": {
+    "en": "Gateway mode is enabled on this device",
+    "zh": "本机已开启网关模式",
+    "zh-TW": "本機已開啟閘道模式",
+    "ja": "この端末ではゲートウェイモードが有効です",
+    "de": "Gateway-Modus auf diesem Gerät aktiv",
+    "ko": "이 기기에서 게이트웨이 모드를 사용 중입니다"
+  },
+  "Gateway key rotated. Update clients on other computers.": {
+    "en": "Gateway key changed. Update the key in every client that uses it.",
+    "zh": "网关密钥已更换，请在使用此密钥的每个客户端中更新。",
+    "zh-TW": "閘道金鑰已更換，請在使用此金鑰的每個用戶端更新。",
+    "ja": "ゲートウェイキーを変更しました。使用中のすべてのクライアントで更新してください。",
+    "de": "Gateway-Schlüssel geändert. Aktualisiere ihn in allen betroffenen Clients.",
+    "ko": "게이트웨이 키가 변경되었습니다. 해당 키를 쓰는 모든 클라이언트에서 업데이트하세요."
+  }
+}

@@ -110,7 +110,7 @@ func PrepareMobile(name, source string) (string, error) {
 		return "", err
 	}
 	if len(tools) == 0 || len(tools) > 128 {
-		return "", errors.New("未找到可用的 OpenCode 工具。桌面服务商插件请使用远程实例")
+		return "", errors.New("未找到可在本机运行的 OpenCode 工具。如果插件依赖外部程序，请切换到远程实例")
 	}
 	return code, nil
 }
@@ -558,7 +558,7 @@ func mobileLoadWorker(ctx context.Context, source, file, root string, worker *io
 	}
 	mod, err := moejs.Compile("plugin.js", strings.Replace(mobileWrapper, "__IOS_BUNDLE__", source, 1))
 	if err != nil {
-		return nil, errors.New("iPhone 无法解析此插件，请导入独立的 JS 或 TS 模块")
+		return nil, errors.New("本机无法解析此插件，请导入独立的 JS 或 TS 模块")
 	}
 	entry, err := mod.Hook("mobile")
 	if err != nil {

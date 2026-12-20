@@ -102,7 +102,7 @@ func IOSInstallNPM(ctx context.Context, spec string) error {
 	installer := iosNPMInstaller
 	iosNPMRegistryMu.Unlock()
 	if installer == nil {
-		return errors.New("iPhone marketplace installer is not connected")
+		return errors.New("The plugin installer is unavailable on this device")
 	}
 	root, commit, err := installer(ctx, spec)
 	if err != nil {
@@ -150,6 +150,7 @@ func RegisterIOSPackage(spec, root string) error {
 	} else if !os.IsNotExist(readErr) {
 		return readErr
 	}
+	mapping.relocate()
 	oldRoot := mapping.Packages[name]
 	mapping.Packages[name] = root
 	if name == "@magpie-community/page-fingerprint" {
@@ -171,7 +172,7 @@ func RegisterIOSPackage(spec, root string) error {
 	}
 	IOSPackageRuntimeChanged(name)
 	if oldRoot != "" && oldRoot != root {
-		return removeIOSPackageRootIfUnused(oldRoot, iosPackageRoots(mapping))
+		return retireIOSPackage(oldRoot, "", mapping)
 	}
 	return nil
 }
@@ -228,6 +229,7 @@ func RegisterIOSGitPackage(spec, root, commit string) error {
 	if mapping.Commits == nil {
 		mapping.Commits = map[string]string{}
 	}
+	mapping.relocate()
 	oldRoot := mapping.Specs[spec]
 	mapping.Specs[spec] = root
 	mapping.Commits[spec] = strings.ToLower(commit)
@@ -243,7 +245,7 @@ func RegisterIOSGitPackage(spec, root, commit string) error {
 	}
 	IOSPackageRuntimeChanged(spec)
 	if oldRoot != "" && oldRoot != root {
-		return removeIOSPackageRootIfUnused(oldRoot, iosPackageRoots(mapping))
+		return retireIOSPackage(oldRoot, "", mapping)
 	}
 	return nil
 }
@@ -308,6 +310,7 @@ func RemoveIOSPackage(spec string) error {
 	if json.Unmarshal(data, &mapping) != nil || mapping.Packages == nil {
 		return errors.New("iOS package registry is corrupt")
 	}
+	mapping.relocate()
 	name := Name(spec)
 	dataName := name
 	var oldRoot string
@@ -325,6 +328,9 @@ func RemoveIOSPackage(spec string) error {
 			mapping.Fingerprint = ""
 		}
 	}
+	if oldRoot == "" {
+		return nil
+	}
 	encoded, err := json.MarshalIndent(mapping, "", "  ")
 	if err != nil {
 		return err
@@ -337,10 +343,28 @@ func RemoveIOSPackage(spec string) error {
 		changeKey = spec
 	}
 	IOSPackageRuntimeChanged(changeKey)
-	if oldRoot != "" {
-		if err := removeIOSPackageRootIfUnused(oldRoot, iosPackageRoots(mapping)); err != nil {
-			return err
+	return retireIOSPackage(oldRoot, dataName, mapping)
+}
+
+func retireIOSPackage(oldRoot, dataName string, mapping iosNPMRegistryMap) error {
+	current, err := LoadNow()
+	if err != nil {
+		return err
+	}
+	for _, item := range current.Plugins {
+		if !IsPath(item.Spec) {
+			continue
 		}
+		target := Target(item.Spec)
+		if target == oldRoot || filepath.Dir(target) == oldRoot {
+			return nil
+		}
+		if dataName != "" && iosPackageRootName(target) == dataName {
+			dataName = ""
+		}
+	}
+	if err := removeIOSPackageRootIfUnused(oldRoot, iosPackageRoots(mapping)); err != nil {
+		return err
 	}
 	if dataName != "" && !iosPackageNameIsReferenced(dataName, mapping) {
 		return removeIOSPluginData(dataName)
@@ -349,43 +373,51 @@ func RemoveIOSPackage(spec string) error {
 }
 
 func iosPackageRootName(root string) string {
-	if root == "" || !filepath.IsAbs(root) {
-		return ""
+	name, _ := iosPackageManifestName(root)
+	return name
+}
+
+func iosPackageManifestName(root string) (string, bool) {
+	if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root {
+		return "", false
 	}
 	base := filepath.Join(settings.Dir(), "ios-plugins")
 	rel, err := filepath.Rel(base, root)
 	if err != nil || filepath.IsAbs(rel) || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return ""
+		return "", false
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	if len(parts) != 1 || !strings.HasPrefix(parts[0], "bundle-") || len(parts[0]) != len("bundle-")+64 {
-		return ""
+		return "", false
 	}
 	for _, value := range strings.TrimPrefix(parts[0], "bundle-") {
 		if !(value >= '0' && value <= '9' || value >= 'a' && value <= 'f') {
-			return ""
+			return "", false
 		}
+	}
+	if info, err := os.Lstat(base); err != nil || !info.IsDir() {
+		return "", false
 	}
 	rootInfo, err := os.Lstat(root)
 	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
-		return ""
+		return "", false
 	}
 	manifestPath := filepath.Join(root, "package.json")
 	manifestInfo, err := os.Lstat(manifestPath)
-	if err != nil || !manifestInfo.Mode().IsRegular() || manifestInfo.Mode()&os.ModeSymlink != 0 {
-		return ""
+	if err != nil || !manifestInfo.Mode().IsRegular() || manifestInfo.Size() > 1<<20 {
+		return "", false
 	}
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	var manifest struct {
+	var manifest *struct {
 		Name string `json:"name"`
 	}
-	if json.Unmarshal(data, &manifest) != nil {
-		return ""
+	if json.Unmarshal(data, &manifest) != nil || manifest == nil {
+		return "", false
 	}
-	return manifest.Name
+	return manifest.Name, true
 }
 
 func iosPackageNameIsReferenced(name string, mapping iosNPMRegistryMap) bool {
@@ -424,10 +456,11 @@ func removeIOSPackageRootIfUnused(root string, packages map[string]string) error
 		}
 	}
 	base := filepath.Join(settings.Dir(), "ios-plugins")
-	rel, err := filepath.Rel(base, root)
-	if err != nil || filepath.IsAbs(rel) || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	parent := filepath.Dir(root)
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root || parent != base && !(iosContainerBase(parent) && iosContainerBase(base)) {
 		return errors.New("iOS package cleanup path is invalid")
 	}
+	rel := filepath.Base(root)
 	parts := strings.Split(rel, string(filepath.Separator))
 	if len(parts) != 1 || !strings.HasPrefix(parts[0], "bundle-") || len(parts[0]) != len("bundle-")+64 {
 		return errors.New("iOS package cleanup directory is invalid")
@@ -440,6 +473,12 @@ func removeIOSPackageRootIfUnused(root string, packages map[string]string) error
 	baseInfo, err := os.Lstat(base)
 	if err != nil || !baseInfo.IsDir() || baseInfo.Mode()&os.ModeSymlink != 0 {
 		return errors.New("iOS package cleanup root is unavailable")
+	}
+	if parent != base {
+		if _, err := os.Lstat(filepath.Join(base, rel)); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return errors.New("iOS package cleanup could not verify the current bundle")
 	}
 	info, err := os.Lstat(root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -464,7 +503,7 @@ func parseIOSGitHubSpec(spec string) (string, string, string, error) {
 		value = strings.TrimPrefix(value, "git+")
 		parsed, err := url.Parse(value)
 		if err != nil || parsed.Scheme != "https" || !strings.EqualFold(parsed.Hostname(), "github.com") || parsed.User != nil || parsed.Port() != "" {
-			return "", "", "", errors.New("iPhone Git installer accepts public GitHub HTTPS repositories only")
+			return "", "", "", errors.New("On iOS, use the HTTPS address of a public GitHub repository")
 		}
 		repository = strings.Trim(parsed.Path, "/")
 	}
@@ -852,7 +891,7 @@ func (s *iosNPMResolveState) install(ctx context.Context, name, wanted, dir stri
 		return "", iosNPMPackageVersion{}, ctx.Err()
 	}
 	if depth > iosNPMDepthLimit || len(s.installed) >= iosNPMDependencyLimit {
-		return "", iosNPMPackageVersion{}, errors.New("npm dependency tree exceeds the iPhone package limit")
+		return "", iosNPMPackageVersion{}, errors.New("npm dependencies exceed the iOS package limit")
 	}
 	key := name + "@" + wanted
 	if version := s.installed[key]; version != "" {
@@ -1497,7 +1536,7 @@ func IOSModuleSource(source, relative string, loader api.Loader) (string, error)
 
 func BuildIOSPluginBundle(staging string, bundle IOSPackageBundle, outputName string) error {
 	if bundle.Name == "magpie-gptfree" {
-		return errors.New("GPTFree 的动态管理页和桌面文件对话框尚未完成本机适配。请切换到远程实例。")
+		return errors.New("本机暂不支持 GPTFree 的管理页面和文件选择功能。请切换到远程实例。")
 	}
 	if bundle.Name == "" || bundle.Version == "" || len(bundle.Files) == 0 || len(bundle.Files) > iosNPMFileLimit {
 		return errors.New("npm package bundle metadata is invalid")
@@ -1542,7 +1581,7 @@ func BuildIOSPluginBundle(staging string, bundle IOSPackageBundle, outputName st
 	if len(result.Errors) != 0 {
 		for _, message := range result.Errors {
 			if strings.Contains(message.Text, "child_process") {
-				return errors.New("此插件依赖 child_process，iOS 本机不能启动桌面子进程。请切换到远程实例。")
+				return errors.New("此插件需要通过 child_process 启动外部程序，iOS 不支持此操作。请切换到远程实例。")
 			}
 		}
 		return fmt.Errorf("cannot bundle npm plugin: %s", strings.TrimSpace(result.Errors[0].Text))

@@ -6,6 +6,7 @@ for script in plugins/library/client.js plugins.js pluginpages.js app.js start.j
   node --check --input-type=module < "build/core/source/internal/gui/assets/$script"
 done
 node ci/full/catalog.mjs
+node ci/full/installed.mjs
 bun_version=1.4.2
 if ! command -v bun >/dev/null 2>&1 || [[ "$(bun --version)" != "$bun_version" ]]; then
   bun_os=linux
@@ -78,6 +79,9 @@ required: set[str] = {
   'TestIOSWebsiteUsageRoster',
   'TestIOSNPMCatalogFailureIsolation','TestIOSNPMCatalogInvalidActivation',
   'TestIOSNPMNodeSocket','TestIOSNPMNodeSocketBoundaries','TestIOSNPMNodeSocketIsolation',
+  'TestIOSNPMMovedLocalEntries','TestIOSNPMMovedPathBoundaries','TestIOSNPMMovedSharedPackage',
+  'TestIOSNPMMovedRemove','TestIOSNPMMovedFingerprint',
+  'TestIOSNPMMovedRunTool','TestIOSNPMMovedLocalReference','TestIOSNPMMovedMissingPackage',
   'TestIOSNPMCatalogMovedContainer','TestIOSNPMCatalogAtomicRead',
   'TestIOSNPMDownloadInterrupted','TestIOSNPMDownloadCancellation','TestIOSNPMDownloadQueueCancellation',
   'TestIOSNPMOptionalDependencyCancellation','TestIOSNPMArchiveTrailer','TestIOSNPMCachedDependencyLimits',

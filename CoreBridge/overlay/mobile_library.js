@@ -8,14 +8,14 @@
     const hints = {
       instructions: "点开指令集即可编辑。可将正文复制到对话，或保存为 Markdown。",
       memory: "点开记忆可编辑、置顶或分享正文。导入的文字会先放进新草稿。",
-      mcp: "可连接 HTTP 或 SSE 服务。桌面命令仅保留配置，导出会省略认证信息和网址路径。",
+      mcp: "可连接 HTTP 或 SSE 服务。本机只保存启动命令，不执行命令，导出会省略认证信息和网址路径。",
       skills: "打开技能可阅读、编辑和分享单个文件。可从文件导入 SKILL.md，也可从 GitHub 获取完整技能。",
-      hooks: "编辑事件与命令模板。iPhone 不执行 Shell，导出只包含名称、事件、匹配条件和超时。",
+      hooks: "编辑事件与命令模板。本机不执行 Shell 命令，导出只包含名称、事件、匹配条件和超时。",
       env: "变量值保存在资源库中，不会修改 iOS 系统环境。仅可复制或导出变量名。",
       subagents: "配置模型与提示词，复制提示词后可在对话中使用。",
       commands: "编辑命令模板，填入参数后复制到对话。",
       rules: "可将规则正文复制到对话，或导出含适用路径的规则文件。",
-      plugins: "从 GitHub 或市场导入资源，查看包含的技能、钩子与命令。iPhone 不运行 Claude Code。"
+      plugins: "从 GitHub 或市场导入资源，查看包含的技能、钩子与命令。本机仅管理这些资源，无法启动 Claude Code。"
     };
     const tabs = (count = () => "") => Object.entries(sections).map(([key, label]) => [key, label + count(key)]);
     const repository = (s) => /^(?:https:\/\/github\.com\/)?[\w.-]+\/[\w.-]+(?:\/(?:tree|blob)\/[\w./%-]+)?\/?$/i.test(s) && !s.includes("..");
@@ -197,7 +197,7 @@
     }
     let addPackage = () => {};
     async function packages(body, kind) {
-      const { area, controls, box } = panel(body, "在 iPhone 保存要使用的包清单，每行一个包名。不会在本机运行插件。");
+      const { area, controls, box } = panel(body, "在本机保存包清单，每行填写一个包名。这里仅保存清单，不运行其中的插件。");
       const path = "library/device/packages/" + kind;
       area.disabled = true;
       area.placeholder = kind === "pi" ? "npm:包名@版本" : "包名 或 插件名@市场";
@@ -234,7 +234,7 @@
       if (kind === "pi") body.append(discover("pi"));
     }
     function textTool(body, kind) {
-      const { area, controls, box } = panel(body, "本机文本工具，处理粘贴或导入的内容，不启动桌面程序。结果可复制或导出。");
+      const { area, controls, box } = panel(body, "粘贴或导入文本后，内容会在本机处理。处理结果可复制或导出。");
       const query = input("", "检索关键词");
       query.setAttribute("aria-label", "检索关键词");
       area.placeholder = "粘贴文字或导入文件";
