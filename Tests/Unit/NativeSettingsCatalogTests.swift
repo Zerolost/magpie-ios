@@ -25,6 +25,13 @@ final class NativeSettingsCatalogTests: XCTestCase {
     }
   }
 
+  func testGroupNameDoesNotSwallowSpecificControlQueries() {
+    XCTAssertEqual(NativeSettingsGroup.matching("　应用 ").map(\.id), ["应用"])
+    XCTAssertEqual(entries("应用地址和端口").map(\.action), [.push(.gateway)])
+    XCTAssertEqual(entries("应用 端口").map(\.action), [.push(.gateway)])
+    XCTAssertEqual(entries("应用更新").map(\.action), [.push(.updates)])
+  }
+
   func testSearchReachesNestedControlsAndExistingActions() {
     let queries: [(String, String)] = [
       ("亮屏", "service"), ("静音循环播放", "service"), ("定位", "service"),

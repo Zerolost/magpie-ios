@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/yetone/magpie/internal/lastgood"
@@ -68,8 +69,11 @@ func (m iosNPMRegistryMap) resolve(spec string) (string, string) {
 		}
 	}
 	if root != "" {
-		root = iosCurrentBundle(root)
-		if pkg := iosPackageRootName(root); pkg != "" && (git || name == pkg) {
+		base := iosPackageBase()
+		if !strings.HasPrefix(root, base+string(os.PathSeparator)) {
+			root = iosCurrentBundle(root)
+		}
+		if pkg, _ := iosPackageManifestAt(base, root); pkg != "" && (git || name == pkg) {
 			return root, pkg
 		}
 	}

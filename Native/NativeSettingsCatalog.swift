@@ -124,8 +124,10 @@ struct NativeSettingsGroup: Identifiable {
   static func matching(_ query: String) -> [Self] {
     let terms: [String] = NativeSettingsEntry.normalize(query).split(whereSeparator: \.isWhitespace).map(String.init)
     guard !terms.isEmpty else { return all }
+    if terms.count == 1, let exact = all.first(where: { $0.id == terms[0] }) {
+      return [exact]
+    }
     return all.compactMap { group in
-      if terms == [group.id] { return group }
       let matches: [NativeSettingsEntry] = group.entries.compactMap { $0.matching(terms) }
       return matches.isEmpty ? nil : Self(id: group.id, entries: matches)
     }

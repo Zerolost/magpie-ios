@@ -68,6 +68,42 @@ func TestIOSNPMCatalogMovedContainer(t *testing.T) {
 	}
 }
 
+func TestIOSNPMCatalogManifestRefresh(t *testing.T) {
+	spec := iosCatalogFixture(t, 1)[0].Spec
+	mapping, err := readIOSRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, name := mapping.resolve(spec)
+	if root == "" || name != Name(spec) {
+		t.Fatal("fixture")
+	}
+	path := filepath.Join(root, "package.json")
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{root + "/", root + "/.", root + "/../" + filepath.Base(root), root + "0", filepath.Dir(root) + "-other/" + filepath.Base(root)} {
+		if _, ok := iosPackageManifestName(invalid); ok {
+			t.Fatal("invalid root accepted")
+		}
+	}
+	for _, data := range [][]byte{[]byte(strings.Replace(string(original), "entry-0", "entry-1", 1)), []byte(`null`), []byte(`{`)} {
+		if err := writeWhole(path, data); err != nil {
+			t.Fatal(err)
+		}
+		if found, _ := mapping.resolve(spec); found != "" {
+			t.Fatal("stale manifest")
+		}
+	}
+	if err := writeWhole(path, original); err != nil {
+		t.Fatal(err)
+	}
+	if found, _ := mapping.resolve(spec); found != root {
+		t.Fatal("missing restored manifest")
+	}
+}
+
 func TestIOSNPMCatalogAtomicRead(t *testing.T) {
 	entries := iosCatalogFixture(t, 12)
 	m, err := readIOSRegistry()

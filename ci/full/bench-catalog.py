@@ -16,6 +16,15 @@ assert os.environ.get('GITHUB_ACTIONS') == 'true'
 old: str = subprocess.check_output(['git','show',base+':CoreBridge/overlay/mobile_catalog.go'],text=True)
 start: int = old.index('func readIOSRegistry(')
 lookup: str = old[start:old.index('\n}',start)+2].replace('func readIOSRegistry(', 'func previousRegistry(')
+install: str = subprocess.check_output(['git','show',base+':CoreBridge/overlay/mobile_install.go'],text=True)
+for source_text, marker, before_name, after_name in [
+  (old, 'func (m iosNPMRegistryMap) resolve(', 'resolve(', 'previousResolve('),
+  (install, 'func iosPackageRootName(', 'iosPackageRootName(', 'previousRootName('),
+  (install, 'func iosPackageManifestName(', 'iosPackageManifestName(', 'previousManifest(')
+]:
+  first: int = source_text.index(marker)
+  lookup += '\n' + source_text[first:source_text.index('\n}', first)+2].replace(before_name, after_name)
+lookup = lookup.replace('iosPackageRootName(', 'previousRootName(').replace('iosPackageManifestName(', 'previousManifest(')
 harness: str = Path('ci/full/bench-mobile.go').read_text()
 pair: str = harness[harness.index('func mobilePair'):harness.index('func TestMobileListParity')]
 code: str = '''package plugin
@@ -23,6 +32,9 @@ import (
   "encoding/json"
   "errors"
   "os"
+  "path/filepath"
+  "strings"
+  "github.com/yetone/magpie/internal/settings"
   "fmt"
   "reflect"
   "runtime"
@@ -34,20 +46,20 @@ func TestCatalogComparison(t *testing.T) {
   for _,n:=range []int{1,16,128,512,1024} {
     t.Run(fmt.Sprint(n),func(t *testing.T){
       entries:=iosCatalogFixture(t,n)
-      resolve:=func(read func()(iosNPMRegistryMap,error))map[string]string {
+      resolve:=func(read func()(iosNPMRegistryMap,error), target func(iosNPMRegistryMap,string)(string,string))map[string]string {
         registry,err:=read()
         if err!=nil {t.Fatal(err)}
         roots:=make(map[string]string,n)
         for _,e:=range entries {
-          root,_:=registry.resolve(e.Spec)
+          root,_:=target(registry,e.Spec)
           if root=="" {t.Fatal("incomplete result")}
           roots[e.Spec]=root
         }
         if len(roots)!=n {t.Fatal("unexpected size")}
         return roots
       }
-      before:=func()map[string]string{return resolve(previousRegistry)}
-      after:=func()map[string]string{return resolve(readIOSRegistry)}
+      before:=func()map[string]string{return resolve(previousRegistry,iosNPMRegistryMap.previousResolve)}
+      after:=func()map[string]string{return resolve(readIOSRegistry,iosNPMRegistryMap.resolve)}
       mobilePair(t,fmt.Sprintf("npm-targets-%d",n),1,before,after)
     })
   }

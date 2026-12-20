@@ -377,20 +377,24 @@ func iosPackageRootName(root string) string {
 	return name
 }
 
+func iosPackageBase() string {
+	return filepath.Join(settings.Dir(), "ios-plugins")
+}
+
 func iosPackageManifestName(root string) (string, bool) {
-	if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root {
+	return iosPackageManifestAt(iosPackageBase(), root)
+}
+
+func iosPackageManifestAt(base, root string) (string, bool) {
+	suffix, ok := strings.CutPrefix(root, base)
+	if !ok || !filepath.IsAbs(base) {
 		return "", false
 	}
-	base := filepath.Join(settings.Dir(), "ios-plugins")
-	rel, err := filepath.Rel(base, root)
-	if err != nil || filepath.IsAbs(rel) || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	digest, ok := strings.CutPrefix(suffix, string(filepath.Separator)+"bundle-")
+	if !ok || len(digest) != 64 {
 		return "", false
 	}
-	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) != 1 || !strings.HasPrefix(parts[0], "bundle-") || len(parts[0]) != len("bundle-")+64 {
-		return "", false
-	}
-	for _, value := range strings.TrimPrefix(parts[0], "bundle-") {
+	for _, value := range digest {
 		if !(value >= '0' && value <= '9' || value >= 'a' && value <= 'f') {
 			return "", false
 		}
