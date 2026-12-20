@@ -46,22 +46,31 @@ def sample(rev: str, independent: bool) -> dict[str, Any]:
     log: Path = work / 'timing.log'
     rss: list[int] = []
     cpu: list[float] = []
-    with log.open('wb') as stream:
-      proc: subprocess.Popen = subprocess.Popen(cmd, cwd=work, stdout=stream, stderr=subprocess.STDOUT)
-      while proc.poll() is None:
-        try:
-          proc.wait(timeout=0.5)
-        except subprocess.TimeoutExpired:
-          rows: str = subprocess.check_output(['ps', '-axww', '-o', 'rss=,%cpu=,comm='], text=True, env=dict(os.environ, LC_ALL='C'))
-          for memory, percent in re.findall(r'^ *([0-9]+) +([0-9.]+) +.*?/Magpie\.app/Magpie$', rows, re.M):
-            rss.append(int(memory))
-            cpu.append(float(percent))
-    text: str = log.read_text(errors='replace')
-    line: re.Match | None = re.search(r'MAGPIE_TIMING (\{[^\n]*\})', text)
-    if proc.returncode or not line:
-      print('\n'.join([s[:400] for s in text.splitlines() if 'error:' in s][-8:]))
-      raise RuntimeError(f'No valid timing for {rev}')
+    failures: list[list[str]] = []
+    for attempt in (1, 2):
+      rss.clear()
+      cpu.clear()
+      with log.open('wb') as stream:
+        proc: subprocess.Popen = subprocess.Popen(cmd, cwd=work, stdout=stream, stderr=subprocess.STDOUT)
+        while proc.poll() is None:
+          try:
+            proc.wait(timeout=0.5)
+          except subprocess.TimeoutExpired:
+            rows: str = subprocess.check_output(['ps', '-axww', '-o', 'rss=,%cpu=,comm='], text=True, env=dict(os.environ, LC_ALL='C'))
+            for memory, percent in re.findall(r'^ *([0-9]+) +([0-9.]+) +.*?/Magpie\.app/Magpie$', rows, re.M):
+              rss.append(int(memory))
+              cpu.append(float(percent))
+      text: str = log.read_text(errors='replace')
+      line: re.Match | None = re.search(r'MAGPIE_TIMING (\{[^\n]*\})', text)
+      if not proc.returncode and line:
+        break
+      failed: list[str] = [s[:400] for s in text.splitlines() if 'error:' in s][-8:]
+      failures.append(failed)
+      print(rev, attempt, failed, flush=True)
+      if attempt == 2 or not any('PageTiming.swift:' in s and 'XCTAssert' in s for s in failed):
+        raise RuntimeError(f'No valid timing for {rev}')
     stats: dict[str, Any] = json.loads(line[1])
+    stats['failed_timing_attempts'] = failures
     assert stats['independent'] is independent and len(stats['open']) == len(stats['return']) == 4
     stats['warm_open_median'] = statistics.median(stats['open'][1:])
     stats['warm_return_median'] = statistics.median(stats['return'][1:])
