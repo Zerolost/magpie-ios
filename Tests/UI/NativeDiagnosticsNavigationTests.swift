@@ -1,0 +1,54 @@
+import XCTest
+
+final class NativeDiagnosticsNavigationTests: XCTestCase {
+  func testOptionalOverlaySurvivesTabChangesAndStops() {
+    continueAfterFailure = false
+    let app: XCUIApplication = XCUIApplication()
+    app.launchEnvironment["MAGPIE_UI_TEST"] = "1"
+    app.launch()
+    let settings: XCUIElement = app.tabBars.buttons["设置"].firstMatch
+    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 45))
+    settings.tap()
+    let entry: XCUIElement = app.descendants(matching: .any)["magpie.settings.diagnostics"].firstMatch
+    for _ in 0..<3 where !entry.wait(for: \.isHittable, toEqual: true, timeout: 2) { app.swipeUp() }
+    XCTAssertTrue(entry.isHittable)
+    entry.tap()
+    XCTAssertTrue(app.navigationBars["诊断模式"].waitForExistence(timeout: 8))
+    let panel: XCUIElement = app.descendants(matching: .any)["magpie.diagnostics.readout"].firstMatch
+    func toggle(_ name: String) {
+      let control: XCUIElement = app.switches["magpie.diagnostics." + name].firstMatch
+      for _ in 0..<3 where !control.wait(for: \.isHittable, toEqual: true, timeout: 2) {
+        if name == "enabled" { app.swipeDown() } else { app.swipeUp() }
+      }
+      XCTAssertTrue(control.isHittable, name)
+      control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+    }
+    XCTAssertFalse(panel.exists)
+    toggle("enabled")
+    toggle("frames")
+    toggle("curve")
+    toggle("overlay")
+    XCTAssertTrue(panel.waitForExistence(timeout: 10))
+    let fps: NSPredicate = NSPredicate(format: "label CONTAINS 'FPS'")
+    let ready: XCTNSPredicateExpectation = XCTNSPredicateExpectation(predicate: fps, object: panel)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
+    let shot: XCTAttachment = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "Magpie-Diagnostics-Overlay"
+    shot.lifetime = .keepAlways
+    add(shot)
+    app.swipeDown()
+    let pause: XCUIElement = app.buttons["magpie.diagnostics.pause"].firstMatch
+    XCTAssertTrue(pause.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    pause.tap()
+    XCTAssertTrue(pause.wait(for: \.label, toEqual: "继续采样", timeout: 6))
+    pause.tap()
+    app.tabBars.buttons["连接"].firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["连接"].waitForExistence(timeout: 8))
+    XCTAssertTrue(panel.exists)
+    settings.tap()
+    XCTAssertTrue(app.navigationBars["诊断模式"].waitForExistence(timeout: 8))
+    toggle("enabled")
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 6))
+    XCTAssertFalse(pause.exists)
+  }
+}

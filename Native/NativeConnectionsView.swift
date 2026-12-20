@@ -13,6 +13,7 @@ struct NativeConnectionsScreen: View {
 
   var body: some View {
     NavigationStack {
+      let results: [NativeConnection] = self.results
       List {
         Section {
           if model.remoteConnections.isEmpty {
@@ -40,7 +41,7 @@ struct NativeConnectionsScreen: View {
         Section("本地实例") {
           Label(model.localState.title, systemImage: localStatusSymbol)
             .accessibilityIdentifier("magpie.status")
-          Text("内置 Go 核心仅在 iOS 允许运行此 App 时提供服务。若需持续运行网关，请使用远程实例。")
+          Text("如需在锁屏后使用本机网关，可在「设置 → 服务与后台」中选择保活方式。iOS 仍可能挂起应用。")
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
@@ -51,11 +52,14 @@ struct NativeConnectionsScreen: View {
       .navigationBarTitleDisplayMode(.inline)
       .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "名称或地址")
       .toolbar {
+        ToolbarItem(placement: .principal) {
+          Text("连接").font(.headline).accessibilityAddTraits(.isHeader).magpieToolbarEntrance()
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Button {
             showingEditor = true
           } label: {
-            Label("添加远程实例", systemImage: "plus")
+            Label("添加远程实例", systemImage: "plus").magpieToolbarEntrance()
           }
           .disabled(model.isUITest)
         }

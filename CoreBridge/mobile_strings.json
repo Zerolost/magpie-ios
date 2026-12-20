@@ -40,20 +40,20 @@
     "ko": "화면 및 백그라운드 동작"
   },
   "Keeps this computer awake while magpie runs tasks; closing the lid still puts it to sleep": {
-    "en": "To keep the screen on, use Settings in the Magpie app. iOS controls background activity.",
-    "zh": "如需保持亮屏，请在 App 的「设置」里开启「本机服务运行时保持亮屏」。后台运行时间由 iOS 决定。",
-    "zh-TW": "如需保持螢幕開啟，請在 App 的「設定」裡開啟本機服務的螢幕常亮選項。背景執行時間由 iOS 決定。",
-    "ja": "画面の自動ロックはアプリの設定で調整できます。バックグラウンドでの動作時間は iOS が決めます。",
-    "de": "Du kannst den Bildschirm in den App-Einstellungen eingeschaltet lassen. iOS begrenzt die Laufzeit im Hintergrund.",
-    "ko": "앱 설정에서 화면을 켜 둘 수 있습니다. 백그라운드 실행 시간은 iOS가 결정합니다."
+    "en": "To keep the screen on, open Settings → Service and background in Magpie. iOS controls background activity.",
+    "zh": "如需保持亮屏，请在 App 的「设置 → 服务与后台」中开启「本机服务运行时保持亮屏」。后台运行时间由 iOS 决定。",
+    "zh-TW": "如需保持螢幕開啟，請在 App 的「設定 → 服務與背景執行」中開啟本機服務的螢幕常亮選項。背景執行時間由 iOS 決定。",
+    "ja": "画面の自動ロックは設定の「サービスとバックグラウンド」で調整できます。バックグラウンドでの動作時間は iOS が決めます。",
+    "de": "Du kannst den Bildschirm unter Einstellungen → Dienst und Hintergrund eingeschaltet lassen. iOS begrenzt die Laufzeit im Hintergrund.",
+    "ko": "설정 → 서비스 및 백그라운드에서 화면을 켜 둘 수 있습니다. 백그라운드 실행 시간은 iOS가 결정합니다."
   },
   "Keeps this computer and its screen awake while magpie runs tasks; closing the lid still puts it to sleep": {
-    "en": "To keep the screen on, use Settings in the Magpie app. iOS controls background activity.",
-    "zh": "如需保持亮屏，请在 App 的「设置」里开启「本机服务运行时保持亮屏」。后台运行时间由 iOS 决定。",
-    "zh-TW": "如需保持螢幕開啟，請在 App 的「設定」裡開啟本機服務的螢幕常亮選項。背景執行時間由 iOS 決定。",
-    "ja": "画面の自動ロックはアプリの設定で調整できます。バックグラウンドでの動作時間は iOS が決めます。",
-    "de": "Du kannst den Bildschirm in den App-Einstellungen eingeschaltet lassen. iOS begrenzt die Laufzeit im Hintergrund.",
-    "ko": "앱 설정에서 화면을 켜 둘 수 있습니다. 백그라운드 실행 시간은 iOS가 결정합니다."
+    "en": "To keep the screen on, open Settings → Service and background in Magpie. iOS controls background activity.",
+    "zh": "如需保持亮屏，请在 App 的「设置 → 服务与后台」中开启「本机服务运行时保持亮屏」。后台运行时间由 iOS 决定。",
+    "zh-TW": "如需保持螢幕開啟，請在 App 的「設定 → 服務與背景執行」中開啟本機服務的螢幕常亮選項。背景執行時間由 iOS 決定。",
+    "ja": "画面の自動ロックは設定の「サービスとバックグラウンド」で調整できます。バックグラウンドでの動作時間は iOS が決めます。",
+    "de": "Du kannst den Bildschirm unter Einstellungen → Dienst und Hintergrund eingeschaltet lassen. iOS begrenzt die Laufzeit im Hintergrund.",
+    "ko": "설정 → 서비스 및 백그라운드에서 화면을 켜 둘 수 있습니다. 백그라운드 실행 시간은 iOS가 결정합니다."
   },
   "A computer asleep then sends it on waking, up to an hour late; later than that, the day is left be.": {
     "en": "If iOS suspends Magpie, it can send the request up to an hour late. After that it skips the day.",
@@ -337,27 +337,27 @@
   },
   "The app serves this window’s page with a key in its link, as magpie web does, while it runs. For a tunnel such as Cloudflare Tunnel, point it at http://127.0.0.1:{port}": {
     "en": "Use LAN web sharing in the Magpie app to open the management page on another device. Check the port ({port}) and use the web key.",
-    "zh": "在 App 的「设置」里开启「共享管理网页」，用其他设备访问共享地址并输入网页密钥。请确认网页端口（{port}）。",
-    "zh-TW": "在 App 的「設定」裡開啟「共享管理網頁」，用其他裝置開啟共享位址並輸入網頁金鑰。請確認網頁連接埠（{port}）。",
+    "zh": "在 App 的「设置 → 网页共享」中开启「共享管理网页」，用其他设备访问共享地址并输入网页密钥。请确认网页端口（{port}）。",
+    "zh-TW": "在 App 的「設定 → 網頁共享」中開啟「共享管理網頁」，用其他裝置開啟共享位址並輸入網頁金鑰。請確認網頁連接埠（{port}）。",
     "ja": "Magpie の設定で管理ページの共有をオンにし、ポート（{port}）を確認して別の端末から Web キーで開いてください。",
     "de": "Aktiviere die Freigabe der Verwaltungsseite in Magpie. Prüfe den Port ({port}) und öffne die Seite mit dem Webschlüssel auf einem anderen Gerät.",
     "ko": "Magpie 설정에서 관리 페이지 공유를 켜고 포트({port})를 확인한 뒤 다른 기기에서 웹 키로 여세요."
   },
   "Any key · no key attribution": {
-    "en": "Use the API key in Settings → Local proxy",
-    "zh": "使用「设置」里「本机代理」的 API 密钥",
-    "zh-TW": "使用「設定」中「本機代理」的 API 金鑰",
-    "ja": "設定のローカルプロキシにある API キーを使用",
-    "de": "API-Schlüssel unter Einstellungen → Lokaler Proxy verwenden",
-    "ko": "설정의 로컬 프록시 API 키 사용"
+    "en": "Use the API key in Settings → Local proxy and LAN",
+    "zh": "使用「设置」里「本机代理与局域网」的 API 密钥",
+    "zh-TW": "使用「設定」中「本機代理與區域網路」的 API 金鑰",
+    "ja": "設定のローカルプロキシと LANにある API キーを使用",
+    "de": "API-Schlüssel unter Einstellungen → Lokaler Proxy und LAN verwenden",
+    "ko": "설정의 로컬 프록시 및 LAN API 키 사용"
   },
   "Gateway keys are for other computers, a tunnel to this one such as Cloudflare Tunnel, and web pages: they are added here once Share on local network is on, or a web page is listed in Settings. Agents on this computer need none.": {
-    "en": "For a client on this device, copy the address and API key from Local proxy in Magpie Settings. Other devices need LAN sharing and a valid gateway key.",
-    "zh": "在同一台设备上使用其他 App 时，请从 Magpie 的「设置」→「本机代理」复制地址和 API 密钥。其他设备接入时，还需开启「允许局域网访问」并使用有效的网关密钥。",
-    "zh-TW": "在同一部裝置上使用其他 App 時，請從 Magpie 的「設定」→「本機代理」複製位址和 API 金鑰。其他裝置需開啟區域網路存取並使用有效的閘道金鑰。",
-    "ja": "同じ端末では Magpie の設定のローカルプロキシからアドレスと API キーをコピーします。別の端末では LAN 共有と有効なゲートウェイキーが必要です。",
-    "de": "Kopiere für Apps auf diesem Gerät Adresse und API-Schlüssel unter Einstellungen → Lokaler Proxy. Andere Geräte benötigen LAN-Freigabe und einen gültigen Gateway-Schlüssel.",
-    "ko": "같은 기기에서는 Magpie 설정의 로컬 프록시에서 주소와 API 키를 복사하세요. 다른 기기에는 LAN 공유와 유효한 게이트웨이 키가 필요합니다."
+    "en": "For a client on this device, copy the address and API key from Local proxy and LAN in Magpie Settings. Other devices need LAN sharing and a valid gateway key.",
+    "zh": "在同一台设备上使用其他 App 时，请从 Magpie 的「设置」→「本机代理与局域网」复制地址和 API 密钥。其他设备接入时，还需开启「允许局域网访问」并使用有效的网关密钥。",
+    "zh-TW": "在同一部裝置上使用其他 App 時，請從 Magpie 的「設定」→「本機代理與區域網路」複製位址和 API 金鑰。其他裝置需開啟區域網路存取並使用有效的閘道金鑰。",
+    "ja": "同じ端末では Magpie の設定のローカルプロキシと LANからアドレスと API キーをコピーします。別の端末では LAN 共有と有効なゲートウェイキーが必要です。",
+    "de": "Kopiere für Apps auf diesem Gerät Adresse und API-Schlüssel unter Einstellungen → Lokaler Proxy und LAN. Andere Geräte benötigen LAN-Freigabe und einen gültigen Gateway-Schlüssel.",
+    "ko": "같은 기기에서는 Magpie 설정의 로컬 프록시 및 LAN에서 주소와 API 키를 복사하세요. 다른 기기에는 LAN 공유와 유효한 게이트웨이 키가 필요합니다."
   },
   "{host} doesn’t answer as a magpie page: check the address and port (magpie web’s is 3430)": {
     "en": "No Magpie page at {host}. Check the management page address and port on the other device.",

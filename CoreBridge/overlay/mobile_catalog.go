@@ -1,9 +1,11 @@
 package plugin
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
+	"sync"
 
 	"github.com/yetone/magpie/internal/lastgood"
 	"github.com/yetone/magpie/internal/steady"
@@ -19,17 +21,38 @@ func iosReadPluginList(path string, _ lastgood.Valid) ([]byte, error) {
 	return data, err
 }
 
+type iosRegistryReader struct {
+	mu    sync.Mutex
+	path  string
+	raw   []byte
+	value iosNPMRegistryMap
+}
+
+var iosRegistry iosRegistryReader
+
 func readIOSRegistry() (iosNPMRegistryMap, error) {
+	return iosRegistry.read(iosNPMRegistryPath())
+}
+
+func (r *iosRegistryReader) read(path string) (iosNPMRegistryMap, error) {
 	var mapping iosNPMRegistryMap
-	raw, err := os.ReadFile(iosNPMRegistryPath())
+	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return mapping, nil
 	}
 	if err != nil {
 		return mapping, err
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.path == path && r.raw != nil && bytes.Equal(raw, r.raw) {
+		return r.value, nil
+	}
 	if json.Unmarshal(raw, &mapping) != nil || mapping.Packages == nil {
 		return iosNPMRegistryMap{}, errors.New("iOS package registry is corrupt")
+	}
+	if len(raw) <= 2<<20 {
+		r.path, r.raw, r.value = path, raw, mapping
 	}
 	return mapping, nil
 }

@@ -144,54 +144,50 @@ final class NativePageControls: ObservableObject {
   return true
   """
 
-  static let restoreViewportScript: String = """
-  if (!document.body?.matches('body.web.window')) return false
-  const view = document.querySelector('main.view:not([hidden])')
-  if (!view || !['view-plugins','view-providers'].includes(view.id)) return false
-  if (window.visualViewport && Math.abs(visualViewport.scale - 1) > 0.01) return false
-  const root = document.scrollingElement
-  if (root && root.scrollTop) root.scrollTop = 0
-  window.dispatchEvent(new Event('resize'))
-  return true
-  """
+  static let restoreViewportScript: String = NativeScrollInteraction.restoreViewport
+
+  private struct Display: Equatable {
+    var page: NativePageCommand?
+    var plugin: String?
+    var instance: UUID?
+  }
+
+  weak var webView: WKWebView?
+  @Published private var displayed: Display = Display()
+  var current: NativePageCommand? { displayed.page }
 
   func reset() {
-    current = nil
-    activeKey = nil
-    instance = nil
-    pluginPages = []
-    catalogStatus = .ready
-    canGoBack = false
+    if displayed != Display() { displayed = Display() }
+    if !pluginPages.isEmpty { pluginPages = [] }
+    if catalogStatus != .ready { catalogStatus = .ready }
+    if canGoBack { canGoBack = false }
   }
-  weak var webView: WKWebView?
-  @Published private(set) var current: NativePageCommand?
-  @Published private var activeKey: String?
+
   var activePlugin: NativePluginPage? {
-    guard let activeKey, session?.pageDataStoreIdentifier == instance else { return nil }
+    guard let activeKey: String = displayed.plugin, session?.pageDataStoreIdentifier == displayed.instance else { return nil }
     return pluginPages.first { $0.key == activeKey }
   }
-  private var instance: UUID?
 
   func selection(for model: NativeHostModel) -> NativePageCommand? {
-    guard let session, session.pageURL != nil, session.pageDataStoreIdentifier == instance else { return nil }
+    guard let session, session.pageURL != nil, session.pageDataStoreIdentifier == displayed.instance else { return nil }
     return current
   }
 
-  func display(_ name: String, in model: NativeHostModel) {
+  func display(_ name: String, in _: NativeHostModel? = nil) {
     guard let session else { return }
-    let page = NativePageCommand.displayedPage(name, isRemote: session.pageIsRemote)
-    let dynamic = name.hasPrefix("plugin-") && name.utf8.count <= 240 ? name : nil
-    guard current != page || activeKey != dynamic || instance != session.pageDataStoreIdentifier else { return }
-    activeKey = dynamic
-    instance = session.pageDataStoreIdentifier
-    current = page
+    let next: Display = Display(
+      page: NativePageCommand.displayedPage(name, isRemote: session.pageIsRemote),
+      plugin: name.hasPrefix("plugin-") && name.utf8.count <= 240 ? name : nil,
+      instance: session.pageDataStoreIdentifier
+    )
+    if displayed != next { displayed = next }
   }
 
   static let channel = "magpieDisplayedPage"
   static let pluginPagesChannel = "magpiePluginPages"
   static let catalogChannel = "magpieCatalog"
   static let navigationScript: String = navigation(remote: true)
-  static let localNavigationScript: String = navigation(remote: false)
+  static let localNavigationScript: String = NativeScrollInteraction.install + "\n;" + navigation(remote: false)
   private static func navigation(remote: Bool) -> String {
     """
   (() => {
@@ -207,7 +203,13 @@ final class NativePageControls: ObservableObject {
       window.webkit.messageHandlers.\(channel).postMessage(page)
     }
     const back = document.getElementById('navBack')
-    const reportBack = () => window.webkit.messageHandlers.\(channel).postMessage(back && !back.hidden && !back.disabled ? 'back-on' : 'back-off')
+    let previousBack
+    const reportBack = () => {
+      const state = back && !back.hidden && !back.disabled ? 'back-on' : 'back-off'
+      if (state === previousBack) return
+      previousBack = state
+      window.webkit.messageHandlers.\(channel).postMessage(state)
+    }
     if (back) new MutationObserver(reportBack).observe(back, {attributeFilter: ['hidden','disabled']})
     reportBack()
     const watch = main => observer.observe(main, {attributeFilter: ['hidden']})
@@ -234,6 +236,8 @@ final class NativePageControls: ObservableObject {
     window.addEventListener('pageshow', event => {
       if (!event.persisted) return
       previous = undefined
+      previousBack = undefined
+      reportBack()
       report()
     })
     report()
@@ -251,9 +255,26 @@ final class NativePageControls: ObservableObject {
         sent = value
         window.webkit.messageHandlers.\(pluginPagesChannel).postMessage(value)
       }
-      const pagesObserver = new MutationObserver(reportPages)
-      pagesObserver.observe(nav, {childList:true, subtree:true, characterData:true, attributes:true, attributeFilter:['data-view','data-plugin-page']})
-      window.addEventListener('pageshow', () => { sent = undefined; reportPages() })
+      const pluginButton = 'button[data-plugin-page]'
+      const affectsPages = record => {
+        if (record.attributeName === 'data-plugin-page') return true
+        const target = record.type === 'characterData' ? record.target.parentElement : record.target
+        if (target?.closest(pluginButton)) return true
+        if (record.type !== 'childList') return false
+        for (const nodes of [record.addedNodes, record.removedNodes]) {
+          for (const node of nodes) {
+            if (node.matches?.(pluginButton) || node.querySelector?.(pluginButton)) return true
+          }
+        }
+        return false
+      }
+      const pagesObserver = new MutationObserver(records => {
+        if (records.some(affectsPages)) reportPages()
+      })
+      pagesObserver.observe(nav, {childList:true, subtree:true, characterData:true, attributeFilter:['data-view','data-plugin-page']})
+      window.addEventListener('pageshow', event => {
+        if (event.persisted) { sent = undefined; reportPages() }
+      })
       window.addEventListener('magpie-plugin-index', () => { sent = undefined; reportPages() })
       reportPages()
     }
@@ -381,17 +402,6 @@ final class NativePageControls: ObservableObject {
         }
       `
       root.appendChild(style)
-      const mark = () => {
-        const field = document.querySelector('body.web.window #view-plugins .pm-minput')
-        if (field) {
-          field.id = 'magpie-plugins-manual'
-          field.setAttribute('aria-label', field.getAttribute('aria-label') || 'npm package or GitHub repository')
-        }
-        const form = document.querySelector('body.web.window #view-plugins .pm-manual')
-        if (form) form.id = 'magpie-plugins-manual-form'
-      }
-      mark()
-      new MutationObserver(mark).observe(document.body, {childList:true, subtree:true})
     }
     if (document.documentElement) install()
     else document.addEventListener('DOMContentLoaded', install, {once: true})

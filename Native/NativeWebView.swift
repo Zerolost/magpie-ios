@@ -52,6 +52,7 @@ struct NativeWebScreen: View {
           GeometryReader { area in
             let extensionHeight: CGFloat = NativeWebViewport.underlap(area.safeAreaInsets.bottom, immersive: immersive)
             NativeMagpieWebView(model: model, session: session, bottom: immersive ? 0 : extensionHeight)
+              .equatable()
               .id(session.generation)
               .frame(width: area.size.width, height: area.size.height + extensionHeight)
               .clipped()
@@ -165,14 +166,7 @@ struct NativeWebScreen: View {
   private var pageHeading: some ToolbarContent {
     ToolbarItem(placement: .principal) {
       VStack(spacing: 1) {
-        Text(pageTitle)
-          .font(.headline)
-          .lineLimit(1)
-          .minimumScaleFactor(0.8)
-          .contentTransition(.opacity)
-          .animation(navigationAnimation, value: pageTitle)
-          .accessibilityIdentifier("magpie.web.pageTitle")
-          .accessibilityAddTraits(.isHeader)
+        NativeToolbarTitle(title: pageTitle)
         HStack(spacing: 4) {
           Circle()
             .fill(statusColor)
@@ -192,7 +186,11 @@ struct NativeWebScreen: View {
         .foregroundStyle(.secondary)
         .lineLimit(1)
         .minimumScaleFactor(0.8)
+        .contentTransition(.opacity)
+        .animation(navigationAnimation, value: pageStatusSummary)
+        .animation(navigationAnimation, value: session.currentPageStatus)
       }
+      .magpieToolbarEntrance()
       .accessibilityElement(children: .contain)
     }
   }
@@ -202,13 +200,15 @@ struct NativeWebScreen: View {
       Button {
         session.reloadPage()
       } label: {
-        Group {
+        ZStack {
           if session.pageIsLoading {
-            ProgressView()
+            ProgressView().transition(.scale.combined(with: .opacity))
           } else {
-            Image(systemName: "arrow.clockwise")
+            Image(systemName: "arrow.clockwise").transition(.scale.combined(with: .opacity))
           }
         }
+        .animation(navigationAnimation, value: session.pageIsLoading)
+        .magpieToolbarEntrance()
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
       }
@@ -362,7 +362,11 @@ struct NativeWebScreen: View {
       } label: {
         if pluginTools != nil {
           Group {
-            if session.pageIsRemote { instanceLabel } else { Image(systemName: "ellipsis") }
+            ZStack {
+              if session.pageIsRemote { instanceLabel } else { Image(systemName: "ellipsis") }
+            }
+            .animation(navigationAnimation, value: session.pageDataStoreIdentifier)
+            .magpieToolbarEntrance()
           }
             .overlay(alignment: .topTrailing) {
               Circle().fill(statusColor).frame(width: 6, height: 6).offset(x: 4, y: -6)
@@ -505,10 +509,29 @@ struct NativeNavigationGate<Navigation: AnyObject> {
 }
 
 @MainActor
-struct NativeMagpieWebView: UIViewRepresentable {
+struct NativeMagpieWebView: UIViewRepresentable, Equatable {
   let model: NativeHostModel
-  @ObservedObject var session: NativePageSession
+  let session: NativePageSession
   let bottom: CGFloat
+  private let url: URL?
+  private let reload: Int
+  private let generation: UUID
+  private let failed: Bool
+
+  init(model: NativeHostModel, session: NativePageSession, bottom: CGFloat) {
+    self.model = model
+    self.session = session
+    self.bottom = bottom.rounded(.up)
+    url = session.pageURL
+    reload = session.pageReloadRevision
+    generation = session.generation
+    failed = session.hasPageFailure
+  }
+
+  nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.model === rhs.model && lhs.session === rhs.session && lhs.generation == rhs.generation &&
+      lhs.url == rhs.url && lhs.reload == rhs.reload && lhs.bottom == rhs.bottom && lhs.failed == rhs.failed
+  }
   private static let nativeShellScript = NativePageControls.shellScript
 
   static func preload(_ model: NativeHostModel, session: NativePageSession) {
@@ -563,7 +586,7 @@ struct NativeMagpieWebView: UIViewRepresentable {
 
   func updateUIView(_ webView: WKWebView, context: Context) {
     context.coordinator.applyBottom(bottom)
-    context.coordinator.update(url: session.pageURL, reloadRevision: session.pageReloadRevision)
+    context.coordinator.update(url: url, reloadRevision: reload)
   }
 
   @MainActor
@@ -576,7 +599,8 @@ struct NativeMagpieWebView: UIViewRepresentable {
             let raw = message.body as? String else { return }
       if message.name == NativePageControls.channel {
         if raw == "back-on" || raw == "back-off" {
-          pageControls?.canGoBack = raw == "back-on"
+          let allowed: Bool = raw == "back-on"
+          if pageControls?.canGoBack != allowed { pageControls?.canGoBack = allowed }
         } else {
           pageControls?.display(raw, in: model)
         }
@@ -628,19 +652,25 @@ struct NativeMagpieWebView: UIViewRepresentable {
     }
 
     @objc private func restoreViewport() {
-      guard canPresent, canRefresh, let webView else { return }
+      guard canPresent, canRefresh, let webView, let document = session?.documentID else { return }
       Task { @MainActor [weak self, weak webView] in
         await Task.yield()
-        guard let self, let webView, self.canPresent, self.canRefresh, self.webView === webView else { return }
+        guard let self, let webView, self.canPresent, self.canRefresh, self.webView === webView,
+              self.session?.documentID == document else { return }
         webView.superview?.layoutIfNeeded()
         webView.setNeedsLayout()
         webView.layoutIfNeeded()
-        self.appliedBottom = nil
         self.applyBottom(CGFloat(self.bottom))
-        webView.magpieScript(NativePageControls.restoreViewportScript) { [weak webView] result in
-          guard case .success(let value) = result, value as? Bool == true, let scroll = webView?.scrollView,
-                !scroll.isDragging, !scroll.isDecelerating, !scroll.isZooming, abs(scroll.zoomScale - 1) < 0.01 else { return }
-          let origin: CGPoint = CGPoint(x: -scroll.adjustedContentInset.left, y: -scroll.adjustedContentInset.top)
+        let viewport: UIScrollView = webView.scrollView
+        guard abs(viewport.contentOffset.y + viewport.adjustedContentInset.top) > 1 else { return }
+        let offset: CGPoint = viewport.contentOffset
+        webView.magpieScript(NativePageControls.restoreViewportScript) { [weak self, weak webView] result in
+          guard let self, let webView, self.webView === webView, self.canPresent, self.canRefresh,
+                self.session?.documentID == document, case .success(let value) = result, value as? Bool == true else { return }
+          let scroll: UIScrollView = webView.scrollView
+          guard !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating, !scroll.isZooming,
+                abs(scroll.zoomScale - 1) < 0.01, scroll.contentOffset == offset else { return }
+          let origin: CGPoint = CGPoint(x: offset.x, y: -scroll.adjustedContentInset.top)
           if abs(scroll.contentOffset.y - origin.y) > 1 { scroll.setContentOffset(origin, animated: false) }
         }
       }

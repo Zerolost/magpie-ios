@@ -236,6 +236,8 @@ final class NativeHostModel: ObservableObject {
     gatewayContinuation.configure(enabled: enabled, foreground: sceneIsActive && appActivity == .foreground)
   }
   private var keyRequest: Int = 0
+  private var gatewayRead: Int = 0
+  private var pendingGatewayRead: Int?
   private let credentialVault = NativeCredentialVault()
   private let repository: NativeConnectionRepository
   private let storageRoot: URL
@@ -259,13 +261,13 @@ final class NativeHostModel: ObservableObject {
   private var backgroundExecutionPurpose: NativeBackgroundExecutionPurpose?
   private var backgroundAttemptedThisActivation = false
 
-  init() {
+  init(isolated: Bool = false) {
     let stores = NativePageDataStores()
     pageStores = stores
     home = NativePageSession(plugins: false, stores: stores)
     plugins = NativePageSession(plugins: true, stores: stores)
     let environment: [String: String] = ProcessInfo.processInfo.environment
-    let testing: Bool = environment["MAGPIE_UI_TEST"] != nil
+    let testing: Bool = isolated || environment["MAGPIE_UI_TEST"] != nil
     isUITest = testing
     NativeBackgroundSupport.migrateDefaults(.standard)
     backgroundGraceEnabled = !testing && (UserDefaults.standard.object(forKey: "backgroundGraceEnabled") as? Bool ?? true)
@@ -410,6 +412,8 @@ final class NativeHostModel: ObservableObject {
   func stopLocal() {
     guard localState == .running || localState == .starting || isFailure else { return }
     startGeneration += 1
+    gatewayRead += 1
+    pendingGatewayRead = nil
     endBackgroundGrace()
     webShare.reset()
     hideLocalGatewayAPIKey()
@@ -436,7 +440,7 @@ final class NativeHostModel: ObservableObject {
     case .active:
       let resuming = appActivity == .background
       sceneIsActive = true
-      appActivity = .foreground
+      if appActivity != .foreground { appActivity = .foreground }
       syncSupport()
       backgroundSupport.resumeIfNeeded()
       endBackgroundGrace()
@@ -455,7 +459,7 @@ final class NativeHostModel: ObservableObject {
       processSharedInbox()
     case .background:
       sceneIsActive = false
-      appActivity = .background
+      if appActivity != .background { appActivity = .background }
       home.synchronize()
       plugins.synchronize()
       syncSupport()
@@ -891,23 +895,29 @@ final class NativeHostModel: ObservableObject {
 
   func hideLocalGatewayAPIKey() {
     keyRequest += 1
-    revealedLocalGatewayAPIKey = nil
+    if revealedLocalGatewayAPIKey != nil { revealedLocalGatewayAPIKey = nil }
   }
 
   func refreshLocalGatewayInfo(revealAPIKey: Bool = false) {
     guard localState == .running, !isConfiguringLocalGateway, !revealAPIKey || !isUITest else { return }
     hideLocalGatewayAPIKey()
+    if !revealAPIKey && pendingGatewayRead != nil { return }
     let generation: Int = keyRequest
+    gatewayRead += 1
+    let ticket: Int = gatewayRead
+    pendingGatewayRead = revealAPIKey ? nil : ticket
     worker.async { [weak self] in
       let result = Self.readLocalGatewayInfo(reveal: revealAPIKey)
       Task { @MainActor [weak self] in
-        guard let self, self.localState == .running, !self.isConfiguringLocalGateway else { return }
+        guard let self, ticket == self.gatewayRead else { return }
+        self.pendingGatewayRead = nil
+        guard self.localState == .running, !self.isConfiguringLocalGateway else { return }
         switch result {
         case .success(let info):
           var safeInfo: NativeLocalGatewayInfo = info
           let secret: String = safeInfo.apiKey
           safeInfo.apiKey = ""
-          self.localGatewayInfo = safeInfo
+          if self.localGatewayInfo != safeInfo { self.localGatewayInfo = safeInfo }
           if revealAPIKey, self.keyRequest == generation, self.appActivity == .foreground, !secret.isEmpty {
             self.revealedLocalGatewayAPIKey = secret
           }
@@ -924,6 +934,8 @@ final class NativeHostModel: ObservableObject {
       return
     }
     guard !isConfiguringLocalGateway else { return }
+    gatewayRead += 1
+    pendingGatewayRead = nil
     isConfiguringLocalGateway = true
     hideLocalGatewayAPIKey()
     worker.async { [weak self] in

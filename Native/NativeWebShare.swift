@@ -50,9 +50,11 @@ final class NativeWebShareModel: ObservableObject {
   private let worker = DispatchQueue(label: "ai.usemagpie.ios.web-share", qos: .userInitiated)
   private var requestGeneration: Int = 0
   private var keyGeneration: Int = 0
+  private var pendingRead: Int?
 
   func reset() {
     requestGeneration += 1
+    pendingRead = nil
     isConfiguring = false
     hideKey()
     info = NativeWebShareInfo()
@@ -60,7 +62,7 @@ final class NativeWebShareModel: ObservableObject {
 
   func hideKey() {
     keyGeneration += 1
-    revealedWebKey = nil
+    if revealedWebKey != nil { revealedWebKey = nil }
   }
 
   func refreshIfEnabled() {
@@ -69,14 +71,17 @@ final class NativeWebShareModel: ObservableObject {
 
   func refresh(revealKey: Bool = false) {
     guard !isConfiguring else { return }
+    hideKey()
+    if !revealKey && pendingRead != nil { return }
     requestGeneration += 1
     let generation: Int = requestGeneration
-    hideKey()
+    pendingRead = revealKey ? nil : generation
     let visibility: Int = keyGeneration
     worker.async { [weak self] in
       let result = Self.read(reveal: revealKey)
       Task { @MainActor [weak self] in
         guard let self, generation == self.requestGeneration, !self.isConfiguring else { return }
+        self.pendingRead = nil
         switch result {
         case .success(let response):
           self.apply(response, reveal: revealKey && self.keyGeneration == visibility)
@@ -90,12 +95,14 @@ final class NativeWebShareModel: ObservableObject {
   func apply(_ response: NativeWebShareInfo, reveal: Bool) {
     var updated: NativeWebShareInfo = response
     updated.webKey = ""
-    info = updated
-    revealedWebKey = reveal && response.enabled && !response.webKey.isEmpty ? response.webKey : nil
+    if info != updated { info = updated }
+    let key: String? = reveal && response.enabled && !response.webKey.isEmpty ? response.webKey : nil
+    if revealedWebKey != key { revealedWebKey = key }
   }
 
   func configure(host: String, port: String, enabled: Bool, rotate: Bool = false) {
     guard !isConfiguring else { return }
+    pendingRead = nil
     isConfiguring = true
     requestGeneration += 1
     let generation: Int = requestGeneration

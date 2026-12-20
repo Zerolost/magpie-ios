@@ -125,13 +125,13 @@ final class NativePageSession: ObservableObject {
     pauseRecovery()
     recovery = NativePageRecovery()
     previousDocument = nil
-    if visible { evicted = false }
+    if visible && evicted { evicted = false }
     pendingView = pending
-    pageDataStoreIdentifier = store
-    pageURL = url
-    pageMessage = message
-    pageIsLoading = url != nil
-    documentID = nil
+    if pageDataStoreIdentifier != store { pageDataStoreIdentifier = store }
+    if pageURL != url { pageURL = url }
+    if pageMessage != message { pageMessage = message }
+    if pageIsLoading != (url != nil) { pageIsLoading = url != nil }
+    if documentID != nil { documentID = nil }
     pageReloadRevision += 1
     armDeadline()
   }
@@ -405,6 +405,7 @@ final class NativePageSession: ObservableObject {
 
   func setVisible(_ value: Bool) {
     shouldShowImportedPlugin = false
+    guard value || tabVisible else { return }
     tabVisible = value
     openLocalPluginsIfNeeded()
     updateVisibility()
@@ -512,7 +513,7 @@ final class NativePageSession: ObservableObject {
       try? await Task.sleep(nanoseconds: 650_000_000)
       guard let self, !Task.isCancelled else { return }
       self.preloader = nil
-      guard let host, host.home.canPresent, host.home.documentID != nil, !host.home.pageIsLoading,
+      guard let host, host.sceneIsActive, host.home.canPresent, host.home.documentID != nil, !host.home.pageIsLoading,
             host.localState == .running, host.localWebSessionReady, self.pageURL == nil,
             self.pluginDestination == .local, self.retained == nil, !self.tabVisible, !ProcessInfo.processInfo.isLowPowerModeEnabled,
             ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return }

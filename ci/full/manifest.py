@@ -90,7 +90,7 @@ def main() -> None:
   if benchmark.get('upstream') != revision or benchmark.get('base_commit') != revision or benchmark.get('candidate') != source_commit or benchmark.get('parity') is not True or len(benchmark.get('cases', {})) != 8:
     raise SystemExit('Algorithm benchmark evidence is incomplete or uses the wrong baseline')
   code_size: dict[str, Any] = json.loads(Path('build/full/tests/code-size.json').read_text())
-  if code_size.get('baseline_commit') != '56746fc1462cd6a2b7503ff4d0a9a83742ccefc7' or code_size.get('candidate_commit') != source_commit:
+  if code_size.get('baseline_commit') != '5b37cfe292b230df0303e008bf7016519becfc4f' or code_size.get('candidate_commit') != source_commit:
     raise SystemExit('Code size report uses the wrong comparison range')
   catalog = json.loads(Path('build/full/tests/bench-catalog.json').read_text())
   if catalog['base'] != code_size['baseline_commit'] or catalog['head'] != source_commit or len(catalog['cases']) != 5:

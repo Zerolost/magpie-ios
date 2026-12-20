@@ -290,12 +290,12 @@ func watchWebShare(share *webShareListener) {
 			case <-share.stop:
 				return
 			case <-ticker.C:
+				addresses := webIPv4Addresses()
 				runtimeLock.Lock()
 				if activeWebShare != share {
 					runtimeLock.Unlock()
 					return
 				}
-				addresses := webIPv4Addresses()
 				if share.ended.Load() || !sameWebShareAddresses(share.addresses, addresses) || validateWebShareHost(share.host, share.port, addresses) != nil {
 					closeWebShare()
 					webShareStatusError = "局域网地址已变化或不可用，网页共享已停止；刷新地址后重新启用。"

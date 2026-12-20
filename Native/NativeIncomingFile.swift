@@ -39,11 +39,15 @@ enum NativeIncomingReader {
     let inbox = group.appendingPathComponent("inbox", isDirectory: true)
     guard manager.fileExists(atPath: inbox.path) else { return nil }
     let files = try manager.contentsOfDirectory(at: inbox, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)
-    return files.filter { !paths.contains($0.path) }.min { lhs, rhs in
-      let left = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-      let right = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-      return left == right ? lhs.lastPathComponent < rhs.lastPathComponent : left < right
+    var oldest: (file: URL, date: Date)?
+    for file in files where !paths.contains(file.path) {
+      let date: Date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+      if let current = oldest {
+        if date > current.date || (date == current.date && file.lastPathComponent >= current.file.lastPathComponent) { continue }
+      }
+      oldest = (file, date)
     }
+    return oldest?.file
   }
 
   static func read(_ url: URL, fromInbox: Bool) -> NativeIncomingItem {
@@ -80,6 +84,7 @@ enum NativeIncomingReader {
     guard info.isRegularFile == true, info.isSymbolicLink != true else { throw CocoaError(.fileReadUnsupportedScheme) }
     var data = Data()
     if (info.fileSize ?? 0) <= limit {
+      if let size = info.fileSize, size > 0 { data.reserveCapacity(size) }
       let handle = try FileHandle(forReadingFrom: file)
       defer { try? handle.close() }
       while data.count <= limit {

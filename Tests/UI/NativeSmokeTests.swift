@@ -747,6 +747,20 @@ final class NativeSmokeTests: XCTestCase {
     XCTAssertTrue(app.navigationBars["连接"].waitForExistence(timeout: 10))
     app.tabBars.buttons["设置"].tap()
     XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 10))
+    func openCategory(_ key: String, title: String) {
+      let link: XCUIElement = app.descendants(matching: .any)["magpie.settings." + key].firstMatch
+      XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      link.tap()
+      XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10))
+    }
+    func returnToSettings(_ title: String) {
+      let back: XCUIElement = app.navigationBars[title].buttons.firstMatch
+      XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      back.tap()
+      XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 10))
+    }
+    capture(app, "Magpie-Settings-Categories")
+    openCategory("service", title: "服务与后台")
     let status: XCUIElement = app.descendants(matching: .any)["magpie.status"]
     XCTAssertTrue(status.waitForExistence(timeout: 10))
     XCTAssertEqual(status.value as? String, "本地服务运行中")
@@ -759,6 +773,9 @@ final class NativeSmokeTests: XCTestCase {
       XCTAssertFalse(automaticGateway.isEnabled)
       XCTAssertTrue(app.staticTexts["magpie.settings.continueStatus"].exists)
     }
+    capture(app, "Magpie-Settings-Service")
+    returnToSettings("服务与后台")
+    openCategory("gateway", title: "本机代理与局域网")
     let localAddress: XCUIElement = app.buttons["magpie.settings.localGateway.address"]
     XCTAssertTrue(localAddress.waitForExistence(timeout: 10))
     XCTAssertTrue(localAddress.label.hasPrefix("http://127.0.0.1:"))
@@ -769,13 +786,16 @@ final class NativeSmokeTests: XCTestCase {
     XCTAssertTrue(lanToggle.waitForExistence(timeout: 5))
     XCTAssertFalse(lanToggle.isEnabled)
     XCTAssertTrue(app.buttons["magpie.settings.localGateway.rotateKey"].exists)
+    capture(app, "Magpie-Settings-Gateway")
+    returnToSettings("本机代理与局域网")
+    openCategory("webShare", title: "网页共享")
     let shareToggle: XCUIElement = app.switches["magpie.webShare.enabled"].firstMatch
     for _ in 0..<3 where !shareToggle.exists { app.swipeUp() }
     XCTAssertTrue(shareToggle.waitForExistence(timeout: 5))
     XCTAssertFalse(shareToggle.isEnabled)
     XCTAssertFalse(app.staticTexts["magpie.webShare.key"].exists)
     let settingsScreenshot: XCTAttachment = XCTAttachment(screenshot: app.screenshot())
-    settingsScreenshot.name = "Magpie 手机版后台与局域网设置"
+    settingsScreenshot.name = "Magpie 手机版网页共享设置"
     settingsScreenshot.lifetime = .keepAlways
     add(settingsScreenshot)
   }

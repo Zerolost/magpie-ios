@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,8 +114,12 @@ func TestIOSNPMMovedRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.Packages = maps.Clone(m.Packages)
 	for name, p := range m.Packages {
 		m.Packages[name] = iosOldPath(p)
+	}
+	if actual, err := readIOSRegistry(); err != nil || actual.Packages[Name(entries[0].Spec)] != root {
+		t.Fatal("fixture changed the live registry before the write")
 	}
 	iosSaveFixture(t, iosNPMRegistryPath(), m)
 	iosSaveFixture(t, ListPath(), List{Plugins: entries})
