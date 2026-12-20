@@ -61,7 +61,7 @@ def apply(root: Path) -> None:
   after('        jsonBad = !found?.length ? t("This isn\'t an MCP server\'s JSON") : found.length > 1 ? t("Only one server here; paste several outside this box to add them") : "";', '\n        if (phone.active() && !jsonBad && !remote(found[0]) && s?.transport !== "stdio") jsonBad = "本机仅添加 HTTP 或 SSE 服务";')
   replace('    const send = async () => {\n      const body = { old: s ? s.name : "", server:', '    const send = async () => {\n      if (phone.active() && !remote(d) && s?.transport !== "stdio") throw Error("本机仅添加 HTTP 或 SSE 服务");\n      const body = { old: s ? s.name : "", server:')
   after('      const found = serversIn(text);', '\n      if (phone.active() && found?.some((x) => !remote(x))) { e.preventDefault(); err.textContent = "请仅粘贴 HTTP 或 SSE 服务"; return; }')
-  replace('    who.append(nm, healthEl(s.name));', '    who.append(nm, phone.active() && !remote(s) ? tag("桌面配置") : healthEl(s.name));')
+  replace('    who.append(nm, healthEl(s.name));', '    who.append(nm, phone.active() && !remote(s) ? tag("仅保存配置") : healthEl(s.name));')
   after('  function serverLine(s) {', '\n    if (phone.active()) return phone.address(s);')
   after('  async function checkHealth(list, fresh, look, quiet, ask) {', '\n    if (phone.active()) list = list.filter(remote);')
   replace('if (s.name === "magpie-browser" && !s.agents?.length)', 'if (!phone.active() && s.name === "magpie-browser" && !s.agents?.length)')

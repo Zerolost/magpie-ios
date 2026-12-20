@@ -330,7 +330,7 @@ private struct NativeAboutScreen: View {
           Text("感谢 yetone 和 Magpie 社区的贡献。本项目沿用了 Magpie 的核心服务、管理网页和插件系统，并为 iPhone 和 iPad 适配了原生界面。")
         }
         Section("插件运行") {
-          Text("本机支持安装 npm 和公开 GitHub 仓库里的插件。需要完整 Bun、原生 Node 模块或桌面进程的插件，请在远程实例中运行。")
+          Text("本机可安装 npm 和公开 GitHub 仓库里的插件，也可以从「文件」导入。需要完整 Bun 环境、原生 Node 模块或外部程序的插件，请在「远程实例」中运行。")
             .font(.footnote)
             .foregroundStyle(.secondary)
         }

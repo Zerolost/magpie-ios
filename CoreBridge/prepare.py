@@ -147,6 +147,8 @@ def prepare(source: Path | None) -> None:
   install_plugins(DESTINATION)
   install_proxy(DESTINATION)
   install_legacy(DESTINATION)
+  from mobile_copy import apply as install_mobile_copy
+  install_mobile_copy(DESTINATION)
   app_script: str = "internal/gui/assets/app.js"
   replace(app_script, '  if (await copyQuietly(text) || copyByCommand(text)) return done();', """  const login = !!btn?.closest?.('.signlink');
   if (btn && navigator.userActivation?.isActive !== false) {

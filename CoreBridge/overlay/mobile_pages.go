@@ -98,7 +98,7 @@ const IOSPageScript = "magpie.ios.page.js"
 func PrepareIOSPage(root string, m map[string]json.RawMessage, files map[string][]byte) error {
 	var meta iosPageManifest
 	if json.Unmarshal(m["magpie"], &meta) != nil || len(meta.PrivacyModels) > 0 || meta.Agent != "" {
-		return errors.New("此页面依赖桌面进程")
+		return errors.New("此页面需要启动外部程序，请切换到远程实例打开")
 	}
 	w, _ := Window(root)
 	if w == nil || meta.Page != nil && w.Page == nil || len(w.Panels) != len(meta.Panels) {
@@ -160,7 +160,9 @@ func iosRememberFingerprint(bundle IOSPackageBundle) {
 	iosFingerprintRoots.Store(root, true)
 }
 func IOSFingerprintVerified(root string) bool {
-	data, err := os.ReadFile(iosNPMRegistryPath())
-	var m iosNPMRegistryMap
-	return err == nil && root != "" && json.Unmarshal(data, &m) == nil && m.Fingerprint == root && m.Packages["@magpie-community/page-fingerprint"] == root
+	m, err := readIOSRegistry()
+	if err != nil || root == "" || m.Fingerprint == "" || m.Fingerprint != m.Packages[iosFingerprintPackage] {
+		return false
+	}
+	return iosCurrentBundle(m.Fingerprint) == root && iosPackageRootName(root) == iosFingerprintPackage
 }

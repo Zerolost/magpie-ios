@@ -81,8 +81,9 @@ def apply(root: Path) -> None:
 		}
 	}
 ''', '''\tif !IsPath(e.Spec) && !slices.ContainsFunc(l.Plugins, func(x Entry) bool { return !IsPath(x.Spec) && Name(x.Spec) == Name(e.Spec) }) {
-		if _, mobile := IOSPackageTarget(e.Spec); mobile {
+		if _, mobile := IOSPackageTarget(e.Spec); mobile || os.Getenv("MAGPIE_IOS_GATEWAY")=="1" {
 			if err := RemoveIOSPackage(e.Spec); err != nil {
+            RestartFor(e.Spec)
 				return err
 			}
 		} else if bun, err := Bun(ctx); err == nil {
@@ -95,7 +96,7 @@ def apply(root: Path) -> None:
   edit(plugins / 'tools.go', 'func RunTool(ctx context.Context, spec, name string, args json.RawMessage, agent string) (ToolAnswer, error) {', 'func RunTool(ctx context.Context, spec, name string, args json.RawMessage, agent string) (ToolAnswer, error) {\n\treturn mobileRunTool(ctx, spec, name, args, agent)', '\n}')
   for file, symbol in [('bun.go', 'Bun'), ('bunready.go', 'hostBun')]:
     sig: str = f'func {symbol}(ctx context.Context) (string, error) {{'
-    edit(plugins / file, sig, sig + '\n\tif os.Getenv("MAGPIE_IOS_GATEWAY") == "1" { return "", fmt.Errorf("此插件依赖桌面 Bun 进程") }')
+    edit(plugins / file, sig, sig + '\n\tif os.Getenv("MAGPIE_IOS_GATEWAY") == "1" { return "", fmt.Errorf("本机无法启动此插件需要的 Bun 进程，请切换到远程实例") }')
   mid: Path = root / 'internal/middleware/middleware.go'
   edit(mid, 'func compile(e plugin.Entry, file string) (*mw, error) {', '''func ValidateMobile(file string) error {
   _, err := compile(plugin.Entry{Spec:file}, file)
@@ -117,6 +118,13 @@ func compile(e plugin.Entry, file string) (*mw, error) {''')
     if err != nil { fail(rw, err); return }
     writeJSON(rw, answer)
   })''')
+  edit(gui / 'plugins.go', 'l := plugin.Load()', 'l,readErr:=plugin.LoadNow()\n  if readErr!=nil {s.Plugins=nil; s.Error=readErr.Error(); return s}')
+  edit(gui / 'plugins.go', 'func pluginRoutes(mux *http.ServeMux, w Windows) {', 'func pluginRoutes(mux *http.ServeMux, w Windows) {\n  writeInstalled:=func(rw http.ResponseWriter,ctx context.Context){\n    state:=pluginsState(ctx,w)\n    if state.Plugins==nil {fail(rw,errors.New(state.Error));return}\n    writeJSON(rw,state)\n  }')
+  pluginRoutes: Path = gui / 'plugins.go'
+  installedCall: str = 'writeJSON(rw, pluginsState(ctx, w))'
+  if pluginRoutes.read_text().count(installedCall)!=2:
+    raise RuntimeError('Installed plugin routes changed')
+  pluginRoutes.write_text(pluginRoutes.read_text().replace(installedCall, 'writeInstalled(rw,ctx)'))
   assets: Path = gui / 'assets'
   marker: str = 'document.getElementById("magpie-ios-native-shell")'
   edit(assets / 'app.js', 'async function show(v) {', f'async function show(v) {{\n  if (v === "agents" && {marker}) v = "providers";')
@@ -127,9 +135,7 @@ func compile(e plugin.Entry, file string) (*mw, error) {''')
 
   edit(plugins / 'store.go', '\tleaveUsersOut(&l)\n\tpluginsList.path', '''\tleaveUsersOut(&l)
   if os.Getenv("MAGPIE_IOS_GATEWAY") == "1" {
-    for i, e := range l.Plugins {
-      if IsPath(e.Spec) { l.Plugins[i].Spec = iosCurrentBundle(e.Spec) }
-    }
+    iosRelocateList(&l)
   }
   pluginsList.path''')
   edit(pages, 'func windowParts() (pages []pluginPage, panels []pluginPanel) {', '''func windowParts() ([]pluginPage, []pluginPanel) {
@@ -183,8 +189,51 @@ func iosWindowParts() (pages []pluginPage, panels []pluginPanel, partial bool, f
       else button.remove()
     }''')
   edit(asset, '      let b = nav.querySelector(`button[data-plugin-page][data-view="${e.key}"]`);', '      let b = buttons.get(e.key);')
-  edit(gui / 'assets/plugins.js', '  async function refresh() {', '''  async function refresh() {
-    window.dispatchEvent(new Event('magpie-plugin-change'))''')
+  market: Path = assets / 'plugins.js'
+  edit(market, '  function drawInstalled() {', '''  function drawInstalled() {
+    if (failed && mine) {
+      const warning = el('div', 'pm-empty', t("Couldn't load the plugins: {error}", {error: failed}))
+      const retry = el('button', 'pm-act', t('Try again'))
+      retry.onclick = () => window.magpieRefreshInstalled()
+      warning.append(retry)
+      body.append(warning)
+    }''')
+  edit(market, '  async function loadMine() {', """  let installedRevision = 0
+  function applyInstalled(result) {
+    if (!Array.isArray(result?.plugins)) throw new Error(result?.error || '未能读取已安装插件')
+    mine = result
+    failed = ''
+    if (result.jsRoutings) state.jsRoutings = result.jsRoutings
+    merge()
+  }
+  async function loadMine(catalog = true) {
+    const revision = ++installedRevision
+    try {
+      const result = await api('plugins')
+      if (revision !== installedRevision) return false
+      applyInstalled(result)
+      if (catalog) window.loadPluginPages?.()
+    } catch (e) {
+      if (revision !== installedRevision) return false
+      failed = e.message
+    }
+    return true
+  }
+  window.magpieRefreshInstalled = async () => {
+    if (view !== 'plugins' || !await loadMine(false)) return
+    if (view === 'plugins') draw()
+    window.renderPluginDot?.()
+  }
+""", '  // a repository tagged')
+  edit(market, '  async function refresh() {', (overlay / 'installed.js').read_text(), '  // A plugin installed')
+  edit(market, '      await refresh();\n      if (done) done();', '      if (op === "remove" || op === "batch-remove") await refresh(r, true)\n      else await refresh()\n      if (done) done();')
+  edit(market, 'if (op === "batch-off" || op === "batch-remove") await refresh().catch(() => {});', 'if (op === "remove" || op === "batch-off" || op === "batch-remove") await refresh(null, true).catch(() => {});')
+  edit(market, 'const mark = backAt = performance.now();', 'const revision = installedRevision; const mark = backAt = performance.now();')
+  edit(market, 'if (backAt !== mark) return;', 'if (revision !== installedRevision || backAt !== mark) return;')
+  edit(market, '      const mark = backAt;', '      const revision = installedRevision; const mark = backAt;')
+  edit(market, 'if (backAt !== mark || view !== "plugins" || midway())', 'if (revision !== installedRevision || backAt !== mark || view !== "plugins" || midway())')
+  edit(market, '      const r = await api("plugins/check", { spec });', '      const revision = installedRevision; const r = await api("plugins/check", { spec });')
+  edit(market, '      mine = r.state || mine;', '      if (revision !== installedRevision) { checking = false; draw(); return }\n      if (r.state) applyInstalled(r.state)')
   store: Path = plugins / 'store.go'
   edit(store, 'func LoadChecked() (List, error) {', '''func LoadChecked() (List, error) {
   if os.Getenv("MAGPIE_IOS_GATEWAY")=="1" {return LoadNow()}''')

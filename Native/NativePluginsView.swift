@@ -127,9 +127,10 @@ struct NativePluginsScreen: View {
               .font(.headline)
               .accessibilityIdentifier("magpie.plugins.localStatus")
             Text("安装与导入").font(.headline)
-            Text("插件页可安装 npm 包和公开 GitHub 插件；本机会校验依赖并打包。也支持导入 JS/TS 工具、Bun 请求钩子、.bundle、*.bundle.js 和 ZIP。仅导入可信来源。")
+            Text("在「插件」页输入 npm 包名或公开的 GitHub 仓库地址即可安装。也可以轻点右上角的导入按钮，从「文件」中选取 JS/TS 工具、Bun 请求钩子、.bundle、*.bundle.js 或 ZIP。请只安装来源可信的插件。")
             Text("格式与运行限制").font(.headline)
-            Text("独立 Bundle 最多 12 MiB。ZIP 最多 20 MiB、256 项，展开后最多 30 MiB，需自带依赖。支持工具、Provider API Key、模型列表、标准 HTTP 和兼容 OAuth。完整 Bun、桌面进程、原生 Node 模块及自定义 Fetch 插件仍需远程实例。")
+            Text("独立 Bundle 最大 12 MiB。ZIP 需包含所用的依赖，最多 256 项，压缩包最大 20 MiB，解压后最大 30 MiB。")
+            Text("本机支持工具调用、供应商 API 密钥、模型列表、标准 HTTP 请求和部分 OAuth 登录。需要完整 Bun 环境、原生 Node 模块、外部程序或不兼容的自定义 Fetch 的插件，请切到「远程实例」运行。")
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding()

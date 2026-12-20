@@ -58,7 +58,7 @@ struct NativeWebShareSection: View {
     } header: {
       Text("局域网管理网页")
     } footer: {
-      Text(info.enabled ? "其他设备连入同一 Wi-Fi 或此 iPhone 的个人热点后，在浏览器打开上方地址，输入网页密钥。请让 Magpie 保持在前台。" : "多台设备可在浏览器中使用完整管理页。网页密钥与 API 密钥分开，重启 App 后共享自动关闭。")
+      Text(info.enabled ? "其他设备连入同一 Wi-Fi 或本机的个人热点后，在浏览器打开上方地址，输入网页密钥。请让 Magpie 保持在前台。" : "多台设备可在浏览器中使用完整管理页。网页密钥与 API 密钥分开，重启 App 后共享自动关闭。")
     }
     .magpieOnChange(of: info, initial: true) { previous, current in
       if !current.addresses.contains(selectedHost) || current.enabled {

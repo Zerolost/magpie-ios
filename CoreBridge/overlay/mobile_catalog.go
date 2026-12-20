@@ -4,11 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/yetone/magpie/internal/lastgood"
-	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/steady"
 )
 
@@ -20,30 +17,6 @@ func iosReadPluginList(path string, _ lastgood.Valid) ([]byte, error) {
 		}
 	}
 	return data, err
-}
-
-func iosCurrentBundle(spec string) string {
-	if !filepath.IsAbs(spec) || filepath.Clean(spec) != spec {
-		return spec
-	}
-	base := filepath.Join(settings.Dir(), "ios-plugins")
-	dir := filepath.Dir(spec)
-	if dir == base || !strings.HasSuffix(dir, "/Library/Application Support/Magpie/config/magpie/ios-plugins") {
-		return spec
-	}
-	if !strings.HasSuffix(base, "/Library/Application Support/Magpie/config/magpie/ios-plugins") {
-		return spec
-	}
-	prefix := strings.TrimSuffix(dir, "/Library/Application Support/Magpie/config/magpie/ios-plugins")
-	if !strings.HasSuffix(filepath.Dir(prefix), "/Containers/Data/Application") || len(filepath.Base(prefix)) != 36 {
-		return spec
-	}
-	target := filepath.Join(base, filepath.Base(spec))
-	info, err := os.Lstat(base)
-	if err != nil || !info.IsDir() || iosPackageRootName(target) == "" {
-		return spec
-	}
-	return target
 }
 
 func readIOSRegistry() (iosNPMRegistryMap, error) {

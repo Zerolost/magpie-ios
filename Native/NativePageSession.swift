@@ -452,6 +452,7 @@ final class NativePageSession: ObservableObject {
   }
 
   static let catalogScript = """
+  if (!remote) void window.magpieRefreshInstalled?.()
   const load = window.loadPluginPages
   if (typeof load !== 'function') return -1
   let timer
