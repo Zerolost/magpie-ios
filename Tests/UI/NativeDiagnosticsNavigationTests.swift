@@ -14,7 +14,7 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
     XCTAssertTrue(app.descendants(matching: .any)["magpie.web.preparing"].firstMatch.waitForNonExistence(timeout: 20))
     let settings: XCUIElement = app.tabBars.firstMatch.buttons["设置"].firstMatch
     XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 45))
-    settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    settings.press(forDuration: 0.18)
     XCTAssertTrue(settings.wait(for: \.isSelected, toEqual: true, timeout: 15))
     XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 15))
     let entry: XCUIElement = app.descendants(matching: .any)["magpie.settings.diagnostics"].firstMatch
