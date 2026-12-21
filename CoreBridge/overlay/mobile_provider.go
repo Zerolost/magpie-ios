@@ -224,10 +224,7 @@ type mobileProviderRuntime struct {
 	lastUsed  time.Time
 }
 
-var mobileProviderRuntimes = struct {
-	sync.Mutex
-	bySpec map[string]*mobileProviderRuntime
-}{bySpec: map[string]*mobileProviderRuntime{}}
+var mobileProviderRuntimes = newIOSRuntimePool()
 
 type mobileOAuthSession struct {
 	runtime  *mobileProviderRuntime
@@ -280,30 +277,15 @@ func ValidateIOSPluginBundle(ctx context.Context, root string) error {
 }
 
 func mobileResolvedRuntime(ctx context.Context, e Entry, entry string) (*mobileProviderRuntime, error) {
-	mobileProviderRuntimes.Lock()
-	defer mobileProviderRuntimes.Unlock()
-	if current := mobileProviderRuntimes.bySpec[e.Spec]; current != nil {
-		if current.entry == entry {
-			current.lastUsed = time.Now()
-			return current, nil
-		}
-		delete(mobileProviderRuntimes.bySpec, e.Spec)
-	}
-	if len(mobileProviderRuntimes.bySpec) >= 8 {
-		var oldestSpec string
-		var oldest time.Time
-		for spec, current := range mobileProviderRuntimes.bySpec {
-			if oldestSpec == "" || current.lastUsed.Before(oldest) {
-				oldestSpec, oldest = spec, current.lastUsed
-			}
-		}
-		delete(mobileProviderRuntimes.bySpec, oldestSpec)
-	}
+	return mobileProviderRuntimes.get(ctx, e, entry, iosBuildRuntime)
+}
+
+func iosBuildRuntime(ctx context.Context, e Entry, entry string) (*mobileProviderRuntime, error) {
 	vm, err := mobileOpen(ctx, entry)
 	if err != nil {
 		return nil, err
 	}
-	current := &mobileProviderRuntime{spec: e.Spec, entry: entry, options: e.Options, vm: vm, lastUsed: time.Now()}
+	current := &mobileProviderRuntime{spec: e.Spec, entry: entry, options: e.Options, vm: vm}
 	var ids []string
 	payload := mobileProviderPayload(e, nil, "", "")
 	payload["choices"] = settings.Load().PluginOptions
@@ -315,19 +297,12 @@ func mobileResolvedRuntime(ctx context.Context, e Entry, entry string) (*mobileP
 	for _, id := range ids {
 		vm.providerIDs[id] = struct{}{}
 	}
-	mobileProviderRuntimes.bySpec[e.Spec] = current
 	return current, nil
 }
 
 func IOSPackageRuntimeChanged(name string) {
+	mobileProviderRuntimes.invalidate(name)
 	iosStopWorkers(name)
-	mobileProviderRuntimes.Lock()
-	defer mobileProviderRuntimes.Unlock()
-	for spec := range mobileProviderRuntimes.bySpec {
-		if spec == name || Name(spec) == name {
-			delete(mobileProviderRuntimes.bySpec, spec)
-		}
-	}
 }
 
 func mobileProviderPayload(e Entry, params map[string]any, provider, account string) map[string]any {
@@ -737,6 +712,9 @@ func mobileProviderFor(ctx context.Context, provider string) (*mobileProviderRun
 		return nil, Entry{}, err
 	}
 	for _, e := range catalog.Entries {
+		if err := ctx.Err(); err != nil {
+			return nil, Entry{}, err
+		}
 		entry, ok := catalog.provider(e)
 		if !ok {
 			continue
@@ -745,10 +723,8 @@ func mobileProviderFor(ctx context.Context, provider string) (*mobileProviderRun
 		if err != nil {
 			continue
 		}
-		for _, id := range h.providers {
-			if id == provider {
-				return h, e, nil
-			}
+		if _, ok := h.vm.providerIDs[provider]; ok {
+			return h, e, nil
 		}
 	}
 	return nil, Entry{}, fmt.Errorf("iOS bundled provider %q is not loaded", provider)

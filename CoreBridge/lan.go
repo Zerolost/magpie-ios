@@ -94,6 +94,10 @@ func localIPv4Addresses() []string {
 }
 
 func validateLANHost(host string, port int) error {
+	return validateIOSGatewayAddress(host, port, localIPv4Addresses())
+}
+
+func validateIOSGatewayAddress(host string, port int, addresses []string) error {
 	ip := net.ParseIP(strings.TrimSpace(host))
 	if ip == nil || ip.To4() == nil || host != ip.To4().String() {
 		return errors.New("请选择本机的私有 IPv4 地址。")
@@ -105,8 +109,8 @@ func validateLANHost(host string, port int) error {
 	if port < 1024 || port > 65535 {
 		return errors.New("端口范围为 1024 到 65535。")
 	}
-	for _, candidate := range localIPv4Addresses() {
-		if candidate == ip.String() {
+	for _, candidate := range addresses {
+		if candidate == host {
 			return nil
 		}
 	}
@@ -253,7 +257,7 @@ func (s *sharedListener) serve() {
 func currentGatewayReply(reveal bool) localGatewayReply {
 	addresses := localIPv4Addresses()
 	addr := localAddress()
-	if activeLAN != nil && (addr == "" || activeLAN.ended.Load() || validateLANHost(savedGateway.Host, savedGateway.Port) != nil) {
+	if activeLAN != nil && (addr == "" || activeLAN.ended.Load() || validateIOSGatewayAddress(savedGateway.Host, savedGateway.Port, addresses) != nil) {
 		closeLAN()
 		gatewayStatusError = "共享地址已不可用，局域网访问已关闭。"
 	}

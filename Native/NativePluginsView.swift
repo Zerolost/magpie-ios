@@ -333,12 +333,13 @@ struct NativePluginTools: ToolbarContent {
       }
       .pickerStyle(.segmented)
       .frame(idealWidth: 144, maxWidth: 168)
+      .magpieToolbarEntrance()
       .accessibilityIdentifier("magpie.plugins.mode")
     }
     if mode == .local {
       ToolbarItem(placement: .topBarLeading) {
         Button(action: showHelp) {
-          Label("插件使用说明", systemImage: "info.circle").labelStyle(.iconOnly)
+          Label("插件使用说明", systemImage: "info.circle").labelStyle(.iconOnly).magpieToolbarEntrance()
         }
         .accessibilityIdentifier("magpie.plugins.help")
       }
@@ -347,7 +348,7 @@ struct NativePluginTools: ToolbarContent {
           if model.isImportingLocalPlugin {
             ProgressView()
           } else {
-            Label("导入插件", systemImage: "square.and.arrow.down").labelStyle(.iconOnly)
+            Label("导入插件", systemImage: "square.and.arrow.down").labelStyle(.iconOnly).magpieToolbarEntrance()
           }
         }
         .disabled(model.localState != .running || model.isImportingLocalPlugin)

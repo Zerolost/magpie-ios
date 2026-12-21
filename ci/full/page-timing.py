@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-base: str = '56746fc1462cd6a2b7503ff4d0a9a83742ccefc7'
+base: str = '5b37cfe292b230df0303e008bf7016519becfc4f'
 root: Path = Path.cwd()
 device: str = sys.argv[1]
 output: Path = root / 'build/full/tests/page-timing.json'
@@ -45,25 +45,43 @@ def sample(rev: str, independent: bool) -> dict[str, Any]:
     cmd: list[str] = ['xcodebuild', 'test', '-project', 'MagpieFull.xcodeproj', '-scheme', 'MagpieFull', '-destination', f'platform=iOS Simulator,id={device}', '-configuration', 'Debug', '-derivedDataPath', 'Derived', '-parallel-testing-enabled', 'NO', '-only-testing:MagpieUITests/PageTiming/testPageTiming', 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO']
     log: Path = work / 'timing.log'
     rss: list[int] = []
-    with log.open('wb') as stream:
-      proc: subprocess.Popen = subprocess.Popen(cmd, cwd=work, stdout=stream, stderr=subprocess.STDOUT)
-      while proc.poll() is None:
-        try:
-          proc.wait(timeout=0.5)
-        except subprocess.TimeoutExpired:
-          rows: str = subprocess.check_output(['ps', '-axo', 'rss=,comm='], text=True)
-          rss.extend(int(m) for m in re.findall(r'^ *([0-9]+) +.*?/Magpie\.app/Magpie$', rows, re.M))
-    text: str = log.read_text(errors='replace')
-    line: re.Match | None = re.search(r'MAGPIE_TIMING (\{[^\n]*\})', text)
-    if proc.returncode or not line:
-      print('\n'.join([s[:400] for s in text.splitlines() if 'error:' in s][-8:]))
-      raise RuntimeError(f'No valid timing for {rev}')
+    cpu: list[float] = []
+    failures: list[list[str]] = []
+    for attempt in (1, 2):
+      rss.clear()
+      cpu.clear()
+      with log.open('wb') as stream:
+        proc: subprocess.Popen = subprocess.Popen(cmd, cwd=work, stdout=stream, stderr=subprocess.STDOUT)
+        while proc.poll() is None:
+          try:
+            proc.wait(timeout=0.5)
+          except subprocess.TimeoutExpired:
+            rows: str = subprocess.check_output(['ps', '-axww', '-o', 'rss=,%cpu=,comm='], text=True, env=dict(os.environ, LC_ALL='C'))
+            for memory, percent in re.findall(r'^ *([0-9]+) +([0-9.]+) +.*?/Magpie\.app/Magpie$', rows, re.M):
+              rss.append(int(memory))
+              cpu.append(float(percent))
+      text: str = log.read_text(errors='replace')
+      line: re.Match | None = re.search(r'MAGPIE_TIMING (\{[^\n]*\})', text)
+      if not proc.returncode and line:
+        break
+      failed: list[str] = [s[:400] for s in text.splitlines() if 'error:' in s][-8:]
+      failures.append(failed)
+      print(rev, attempt, failed, flush=True)
+      if attempt == 2 or not any('PageTiming.swift:' in s and 'XCTAssert' in s for s in failed):
+        raise RuntimeError(f'No valid timing for {rev}')
     stats: dict[str, Any] = json.loads(line[1])
+    stats['failed_timing_attempts'] = failures
     assert stats['independent'] is independent and len(stats['open']) == len(stats['return']) == 4
     stats['warm_open_median'] = statistics.median(stats['open'][1:])
     stats['warm_return_median'] = statistics.median(stats['return'][1:])
     stats['peak_rss_kib'] = max(rss, default=None)
     stats['rss_samples'] = len(rss)
+    if len(cpu) < 2:
+      raise RuntimeError(f'Insufficient Magpie samples for {rev}')
+    stats['rss_median_kib'] = statistics.median(rss)
+    stats['cpu_median_percent'] = statistics.median(cpu)
+    stats['cpu_peak_percent'] = max(cpu)
+    stats['samples'] = {'rss_kib': rss, 'ps_cpu_percent': cpu}
     return stats
 
 for label, revision, modern in [('before', base, True), ('after', 'HEAD', True)]:

@@ -83,6 +83,8 @@ required: set[str] = {
   'TestIOSNPMMovedRemove','TestIOSNPMMovedFingerprint',
   'TestIOSNPMMovedRunTool','TestIOSNPMMovedLocalReference','TestIOSNPMMovedMissingPackage',
   'TestIOSNPMCatalogMovedContainer','TestIOSNPMCatalogAtomicRead',
+  'TestIOSNPMCatalogHotRuntime','TestIOSNPMCatalogRuntimeReuse','TestIOSNPMCatalogRegistryRefresh',
+  'TestIOSNPMCatalogRuntimeInterrupted',
   'TestIOSNPMDownloadInterrupted','TestIOSNPMDownloadCancellation','TestIOSNPMDownloadQueueCancellation',
   'TestIOSNPMOptionalDependencyCancellation','TestIOSNPMArchiveTrailer','TestIOSNPMCachedDependencyLimits',
   'TestIOSNPMNodePackageEvents','TestIOSNPMNodeWorkerEvents',

@@ -16,10 +16,12 @@ struct NativeRootView: View {
       .tint(.indigo)
       .background(NativePalette.background.ignoresSafeArea())
       .magpieTabBehavior()
+      .overlay { NativeDiagnosticsOverlay() }
       .magpieOnChange(of: selectedTab, initial: true) { _, tab in
-        model.pluginScreenIsVisible = tab == 3
+        let pluginsVisible: Bool = tab == 3
+        if model.pluginScreenIsVisible != pluginsVisible { model.pluginScreenIsVisible = pluginsVisible }
         model.home.setVisible(tab == 0)
-        model.plugins.setVisible(tab == 3)
+        model.plugins.setVisible(pluginsVisible)
       }
       .magpieOnChange(of: model.pluginImportRevision) { _, _ in
         guard model.plugins.shouldShowImportedPlugin else { return }
