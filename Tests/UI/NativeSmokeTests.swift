@@ -595,7 +595,7 @@ final class NativeSmokeTests: XCTestCase {
     app.tabBars.buttons["设置"].tap()
     for (key, title) in [("about", "关于 Magpie"), ("updates", "版本更新")] {
       let link: XCUIElement = app.descendants(matching: .any)["magpie.settings." + key].firstMatch
-      for _ in 0..<5 where !link.isHittable { app.swipeUp() }
+      for _ in 0..<8 where !link.isHittable { app.swipeUp() }
       XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 6))
       link.tap()
       let bar: XCUIElement = app.navigationBars[title].firstMatch
@@ -612,7 +612,7 @@ final class NativeSmokeTests: XCTestCase {
       XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 8))
     }
     let sync: XCUIElement = app.buttons["magpie.settings.sync"].firstMatch
-    for _ in 0..<4 where !sync.isHittable { app.swipeUp() }
+    for _ in 0..<6 where !sync.isHittable { app.swipeUp() }
     XCTAssertTrue(sync.wait(for: \.isHittable, toEqual: true, timeout: 10))
     sync.tap()
     assertPage("网页设置", in: app)
