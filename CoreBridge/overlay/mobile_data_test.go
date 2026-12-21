@@ -261,9 +261,7 @@ func TestIOSNPMPageDataPersistenceAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer base.Close()
-	if err := iosStorageInspect(base, row); err != nil {
-		t.Fatal(err)
-	}
+	iosStorageInspect(base, row, false)
 	if row.Bytes != int64(len(payload)) || row.Files != 1 {
 		t.Fatalf("storage count mismatch: %+v", row.IOSStorageSize)
 	}
