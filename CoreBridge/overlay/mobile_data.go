@@ -1,7 +1,6 @@
 package plugin
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,6 +19,7 @@ import (
 )
 
 const mobileDataLimit = 32
+const mobileDataFileLimit = 16 << 20
 
 type mobileDataEntry struct {
 	File      bool  `json:"file"`
@@ -39,6 +39,7 @@ type mobileDataTree struct {
 	root    *os.Root
 	entries map[string]mobileDataEntry
 	memory  map[string]string
+	maxFile int64
 }
 
 func mobileDataResult(raw string, err error) (moejs.Value, error) {
@@ -135,44 +136,24 @@ func mobileDataRoot(file string) (*os.Root, error) {
 	if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() || !mobileFile(file) {
 		return nil, syscall.EACCES
 	}
-	folder, key := mobileProviderDataIdentity(file)
-	parent, err := os.OpenRoot(folder)
+	parent, err := iosStorageBase("XDG_CONFIG_HOME", base)
 	if err != nil {
 		return nil, err
 	}
 	defer parent.Close()
-	name := fmt.Sprintf("data-%x", sha256.Sum256([]byte(key)))
-	info, err := parent.Lstat(name)
-	if errors.Is(err, os.ErrNotExist) && strings.HasPrefix(key, "package:") {
-		legacy := fmt.Sprintf("data-%x", sha256.Sum256([]byte(filepath.Base(filepath.Dir(file)))))
-		info, err = parent.Lstat(legacy)
-		if err == nil {
-			if !info.IsDir() {
-				return nil, syscall.EACCES
-			}
-			if err = parent.Rename(legacy, name); err != nil {
-				return nil, err
-			}
-		}
+	folder := filepath.Dir(file)
+	if name, ok := iosPackageManifestName(folder); ok {
+		return iosOpenData(parent, iosBundleStorageKey(folder, strings.TrimSpace(name)), filepath.Base(folder))
 	}
-	if errors.Is(err, os.ErrNotExist) {
-		if err = parent.Mkdir(name, 0700); err != nil {
-			return nil, err
-		}
-		info, err = parent.Lstat(name)
-	}
-	if err != nil || !info.IsDir() {
+	if !iosStorageHex(filepath.Base(folder)) {
 		return nil, syscall.EACCES
 	}
-	root, err := parent.OpenRoot(name)
+	scriptDir, err := iosChildDir(parent, filepath.Base(folder), false)
 	if err != nil {
 		return nil, err
 	}
-	if actual, err := root.Stat("."); err != nil || !os.SameFile(info, actual) {
-		root.Close()
-		return nil, syscall.EACCES
-	}
-	return root, nil
+	defer scriptDir.Close()
+	return iosOpenData(scriptDir, filepath.Base(file), "")
 }
 
 func mobileDataRegular(info os.FileInfo) bool {
@@ -238,6 +219,13 @@ func (vm *mobileVM) mobilePackageReaddir(name string) (string, error) {
 	return mobileDataJSON(list)
 }
 
+func (tree *mobileDataTree) fileLimit() int64 {
+	if tree.maxFile > 0 {
+		return tree.maxFile
+	}
+	return mobileLimit
+}
+
 func (tree *mobileDataTree) scan(dir string) error {
 	names, err := mobileDataNames(tree.root, dir, mobileDataLimit-len(tree.entries))
 	if err != nil {
@@ -260,7 +248,11 @@ func (tree *mobileDataTree) scan(dir string) error {
 			if !mobileDataRegular(info) {
 				return syscall.EACCES
 			}
-			if info.Size() > mobileLimit {
+			fileLimit := tree.maxFile
+			if fileLimit <= 0 {
+				fileLimit = mobileLimit
+			}
+			if info.Size() > fileLimit {
 				return syscall.EFBIG
 			}
 			entry.Size = info.Size()
@@ -295,8 +287,8 @@ func (tree *mobileDataTree) read(name string) ([]byte, error) {
 	if err != nil || !mobileDataRegular(info) || !os.SameFile(info, entry.info) {
 		return nil, syscall.EACCES
 	}
-	data, err := io.ReadAll(io.LimitReader(file, mobileLimit+1))
-	if len(data) > mobileLimit {
+	data, err := io.ReadAll(io.LimitReader(file, tree.fileLimit()+1))
+	if int64(len(data)) > tree.fileLimit() {
 		return nil, syscall.EFBIG
 	}
 	return data, err
@@ -313,7 +305,7 @@ func (tree *mobileDataTree) write(name, raw string, appendMode, exclusive bool) 
 	if !entry.File && len(tree.entries) >= mobileDataLimit {
 		return syscall.ENOSPC
 	}
-	if len(raw) > 2*mobileLimit || appendMode && entry.Size+int64(len(raw)/2) > mobileLimit {
+	if int64(len(raw)/2) > tree.fileLimit() || appendMode && entry.Size+int64(len(raw)/2) > tree.fileLimit() {
 		return syscall.EFBIG
 	}
 	data, err := hex.DecodeString(raw)
@@ -533,4 +525,106 @@ func (tree *mobileDataTree) rename(old, next string) error {
 		delete(tree.memory, key)
 	}
 	return nil
+}
+
+func IOSWithPageData(bundleRoot string, work func(*os.Root) error) error {
+	base := iosPackageBase()
+	if !filepath.IsAbs(bundleRoot) || filepath.Dir(bundleRoot) != base || filepath.Base(bundleRoot) != "bundle-"+strings.TrimPrefix(filepath.Base(bundleRoot), "bundle-") {
+		return syscall.EACCES
+	}
+	pkg, ok := iosPackageManifestName(bundleRoot)
+	if !ok || pkg == "" {
+		return syscall.EACCES
+	}
+	mapping, err := readIOSRegistry()
+	if err != nil {
+		return err
+	}
+	registered := false
+	for _, root := range iosPackageRoots(mapping) {
+		if root == bundleRoot || iosCurrentBundle(root) == bundleRoot {
+			registered = true
+			break
+		}
+	}
+	if !registered {
+		list, listErr := LoadNow()
+		if listErr != nil {
+			return listErr
+		}
+		for _, entry := range list.Plugins {
+			if IsPath(entry.Spec) && iosCurrentBundle(strings.TrimPrefix(entry.Spec, "file://")) == bundleRoot {
+				registered = true
+				break
+			}
+		}
+	}
+	if !registered {
+		return syscall.EACCES
+	}
+	mobileStorage.Lock()
+	defer mobileStorage.Unlock()
+	file := filepath.Join(bundleRoot, "magpie.ios.page.js")
+	root, err := mobileDataRoot(file)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return work(root)
+}
+
+func IOSPageDataIO(bundleRoot, operation, name, destination string, data []byte) (string, error) {
+	if !mobileDataRelPath(name) || destination != "" && !mobileDataRelPath(destination) {
+		return "", syscall.EACCES
+	}
+	var value string
+	err := IOSWithPageData(bundleRoot, func(root *os.Root) error {
+		tree := mobileDataTree{root: root, entries: map[string]mobileDataEntry{}, maxFile: mobileDataFileLimit}
+		if err := tree.scan("."); err != nil {
+			return err
+		}
+		args := map[int]string{1: name, 2: hex.EncodeToString(data), 3: destination}
+		arg := func(index int) string { return args[index] }
+		var err error
+		switch operation {
+		case "read":
+			value, err = tree.run("dataReadHex", name, arg)
+		case "write":
+			if len(data) > mobileDataFileLimit {
+				return syscall.EFBIG
+			}
+			value, err = tree.run("dataWriteHex", name, arg)
+		case "append":
+			if len(data) > mobileDataFileLimit {
+				return syscall.EFBIG
+			}
+			value, err = tree.run("dataAppendHex", name, arg)
+		case "mkdir":
+			value, err = tree.run("dataMkdir", name, func(index int) string {
+				if index == 2 {
+					return "1"
+				}
+				return ""
+			})
+		case "readdir":
+			value, err = tree.run("dataReaddir", name, arg)
+		case "stat", "access":
+			value, err = tree.run("dataStat", name, arg)
+		case "rename":
+			value, err = tree.run("dataRename", name, arg)
+		case "unlink":
+			value, err = tree.run("dataUnlink", name, arg)
+		case "rm":
+			value, err = tree.run("dataRm", name, func(index int) string {
+				if index == 2 || index == 3 {
+					return "1"
+				}
+				return ""
+			})
+		default:
+			err = syscall.EINVAL
+		}
+		return err
+	})
+	return value, err
 }

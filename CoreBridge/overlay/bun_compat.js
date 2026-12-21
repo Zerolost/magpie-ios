@@ -21,36 +21,6 @@ class MobileHeaders {
   entries() { return Object.entries(this.values)[Symbol.iterator]() }
   [Symbol.iterator]() { return this.entries() }
 }
-class MobileResponse {
-  constructor(value = {}, init = {}) {
-    if (value == null || typeof value === 'string' || value instanceof ArrayBuffer || ArrayBuffer.isView(value)) value = {...init, body:value == null ? '' : value}
-    this.status = Number(value.status || 200)
-    this.statusText = String(value.statusText || '')
-    this.url = String(value.url || '')
-    this.headers = new MobileHeaders(value.headers)
-    const body = value.body
-    this._bytes = body instanceof ArrayBuffer ? new Uint8Array(body) : ArrayBuffer.isView(body) ? new Uint8Array(body.buffer,body.byteOffset,body.byteLength) : null
-    this._base64 = value.bodyBase64 || ''
-    this._text = typeof body === 'string' ? body : body == null || this._bytes ? null : String(body)
-    this.bodyUsed = false
-  }
-  get ok() { return this.status >= 200 && this.status < 300 }
-  async text() {
-    this.bodyUsed = true
-    if (this._text != null) return this._text
-    const bytes = this._bytes || Buffer.from(this._base64,'base64')
-    return typeof TextDecoder === 'function' ? new TextDecoder().decode(bytes) : Buffer.from(bytes).toString()
-  }
-  async json() { return JSON.parse(await this.text()) }
-  async arrayBuffer() {
-    this.bodyUsed = true
-    const bytes = this._bytes || (this._base64 ? Buffer.from(this._base64,'base64') : mobileUtf8(this._text ?? ''))
-    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-  }
-  clone() {
-    return new MobileResponse({status:this.status,statusText:this.statusText,url:this.url,headers:this.headers,body:this._bytes?.slice() ?? this._text,bodyBase64:this._base64})
-  }
-}
 if (!globalThis.DOMException) globalThis.DOMException = class extends Error {
   constructor(message, name = 'Error') { super(message); this.name = name }
 }
@@ -165,10 +135,8 @@ class MobileURL {
 }
 globalThis.URLSearchParams = globalThis.URLSearchParams || MobileURLSearchParams
 globalThis.URL = globalThis.URL || MobileURL
-const Headers = globalThis.Headers || MobileHeaders
-const Response = globalThis.Response || MobileResponse
-globalThis.Headers = Headers
-globalThis.Response = Response
+const Headers = globalThis.Headers
+const Response = globalThis.Response
 globalThis.AbortController = globalThis.AbortController || MobileAbortController
 globalThis.AbortSignal = globalThis.AbortSignal || MobileAbortSignal
 if (typeof AbortSignal.timeout !== 'function') AbortSignal.timeout = MobileAbortSignal.timeout
@@ -203,6 +171,24 @@ globalThis.fetch = async (input, init = {}) => {
   else if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
     const bytes = value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     bodyBase64 = mobileIO('base64Encode', mobileHex(bytes), 'base64')
+  } else if (value != null && typeof input?.arrayBuffer === 'function') {
+    const bytes = new Uint8Array(await input.arrayBuffer())
+    bodyBase64 = mobileIO('base64Encode', mobileHex(bytes), 'base64')
+  } else if (value != null && typeof value?.getReader === 'function') {
+    const reader = value.getReader(), chunks = []
+    let total = 0
+    for (;;) {
+      const part = await reader.read()
+      if (part.done) break
+      const chunk = part.value instanceof Uint8Array ? part.value : new Uint8Array(part.value)
+      total += chunk.byteLength
+      if (total > mobileBufferLimit) throw new RangeError('request body exceeds the buffer limit')
+      chunks.push(chunk)
+    }
+    const bytes = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+    bodyBase64 = mobileIO('base64Encode', mobileHex(bytes), 'base64')
   } else if (value != null) body = String(value)
   const request = {method, headers, body, bodyBase64, proxy:mobileFetchProxy}
   if (Number.isFinite(abort?.deadline)) request.timeoutMs = Math.max(1,Math.ceil(abort.deadline - Date.now()))
@@ -210,7 +196,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (abort?.aborted) throw abort.reason ?? mobileAbortError()
   if (raw?.timeout) throw mobileTimeoutError()
   if (raw?.error) throw new Error(raw.error)
-  return new MobileResponse({...raw, url:raw?.url || url})
+  return mobileResponse({...raw, url:raw?.url || url})
 }
 const module = { exports: {} }
 const schema = (type, more = {}) => {
@@ -258,14 +244,110 @@ const Bun = Object.freeze({
   randomUUIDv7: () => mobileIO('uuid7'),
   env: Object.freeze({}),
   escapeHTML: text => String(text).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#x27;'})[c]),
-  file: path => ({
-    text: async () => mobileFS.readFileSync(String(path), 'utf8'),
-    json: async () => JSON.parse(mobileFS.readFileSync(String(path), 'utf8')),
-    arrayBuffer: async () => mobileFS.readFileSync(String(path)).buffer,
-    bytes: async () => new Uint8Array(mobileFS.readFileSync(String(path))),
-    exists: async () => mobileFS.existsSync(String(path))
-  }),
-  write: async (path, data) => { mobileFS.writeFileSync(String(path), data); return typeof data === 'string' ? Buffer.byteLength(data) : (data?.byteLength ?? 0) }
+  file: (path, options) => mobileBunFile(path, options),
+  readableStreamToArrayBuffer: stream => mobileStreamConsumers.arrayBuffer(stream),
+  readableStreamToBytes: async stream => new Uint8Array(await mobileStreamConsumers.arrayBuffer(stream)),
+  readableStreamToText: stream => mobileStreamConsumers.text(stream),
+  readableStreamToJSON: stream => mobileStreamConsumers.json(stream),
+  write: async (path, data) => {
+    if (mobileBunFiles.has(path)) {
+      const target = mobileBunFiles.get(path)
+      if (target === null) throw new TypeError('Writing to a slice is unsupported')
+      path = target
+    }
+    if (mobileBunFiles.has(data)) data = await data.bytes()
+    else if (data instanceof Response) data = data.body === null ? new Uint8Array() : await mobileCollectBytes(data.body, 1 << 20)
+    mobileFS.writeFileSync(path, data)
+    return typeof data === 'string' ? Buffer.byteLength(data) : data.byteLength
+  }
+})
+const mobileBunFiles = new WeakMap()
+const mobileMimeTypes = Object.freeze({
+  '.bin':'application/octet-stream', '.css':'text/css;charset=utf-8', '.csv':'text/csv;charset=utf-8',
+  '.gif':'image/gif', '.gz':'application/gzip', '.htm':'text/html;charset=utf-8', '.html':'text/html;charset=utf-8',
+  '.jpeg':'image/jpeg', '.jpg':'image/jpeg', '.js':'text/javascript;charset=utf-8', '.json':'application/json;charset=utf-8',
+  '.pdf':'application/pdf', '.png':'image/png', '.svg':'image/svg+xml', '.wasm':'application/wasm', '.webp':'image/webp', '.zip':'application/zip'
+})
+const mobileBunFile = (path, options = {}) => {
+  if (typeof path !== 'string' && !(path instanceof URL)) throw new TypeError('Expected a plugin path or file URL')
+  if (!options || typeof options !== 'object' || Object.keys(options).some(key => key !== 'type')) throw new TypeError('Unsupported Bun.file options')
+  const name = typeof path === 'string' ? path : mobileFileURL(path)
+  const target = mobileFSPath(name).path
+  const filename = mobilePath.basename(target)
+  const stat = () => mobileFS.statSync(target, {throwIfNoEntry:false})
+  const mime = options.type ?? mobileMimeTypes[mobilePath.extname(target).toLowerCase()] ?? 'text/plain;charset=utf-8'
+  const view = (type, read, size, writable) => {
+    const file = Object.freeze({
+      name:filename, type:String(type), get size() { return size() }, get lastModified() { return stat()?.mtimeMs ?? 0 },
+      exists: async () => mobileFS.existsSync(target) && mobileFSStat(target).isFile(),
+      bytes: async () => new Uint8Array(read()),
+      arrayBuffer: async () => (await file.bytes()).buffer,
+      text: async () => new TextDecoder().decode(read()),
+      json: async () => JSON.parse(await file.text()),
+      stream(chunkSize = 65536) {
+        if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) throw new RangeError('Invalid chunk size')
+        let bytes, offset = 0
+        return new ReadableStream({pull(controller) {
+          bytes ??= read()
+          const end = Math.min(offset + chunkSize, bytes.length)
+          if (end > offset) controller.enqueue(new Uint8Array(bytes.subarray(offset, end)))
+          offset = end
+          if (end === bytes.length) controller.close()
+        }}, {highWaterMark:0})
+      },
+      slice(start = 0, end, contentType = '') {
+        if (typeof start === 'string') { contentType = start; start = 0 }
+        else if (typeof end === 'string') { contentType = end; end = undefined }
+        const index = (value, length) => {
+          const n = Math.trunc(Number(value)) || 0
+          return n < 0 ? Math.max(0, length + n) : Math.min(length, n)
+        }
+        return view(contentType, () => read().subarray(start, end), () => {
+          const length = size()
+          return Math.max(0, (end === undefined ? length : index(end, length)) - index(start, length))
+        }, false)
+      }
+    })
+    mobileBunFiles.set(file, writable ? target : null)
+    return file
+  }
+  return view(mime, () => mobileFS.readFileSync(target), () => stat()?.size ?? 0, true)
+}
+async function mobileCollectBytes(stream, limit = 2 << 20) {
+  if (!stream || (typeof stream.getReader !== 'function' && typeof stream[Symbol.asyncIterator] !== 'function' && typeof stream[Symbol.iterator] !== 'function')) throw new TypeError('Expected a readable stream')
+  const chunks = []
+  let total = 0
+  const add = part => {
+    let bytes
+    if (typeof part === 'string') bytes = mobileUtf8(part)
+    else if (ArrayBuffer.isView(part)) bytes = new Uint8Array(part.buffer, part.byteOffset, part.byteLength)
+    else if (part instanceof ArrayBuffer) bytes = new Uint8Array(part)
+    else throw new TypeError('Expected a string or a binary stream chunk')
+    if (bytes.length > limit - total) throw new RangeError('Stream byte limit exceeded')
+    if (bytes.length) chunks.push(new Uint8Array(bytes))
+    total += bytes.length
+  }
+  if (typeof stream.getReader === 'function') {
+    const reader = stream.getReader()
+    try {
+      for (;;) {
+        const part = await reader.read()
+        if (part.done) break
+        add(part.value)
+      }
+    } finally {
+      reader.releaseLock()
+    }
+  } else {
+    for await (const part of stream) add(part)
+  }
+  return Buffer.concat(chunks, total)
+}
+const mobileStreamConsumers = Object.freeze({
+  buffer: stream => mobileCollectBytes(stream),
+  arrayBuffer: async stream => (await mobileCollectBytes(stream)).buffer,
+  text: async stream => new TextDecoder().decode(await mobileCollectBytes(stream)),
+  json: async stream => JSON.parse(await mobileStreamConsumers.text(stream))
 })
 const mobileBufferLimit = 32 << 20
 const mobileSize = size => {
@@ -275,6 +357,18 @@ const mobileSize = size => {
 const mobileHex = value => Uint8Array.prototype.toHex.call(value)
 const mobileEncoder = new TextEncoder()
 const mobileUtf8 = value => mobileEncoder.encode(String(value))
+const mobileResponse = raw => {
+  const bytes = raw?.bodyBase64 ? Buffer.from(raw.bodyBase64, 'base64') : Buffer.from(raw?.body || '')
+  const response = new Response(bytes, {
+    status: Number(raw?.status || 200),
+    statusText: String(raw?.statusText || ''),
+    headers: raw?.headers || {}
+  })
+  if (raw?.url) {
+    try { Object.defineProperty(response, 'url', {value:String(raw.url), configurable:true}) } catch {}
+  }
+  return response
+}
 const mobileDecoder = new TextDecoder('utf-8', {ignoreBOM:true})
 const mobileNormEnc = enc => {
   const s = String(enc || 'utf8').toLowerCase()
@@ -1105,11 +1199,7 @@ const mobileFSPath = value => {
 const mobileFSStat = value => {
   const f = mobileFSPath(value)
   if (f.dir) return {isFile:()=>false,isDirectory:()=>true,isSymbolicLink:()=>false,size:0,mtimeMs:0,mtime:new Date(0)}
-  if (f.resource) {
-    const info = JSON.parse(mobileIO('packageStat', f.resource))
-    return {isFile:()=>info.file,isDirectory:()=>info.directory,isSymbolicLink:()=>false,size:info.size,mtimeMs:0,mtime:new Date(0)}
-  }
-  const info = JSON.parse(mobileFSCheck(mobileIO('dataStat', f.dataRel)))
+  const info = JSON.parse(mobileFSCheck(f.resource ? mobileIO('packageStat', f.resource) : mobileIO('dataStat', f.dataRel)))
   return {isFile:()=>!!info.file,isDirectory:()=>!!info.directory,isSymbolicLink:()=>false,size:Number(info.size||0),mtimeMs:Number(info.mtimeMs||0),mtime:new Date(Number(info.mtimeMs||0))}
 }
 const mobileFSDirents = (list, withFileTypes) => withFileTypes
@@ -1275,7 +1365,7 @@ const mobileZlib = (() => {
       Promise.resolve().then(() => api[op + 'Sync'](input, options)).then(value => callback(null, value), callback)
     }
   }
-  api.createGunzip = options => {
+  const create = (op, options) => {
     const parts = [], listeners = Object.create(null)
     let remaining = limit, ended = false, output, failure, finish
     const ready = new Promise(resolve => { finish = resolve })
@@ -1310,7 +1400,7 @@ const mobileZlib = (() => {
       },
       end(chunk) {
         if (ended || (chunk != null && !stream.write(chunk))) return stream
-        try { output = run('gunzip', parts.join(''), options) }
+        try { output = run(op, parts.join(''), options) }
         catch (error) { return stream.destroy(error) }
         parts.length = 0
         ended = true
@@ -1343,6 +1433,9 @@ const mobileZlib = (() => {
       }
     }
     return stream
+  }
+  for (const [op, name] of Object.entries({gzip:'Gzip',gunzip:'Gunzip',deflate:'Deflate',inflate:'Inflate',deflateRaw:'DeflateRaw',inflateRaw:'InflateRaw',unzip:'Unzip',brotliCompress:'BrotliCompress',brotliDecompress:'BrotliDecompress'})) {
+    api['create' + name] = options => create(op, options)
   }
   return Object.freeze(api)
 })()
@@ -2026,7 +2119,7 @@ const require = (() => {
     crypto, http, fs:mobileFS, 'fs/promises':mobileFSPromises, os:mobileSystem,
     path:mobilePath, 'path/posix':mobilePath, url:mobileURLModule,
     buffer:Object.freeze({Buffer, SlowBuffer:function SlowBuffer(size) { return Buffer.alloc(size) }, constants:Object.freeze({MAX_LENGTH:mobileBufferLimit, MAX_STRING_LENGTH:536870888})}),
-    zlib:mobileZlib, module:{}, net:mobileNet, util:mobileUtil, 'util/types':mobileUtil.types,
+    zlib:mobileZlib, 'stream/web':Object.freeze({ReadableStream:globalThis.ReadableStream,WritableStream:globalThis.WritableStream,TransformStream:globalThis.TransformStream,ByteLengthQueuingStrategy:globalThis.ByteLengthQueuingStrategy,CountQueuingStrategy:globalThis.CountQueuingStrategy,TextEncoderStream:globalThis.TextEncoderStream,TextDecoderStream:globalThis.TextDecoderStream}), 'stream/consumers':mobileStreamConsumers, module:{}, net:mobileNet, util:mobileUtil, 'util/types':mobileUtil.types,
     process, timers:mobileTimers, 'timers/promises':mobileTimersPromises, string_decoder:Object.freeze({StringDecoder:MobileStringDecoder}),
     events:mobileEvents, querystring:mobileQuerystring, assert:mobileAssert, 'assert/strict':mobileStrictAssert
   })

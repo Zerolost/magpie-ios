@@ -188,32 +188,6 @@ func mobileProviderEntry(spec string) (string, bool) {
 	return path, true
 }
 
-func mobileProviderDataIdentity(file string) (string, string) {
-	folder := filepath.Dir(file)
-	key := filepath.Base(file)
-	if _, bundled := mobileProviderEntry(file); !bundled {
-		return folder, key
-	}
-	folder = filepath.Join(settings.Dir(), "ios-plugins")
-	key = filepath.Base(filepath.Dir(file))
-	manifestPath := filepath.Join(filepath.Dir(file), "package.json")
-	info, err := os.Lstat(manifestPath)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() > mobileLimit {
-		return folder, key
-	}
-	data, err := os.ReadFile(manifestPath)
-	if err != nil {
-		return folder, key
-	}
-	var manifest struct {
-		Name string `json:"name"`
-	}
-	if json.Unmarshal(data, &manifest) == nil && strings.TrimSpace(manifest.Name) != "" {
-		key = "package:" + strings.TrimSpace(manifest.Name)
-	}
-	return folder, key
-}
-
 type mobileProviderRuntime struct {
 	mu        sync.Mutex
 	spec      string

@@ -50,4 +50,16 @@ final class NativeSettingsNavigationTests: XCTestCase {
     XCTAssertTrue(app.descendants(matching: .any)["magpie.settings.empty"].firstMatch.waitForExistence(timeout: 5))
     XCTAssertFalse(files.exists)
   }
+
+  func testStorageSettingsSeparatesCacheFromPluginData() {
+    let app: XCUIApplication = openSettings()
+    let search: XCUIElement = app.searchFields.firstMatch
+    XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    search.tap()
+    search.typeText("插件数据")
+    let storage: XCUIElement = app.descendants(matching: .any)["magpie.settings.storage"].firstMatch
+    XCTAssertTrue(storage.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    storage.tap()
+    XCTAssertTrue(app.navigationBars["缓存与插件数据"].waitForExistence(timeout: 8))
+  }
 }

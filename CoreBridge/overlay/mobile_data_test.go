@@ -3,7 +3,9 @@ package plugin
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -223,4 +225,46 @@ func TestIOSNPMNodeDataConcurrentAppend(t *testing.T) {
 		}
 	}
 	iosDataWant(t, vm, strings.Repeat("80ff", n), "dataReadHex", "log")
+}
+
+func TestIOSNPMPageDataPersistenceAndIsolation(t *testing.T) {
+	entries := iosCatalogFixture(t, 2)
+	roots := make([]string, len(entries))
+	for i, entry := range entries {
+		var ok bool
+		roots[i], ok = IOSPackageTarget(entry.Spec)
+		if !ok {
+			t.Fatal("fixture package did not resolve")
+		}
+		if err := os.WriteFile(filepath.Join(roots[i], IOSPageScript), []byte("page"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payload := []byte("fingerprint-reference-data")
+	if _, err := IOSPageDataIO(roots[0], "write", "reference.bin", "", payload); err != nil {
+		t.Fatal(err)
+	}
+	got, err := IOSPageDataIO(roots[0], "read", "reference.bin", "", nil)
+	if err != nil || got != hex.EncodeToString(payload) {
+		t.Fatalf("first plugin data mismatch: %q %v", got, err)
+	}
+	if _, err := IOSPageDataIO(roots[1], "read", "reference.bin", "", nil); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("plugin data leaked across packages: %v", err)
+	}
+	mapping, err := readIOSRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := iosStorageEntry(entries[0], mapping)
+	base, err := iosStorageBase("XDG_CONFIG_HOME", iosPackageBase())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Close()
+	if err := iosStorageInspect(base, row); err != nil {
+		t.Fatal(err)
+	}
+	if row.Bytes != int64(len(payload)) || row.Files != 1 {
+		t.Fatalf("storage count mismatch: %+v", row.IOSStorageSize)
+	}
 }

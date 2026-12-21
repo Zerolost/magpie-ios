@@ -92,7 +92,8 @@ def prepare(source: Path | None) -> None:
   condition: str
   for path, condition in (excluded | fallbacks).items():
     retag(path, condition)
-  replace("internal/gateway/busy.go", '\t\t\t\ts.armRelease(s.idle.restFor())\n\t\t\t}', '\t\t\t\ts.armRelease(s.idle.restFor())\n\t\t\t}\n\t\t\tiosBatchWorkChanged(s)')
+  counted_end: str = '\n\t\t}()\n\t\th.ServeHTTP(w, r)'
+  replace("internal/gateway/busy.go", counted_end, '\n\t\t\tiosBatchWorkChanged(s)' + counted_end)
   write("internal/gateway/ios_mobile.go", (REPOSITORY / "CoreBridge" / "overlay" / "ios_gateway.go").read_text())
   write("internal/gateway/ios_gateway_batch.go", (REPOSITORY / "CoreBridge" / "overlay" / "ios_gateway_batch.go").read_text())
   write("internal/gateway/ios_gateway_batch_test.go", (REPOSITORY / "CoreBridge" / "overlay" / "ios_gateway_batch_test.go").read_text())
@@ -130,7 +131,7 @@ def prepare(source: Path | None) -> None:
   bridge.mkdir(parents=True, exist_ok=True)
   write("cmd/magpieios/revision.go", f'package main\n\nconst iosCoreVersion = "ios-{UPSTREAM_SHA[:12]}"\n')
   filename: str
-  for filename in ("main.go", "gateway_batch.go", "lan.go", "web_share.go", "log.go", "startup.go", "plugins.go", "free.c"):
+  for filename in ("main.go", "storage.go", "gateway_batch.go", "lan.go", "web_share.go", "log.go", "startup.go", "plugins.go", "free.c"):
     shutil.copyfile(REPOSITORY / "CoreBridge" / filename, bridge / filename)
   shutil.copyfile(REPOSITORY / "CoreBridge" / "lan_test.go", bridge / "lan_test.go")
   shutil.copyfile(REPOSITORY / "CoreBridge" / "web_share_test.go", bridge / "web_share_test.go")

@@ -28,6 +28,7 @@ import (
 
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/eventloop"
+	"github.com/MoeForge/moejs/webapi"
 	"github.com/evanw/esbuild/pkg/api"
 	"github.com/google/uuid"
 	"github.com/yetone/magpie/internal/settings"
@@ -202,6 +203,9 @@ func mobileBundleResource(vm *mobileVM, name string) (string, os.FileInfo, error
 		for _, part := range strings.Split(name, "/") {
 			current = filepath.Join(current, part)
 			info, err = os.Lstat(current)
+			if errors.Is(err, os.ErrNotExist) {
+				return "", nil, os.ErrNotExist
+			}
 			if err != nil || info.Mode()&os.ModeSymlink != 0 {
 				return "", nil, errMobile
 			}
@@ -284,6 +288,9 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		return moejs.Bool(vm.stopWorker(stringAt(1))), nil
 	case "packageRead", "packageText", "packageStat":
 		target, info, err := mobileBundleResource(vm, stringAt(1))
+		if op == "packageStat" && errors.Is(err, os.ErrNotExist) {
+			return moejs.String("!FS:ENOENT"), nil
+		}
 		if err != nil {
 			return moejs.Undefined(), err
 		}
@@ -304,7 +311,7 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 			if !info.IsDir() && (!info.Mode().IsRegular() || info.Size() > mobileLimit) {
 				return moejs.Undefined(), errMobile
 			}
-			value, err := json.Marshal(map[string]any{"file": info.Mode().IsRegular(), "directory": info.IsDir(), "size": info.Size()})
+			value, err := json.Marshal(map[string]any{"file": info.Mode().IsRegular(), "directory": info.IsDir(), "size": info.Size(), "mtimeMs": info.ModTime().UnixMilli()})
 			if err != nil {
 				return moejs.Undefined(), errMobile
 			}
@@ -568,6 +575,9 @@ func mobileLoadWorker(ctx context.Context, source, file, root string, worker *io
 	loop, err := eventloop.New(rt, eventloop.Options{})
 	if err != nil {
 		return nil, errMobile
+	}
+	if _, err := webapi.Install(loop, webapi.Options{}); err != nil {
+		return nil, err
 	}
 	vm := &mobileVM{worker: worker, rt: rt, loop: loop, entry: entry, file: file, bundleRoot: root, ctx: ctx, validationOnly: file == "", validationFiles: make(map[string]string), outcome: "skipped"}
 	if err := rt.SetGlobal("mobileIO", moejs.NativeFunc(vm.io)); err != nil {

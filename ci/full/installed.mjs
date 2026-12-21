@@ -28,7 +28,7 @@ const context = {
 const plugin = runInNewContext(`
   let mine=before,failed='',providers=null,backAt=0
   const busy=new Map(),heads={}
-  ${between('  let installedRevision =','  // a repository tagged')}
+  ${between('  const seen =','  const ghListing =')}
   ${between('  async function refresh(', '  // A plugin installed')}
   ${between('  async function act(', '  // Check for updates:')}
   ;({act,loadMine,rows:()=>mine.plugins})`,context)

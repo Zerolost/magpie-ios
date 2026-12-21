@@ -201,30 +201,34 @@ func iosWindowParts() (pages []pluginPage, panels []pluginPanel, partial bool, f
   edit(market, '  async function loadMine() {', """  let installedRevision = 0
   function applyInstalled(result) {
     if (!Array.isArray(result?.plugins)) throw new Error(result?.error || '未能读取已安装插件')
+    const dirty = changed('m', result) || !!failed || !mine
     mine = result
     failed = ''
     if (result.jsRoutings) state.jsRoutings = result.jsRoutings
     merge()
+    return dirty
   }
   async function loadMine(catalog = true) {
     const revision = ++installedRevision
     try {
       const result = await api('plugins')
       if (revision !== installedRevision) return false
-      applyInstalled(result)
-      if (catalog) window.loadPluginPages?.()
+      const dirty = applyInstalled(result)
+      if (catalog && dirty) window.loadPluginPages?.()
+      return dirty
     } catch (e) {
       if (revision !== installedRevision) return false
+      const dirty = failed !== e.message
       failed = e.message
+      return dirty
     }
-    return true
   }
   window.magpieRefreshInstalled = async () => {
     if (view !== 'plugins' || !await loadMine(false)) return
     if (view === 'plugins') draw()
     window.renderPluginDot?.()
   }
-""", '  // a repository tagged')
+""", '  const ghListing =')
   edit(market, '  async function refresh() {', (overlay / 'installed.js').read_text(), '  // A plugin installed')
   edit(market, '      await refresh();\n      if (done) done();', '      if (op === "remove" || op === "batch-remove") await refresh(r, true)\n      else await refresh()\n      if (done) done();')
   edit(market, 'if (op === "batch-off" || op === "batch-remove") await refresh().catch(() => {});', 'if (op === "remove" || op === "batch-off" || op === "batch-remove") await refresh(null, true).catch(() => {});')
@@ -233,7 +237,7 @@ func iosWindowParts() (pages []pluginPage, panels []pluginPanel, partial bool, f
   edit(market, '      const mark = backAt;', '      const revision = installedRevision; const mark = backAt;')
   edit(market, 'if (backAt !== mark || view !== "plugins" || midway())', 'if (revision !== installedRevision || backAt !== mark || view !== "plugins" || midway())')
   edit(market, '      const r = await api("plugins/check", { spec });', '      const revision = installedRevision; const r = await api("plugins/check", { spec });')
-  edit(market, '      mine = r.state || mine;', '      if (revision !== installedRevision) { checking = false; draw(); return }\n      if (r.state) applyInstalled(r.state)')
+  edit(market, '      if (r.state) changed("m", mine = r.state);', '      if (revision !== installedRevision) { checking = false; draw(); return }\n      if (r.state) applyInstalled(r.state)')
   store: Path = plugins / 'store.go'
   edit(store, 'func LoadChecked() (List, error) {', '''func LoadChecked() (List, error) {
   if os.Getenv("MAGPIE_IOS_GATEWAY")=="1" {return LoadNow()}''')

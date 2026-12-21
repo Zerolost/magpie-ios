@@ -160,6 +160,14 @@ func iosRememberFingerprint(bundle IOSPackageBundle) {
 	iosFingerprintRoots.Store(root, true)
 }
 func IOSFingerprintVerified(root string) bool {
+	name := iosPackageRootName(root)
+	if name != iosFingerprintPackage && name != "magpie-fingerprint" {
+		return false
+	}
+	if iosFingerprintRelease(root, name) {
+		return true
+	}
+
 	m, err := readIOSRegistry()
 	if err != nil || root == "" || m.Fingerprint == "" || m.Fingerprint != m.Packages[iosFingerprintPackage] {
 		return false

@@ -46,6 +46,18 @@ func mobilePageService(w http.ResponseWriter, r *http.Request, p *pluginPage, re
 		policy = strings.Replace(policy, "connect-src "+own, "connect-src "+own+" https://lm.ikale.io/data/ https://cdn.jsdmirror.com/npm/lmfpd-data@latest/", 1)
 	}
 	h.Set("Content-Security-Policy", policy)
+	if strings.HasPrefix(part, "_data/") {
+		if strings.TrimPrefix(part, "_data/") == "files" {
+			mobileReferenceFiles(w, r, root)
+			return true
+		}
+		http.NotFound(w, r)
+		return true
+	}
+	if strings.HasPrefix(part, "_reference/") {
+		mobileReference(w, r, root, strings.TrimPrefix(part, "_reference/"))
+		return true
+	}
 	if strings.HasPrefix(part, "_gateway/") {
 		mobilePageGateway(w, r, root, strings.TrimPrefix(part, "_gateway/"))
 		return true
@@ -127,7 +139,7 @@ func mobilePageGateway(w http.ResponseWriter, r *http.Request, root, endpoint st
 		return
 	}
 	switch endpoint {
-	case "v1/models":
+	case "v1/models", "v1/magpie/quotas", "v1/magpie/route":
 		if r.Method != "GET" {
 			http.Error(w, "method not allowed", 405)
 			return
@@ -147,12 +159,23 @@ func mobilePageGateway(w http.ResponseWriter, r *http.Request, root, endpoint st
 		http.NotFound(w, r)
 		return
 	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, "http://127.0.0.1:"+gateway.Port()+"/"+endpoint, http.MaxBytesReader(w, r.Body, 16384))
+	target := "http://127.0.0.1:" + gateway.Port() + "/" + endpoint
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, http.MaxBytesReader(w, r.Body, 16384))
 	if err != nil {
 		http.Error(w, "bad request", 400)
 		return
 	}
-	req.Header.Set("Content-Type", "application/json")
+	for _, name := range []string{"X-Magpie-Account", "X-Magpie-Session", "Anthropic-Version", "Anthropic-Beta", "Accept"} {
+		if value := r.Header.Get(name); value != "" {
+			req.Header.Set(name, value)
+		}
+	}
+	if r.Method == "POST" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -184,7 +207,25 @@ window.__FINGERPRINT__={token,initialProvider:query.get('provider')||'',theme:qu
 const path={join:(...xs)=>xs.join('/').replace(/\/+/g,'/'),dirname:x=>x.slice(0,x.lastIndexOf('/')),extname:x=>x.slice(x.lastIndexOf('.')),isAbsolute:x=>x.startsWith('/'),relative:(a,b)=>b.slice(a.length+1)}
 path.resolve=path.join
 function read(p){if(!files.has(p))throw Object.assign(Error('Missing file'),{code:'ENOENT'});return files.get(p)}
-const fs={mkdir:async()=>{},readdir:async p=>Array.from(files.keys()).filter(x=>x.startsWith(p+'/')).map(x=>x.slice(p.length+1)),readFile:async(p,t)=>t?read(p).toString():read(p),writeFile:async(p,v)=>files.set(p,Buffer.from(v)),rename:async(a,b)=>{files.set(b,read(a));files.delete(a)},access:async p=>read(p),stat:async p=>({size:read(p).length,mtimeMs:Date.now()}),unlink:async p=>files.delete(p),rm:async p=>files.delete(p),utimes:async()=>{}}
+const dataPath=p=>{const value=String(p);if(value==='/data')return '.';if(!value.startsWith('/data/'))throw Error('Plugin data path is outside /data');const name=value.slice(6);if(!name||name.split('/').some(x=>!x||x==='.'||x==='..'||x.includes('\\')||x.includes(':')))throw Error('Plugin data path is invalid');return name}
+const dataReference=p=>String(p)==='/data/reference.bin'
+const dataTemp=p=>/^\/data\/(?:reference\.bin\.tmp-[0-9a-f]{16}|reference-refresh-[^/]+\.bin)$/.test(String(p))
+const dataRequest=async(method,body)=>{const response=await nativeFetch(new URL('_reference/cache',base),{method,credentials:'omit',headers:body||method==='PATCH'?{'Content-Type':'application/octet-stream','X-Magpie-Page':'fingerprint'}:{},body});if(!response.ok)throw Object.assign(Error(await response.text()),{code:response.status===404?'ENOENT':'EIO'});return response}
+const pageDataBase64=bytes=>{let value='';for(let i=0;i<bytes.length;i+=32768)value+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(value)}
+const pageDataCall=async(operation,p,destination,data)=>{const bytes=data==null?new Uint8Array():Buffer.from(data);const response=await nativeFetch(new URL('_data/files',base),{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json','X-Magpie-Page':'storage'},body:JSON.stringify({operation,path:dataPath(p),destination:destination?dataPath(destination):'',data:bytes.length?pageDataBase64(bytes):''})});let result={};try{result=await response.json()}catch{};if(!response.ok)throw Object.assign(Error(result.error||response.statusText),{code:response.status===404?'ENOENT':response.status===413?'EFBIG':response.status===403?'EACCES':'EIO'});return result.value??''}
+const pageDataHex=raw=>{const bytes=new Uint8Array(raw.length/2);for(let i=0;i<bytes.length;i++)bytes[i]=parseInt(raw.slice(i*2,i*2+2),16);return new Buffer(bytes)}
+const fs={
+ mkdir:async p=>pageDataCall('mkdir',p),
+ readdir:async p=>JSON.parse(await pageDataCall('readdir',p)).map(x=>x.name),
+ readFile:async(p,t)=>{if(dataReference(p)){const r=await dataRequest('GET');const b=new Buffer(await r.arrayBuffer());return t?dec.decode(b):b}if(dataTemp(p))return t?read(p).toString():read(p);return t?dec.decode(pageDataHex(await pageDataCall('read',p))):pageDataHex(await pageDataCall('read',p))},
+ writeFile:async(p,v)=>{const b=Buffer.from(v);if(dataReference(p)){await dataRequest('POST',b);return}if(dataTemp(p)){files.set(p,b);return}await pageDataCall('write',p,'',b)},
+ rename:async(a,b)=>{if(dataTemp(a)&&dataReference(b)){await dataRequest('POST',read(a));files.delete(a);return}if(dataReference(a)||dataReference(b))return;if(dataTemp(a)){files.set(b,read(a));files.delete(a);return}await pageDataCall('rename',a,b)},
+ access:async p=>{if(dataReference(p)){await dataRequest('HEAD');return}if(dataTemp(p))return read(p);return pageDataCall('access',p)},
+ stat:async p=>{if(dataReference(p)){const r=await dataRequest('HEAD');return {size:Number(r.headers.get('content-length')||0),mtimeMs:Number(r.headers.get('x-magpie-modified')||0)}}if(dataTemp(p))return {size:read(p).length,mtimeMs:Date.now()};return JSON.parse(await pageDataCall('stat',p))},
+ unlink:async p=>{if(dataReference(p))return;if(dataTemp(p))return files.delete(p);return pageDataCall('unlink',p)},
+ rm:async p=>{if(dataReference(p))return;if(dataTemp(p))return files.delete(p);return pageDataCall('rm',p)},
+ utimes:async p=>{if(dataReference(p))await dataRequest('PATCH')}
+}
 const identity=rand(32).toString('hex')
 const load=id=>{
  switch(id.replace(/^node:/,'')){
@@ -220,14 +261,20 @@ async function fetch(input,init={}){
  if(url.protocol==='http:'&&url.hostname==='127.0.0.1'&&servers.has(Number(url.port)))return call(Number(url.port),url.pathname+url.search,await requestInit(input,init))
  if(url.origin==='http://127.0.0.1:'+servicePort)throw Error('Not ready')
  if(url.origin==='http://127.0.0.1:3425'){
-  if(url.pathname==='/v1/magpie/quotas')return Response.json([])
   init=await requestInit(input,init)
   const method=String(init.method||'GET').toUpperCase()
   if(method!=='GET'&&method!=='POST')throw Error('Unsupported method')
-  const post=method==='POST'
-  return nativeFetch(new URL('_gateway'+url.pathname,base),{method:post?'POST':'GET',credentials:'omit',signal:init.signal,headers:post?{'Content-Type':'application/json','X-Magpie-Page':'fingerprint'}:{},body:post?init.body:undefined})
+  const headers=Object.fromEntries(new Headers(init.headers))
+  if(method==='POST')headers['X-Magpie-Page']='fingerprint'
+  return nativeFetch(new URL('_gateway'+url.pathname,base),{method,credentials:'omit',signal:init.signal,headers,body:method==='POST'?init.body:undefined})
  }
- if(url.href.startsWith('https://lm.ikale.io/data/')||url.href.startsWith('https://cdn.jsdmirror.com/npm/lmfpd-data@latest/'))return nativeFetch(url,{signal:init.signal,credentials:'omit',redirect:'error'})
+ if(url.href.startsWith('https://lm.ikale.io/data/')||url.href.startsWith('https://cdn.jsdmirror.com/npm/lmfpd-data@latest/')){
+  const primary=url.origin==='https://lm.ikale.io',prefix=primary?'/data/':'/npm/lmfpd-data@latest/',part=url.pathname.startsWith(prefix)?url.pathname.slice(prefix.length):''
+  if(!part||part.includes('..'))throw Error('Invalid reference data path')
+  const response=await nativeFetch(new URL('_reference/'+(primary?'primary/':'mirror/')+part+url.search,base),{method:'GET',signal:init.signal,credentials:'omit',redirect:'error'})
+  if(!response.ok)throw Error((await response.text())||('Reference data request failed with HTTP '+response.status))
+  return response
+ }
  throw Error('Unsupported request')
 }
 window.fetch=async(input,init={})=>{
@@ -248,6 +295,6 @@ async function start(evaluate){
   if(choices.size===1)server=choices.values().next().value
  }
  if(typeof server!=='function')throw Error('未找到唯一的页面服务入口')
- await server({}, {...options,port:servicePort,gateway:'http://127.0.0.1:3425',uiDir:'/package/dist/ui'})
+ await server({}, {...options,port:servicePort,dataDir:'/data',gateway:'http://127.0.0.1:3425',uiDir:'/package/dist/ui'})
 }
 `

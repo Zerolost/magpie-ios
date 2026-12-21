@@ -50,6 +50,8 @@ struct NativeSettingsScreen: View {
     case .files:
       NativeSettingsFilesView(model: model, onShareFile: onShareFile)
         .navigationTitle(page.rawValue)
+    case .storage:
+      NativeStorageView(available: model.localState == .running)
     case .diagnostics:
       NativeDiagnosticsView()
     case .updates:
@@ -164,7 +166,7 @@ private struct NativeSettingsList: View {
     case .gateway: return localState == .running ? (gatewayEnabled ? "已共享" : "仅本机") : nil
     case .webShare: return webShare.info.enabled ? "已开启" : "已关闭"
     case .about: return version
-    case .files, .diagnostics, .updates: return nil
+    case .files, .storage, .diagnostics, .updates: return nil
     }
   }
 }

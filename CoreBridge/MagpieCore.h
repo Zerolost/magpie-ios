@@ -23,6 +23,8 @@ int MagpieSystemLogin(char *address, int enabled);
 char *MagpieImportPlugin(char *name, char *source);
 char *MagpieImportPluginBundle(const void *archiveBytes, int archiveLength, int isSource);
 char *MagpieWebsiteAccounts(const char *frame, int list);
+char *MagpieStorageUsage(void);
+char *MagpieClearStorage(const char *kind, const char *id);
 void MagpieFree(char *value);
 
 #ifdef __cplusplus

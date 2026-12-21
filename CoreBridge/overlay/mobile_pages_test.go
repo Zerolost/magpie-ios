@@ -87,6 +87,9 @@ func verifyMobileFingerprint(t *testing.T, b IOSPackageBundle) {
 	if err := BuildIOSPluginBundle(root, b, "magpie.generated.cjs"); err != nil {
 		t.Fatal(err)
 	}
+	if !iosFingerprintRelease(root, b.Name) {
+		t.Fatal("published Fingerprint content was not recognized")
+	}
 	w, _ := Window(root)
 	if w == nil || w.Page == nil || w.Page.Service == nil || len(w.Actions) == 0 {
 		t.Fatal("missing page service or action")

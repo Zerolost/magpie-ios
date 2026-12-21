@@ -5,6 +5,7 @@ enum NativeSettingsPage: String, CaseIterable, Hashable {
   case gateway = "本机代理与局域网"
   case webShare = "网页共享"
   case files = "文件分享"
+  case storage = "缓存与插件数据"
   case diagnostics = "诊断模式"
   case updates = "版本更新"
   case about = "关于 Magpie"
@@ -96,6 +97,10 @@ struct NativeSettingsGroup: Identifiable {
         detail: "选择文件并分享给其他 App",
         controls: ["选择文件", "分享"],
         keywords: "选取文件 共享文件 发送 导出"),
+      NativeSettingsEntry("magpie.settings.storage", .push(.storage), "internaldrive",
+        detail: "查看缓存和每个插件占用的空间",
+        controls: ["清理 Magpie 缓存", "清理插件数据"],
+        keywords: "容量 占用 大小 存储空间 下载数据 参考库 cache storage"),
       NativeSettingsEntry("magpie.settings.sync", .sync, "arrow.triangle.2.circlepath.icloud",
         detail: "在网页设置中管理同步与备份",
         controls: ["WebDAV", "GitHub"],

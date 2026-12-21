@@ -333,6 +333,11 @@ assert.strictEqual(await Bun.write(path, bytes.subarray(1,-1)), 2)
 const file = Bun.file(path)
 assert.strictEqual(Buffer.from(await file.arrayBuffer()).toString('hex'), 'ff00')
 assert.strictEqual(Buffer.from(await file.bytes()).toString('hex'), 'ff00')
+assert.strictEqual(file.name, 'file')
+assert.strictEqual(file.type, 'text/plain;charset=utf-8')
+assert.strictEqual(file.slice(0,1,'application/octet-stream').type, 'application/octet-stream')
+assert.strictEqual(Buffer.from(await file.slice(0,1).bytes()).toString('hex'), 'ff')
+assert.strictEqual(await new Response(file.stream(1)).text(), '\ufffd\u0000')
 assert.strictEqual(await Bun.write(path, '汉'), 3)
 assert.strictEqual(await file.text(), '汉')
 const p = require('node:fs/promises')
@@ -615,6 +620,14 @@ setImmediate(v => proc.stdout.write(v), 'ready')`)
 	raw, err = vm.startWorker("run", `["timers.js"]`)
 	if err != nil || json.Unmarshal([]byte(raw), &result) != nil || result != (iosWorkerResult{Stdout: "ready"}) {
 		t.Fatalf("unexpected timer worker result: %q, %v", result.Stdout, err)
+	}
+	iosWorkerFile(t, root, "streams.js", `import {ReadableStream} from 'node:stream/web'
+import {buffer} from 'node:stream/consumers'
+const bytes = await buffer(new ReadableStream({start(controller) { controller.enqueue(new Uint8Array([1,2,3])); controller.close() }}))
+process.stdout.write(String(bytes.length))`)
+	raw, err = vm.startWorker("run", `["streams.js"]`)
+	if err != nil || json.Unmarshal([]byte(raw), &result) != nil || result != (iosWorkerResult{Stdout: "3"}) {
+		t.Fatalf("unexpected Web Streams worker result: %q, %v", result.Stdout, err)
 	}
 	iosWorkerFile(t, root, "socket.js", `require('node:net').createServer().listen(0,'127.0.0.1')`)
 	if _, err := vm.startWorker("run", `["socket.js"]`); err == nil {
