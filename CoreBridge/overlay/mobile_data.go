@@ -316,7 +316,7 @@ func (tree *mobileDataTree) write(name, raw string, appendMode, exclusive bool) 
 		if err != nil {
 			return err
 		}
-		if len(old)+len(data) > mobileLimit {
+		if int64(len(old))+int64(len(data)) > tree.fileLimit() {
 			return syscall.EFBIG
 		}
 		data = append(old, data...)
@@ -573,7 +573,7 @@ func IOSWithPageData(bundleRoot string, work func(*os.Root) error) error {
 }
 
 func IOSPageDataIO(bundleRoot, operation, name, destination string, data []byte) (string, error) {
-	if !mobileDataRelPath(name) || destination != "" && !mobileDataRelPath(destination) {
+	if !mobileDataRelPath(name) || operation == "rename" && !mobileDataRelPath(destination) || operation != "rename" && destination != "" {
 		return "", syscall.EACCES
 	}
 	var value string
@@ -582,8 +582,15 @@ func IOSPageDataIO(bundleRoot, operation, name, destination string, data []byte)
 		if err := tree.scan("."); err != nil {
 			return err
 		}
-		args := map[int]string{1: name, 2: hex.EncodeToString(data), 3: destination}
-		arg := func(index int) string { return args[index] }
+		arg := func(index int) string {
+			if index != 2 {
+				return ""
+			}
+			if operation == "rename" {
+				return destination
+			}
+			return hex.EncodeToString(data)
+		}
 		var err error
 		switch operation {
 		case "read":

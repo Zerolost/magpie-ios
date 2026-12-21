@@ -73,6 +73,7 @@ def prepare(source: Path | None) -> None:
     "internal/agent/applink_darwin.go": "darwin && cgo && !ios",
     "internal/awake/nap_darwin.go": "darwin && cgo && !ios",
     "internal/gui/trayimage_darwin.go": "darwin && cgo && !ios",
+    "internal/gui/traymotion_darwin.go": "darwin && cgo && !ios",
     "internal/gui/trayimage_click_darwin.go": "darwin && cgo && !ios",
     "internal/gui/dockflap_darwin.go": "darwin && cgo && !ios",
     "internal/gui/terminal_apps_darwin.go": "darwin && cgo && !ios",
@@ -85,6 +86,7 @@ def prepare(source: Path | None) -> None:
     "internal/agent/applink_other.go": "ios || (!windows && !(darwin && cgo))",
     "internal/awake/nap_other.go": "ios || !darwin || !cgo",
     "internal/gui/trayimage_other.go": "ios || !darwin || !cgo",
+    "internal/gui/traymotion_other.go": "ios || !darwin || !cgo",
     "internal/gui/dockflap_other.go": "ios || !darwin || !cgo",
     "internal/gui/terminal_apps_other.go": "ios || !darwin || !cgo",
   }

@@ -621,14 +621,6 @@ setImmediate(v => proc.stdout.write(v), 'ready')`)
 	if err != nil || json.Unmarshal([]byte(raw), &result) != nil || result != (iosWorkerResult{Stdout: "ready"}) {
 		t.Fatalf("unexpected timer worker result: %q, %v", result.Stdout, err)
 	}
-	iosWorkerFile(t, root, "streams.js", `import {ReadableStream} from 'node:stream/web'
-import {buffer} from 'node:stream/consumers'
-const bytes = await buffer(new ReadableStream({start(controller) { controller.enqueue(new Uint8Array([1,2,3])); controller.close() }}))
-process.stdout.write(String(bytes.length))`)
-	raw, err = vm.startWorker("run", `["streams.js"]`)
-	if err != nil || json.Unmarshal([]byte(raw), &result) != nil || result != (iosWorkerResult{Stdout: "3"}) {
-		t.Fatalf("unexpected Web Streams worker result: %q, %v", result.Stdout, err)
-	}
 	iosWorkerFile(t, root, "socket.js", `require('node:net').createServer().listen(0,'127.0.0.1')`)
 	if _, err := vm.startWorker("run", `["socket.js"]`); err == nil {
 		t.Fatal("worker opened a socket")

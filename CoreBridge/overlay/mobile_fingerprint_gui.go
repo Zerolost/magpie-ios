@@ -14,7 +14,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/plugin"
 )
@@ -30,7 +30,7 @@ const referenceLimit = 64 << 20
 const manifestLimit = 256 << 10
 const referenceFile = "reference.bin"
 
-var referencePart = regexp.MustCompile(`^shared_detector\.bin\.[a-f0-9]{16}\.[0-9]{1,2}\.zst$`)
+var referencePart = lazyre.New(`^shared_detector\.bin\.[a-f0-9]{16}\.[0-9]{1,2}\.zst$`)
 var referenceSources = map[string]string{
 	"primary": "https://lm.ikale.io/data/",
 	"mirror":  "https://cdn.jsdmirror.com/npm/lmfpd-data@latest/",
@@ -244,7 +244,7 @@ func mobileReferenceCache(w http.ResponseWriter, r *http.Request, bundle string)
 	switch r.Method {
 	case "OPTIONS":
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Magpie-Page")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PATCH")
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case "POST":
@@ -306,7 +306,7 @@ func mobileReferenceCache(w http.ResponseWriter, r *http.Request, bundle string)
 		http.Error(w, "reference cache unavailable: check storage or download again", 500)
 		return
 	}
-	if r.Method == "POST" {
+	if r.Method == "POST" || r.Method == "PATCH" {
 		w.WriteHeader(204)
 		return
 	}
@@ -340,6 +340,12 @@ type mobilePageDataRequest struct {
 }
 
 func mobileReferenceFiles(w http.ResponseWriter, r *http.Request, root string) {
+	if r.Method == "OPTIONS" && r.URL.RawQuery == "" {
+		w.Header().Set("Access-Control-Allow-Methods", "POST")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Magpie-Page")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if r.Method != http.MethodPost || r.URL.RawQuery != "" || r.Header.Get("X-Magpie-Page") != "storage" {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return

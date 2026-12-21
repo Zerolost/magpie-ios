@@ -62,6 +62,25 @@ func TestIOSNPMPageFingerprintDist(t *testing.T) {
 	}
 }
 
+func TestIOSNPMPageFingerprintCommunity08(t *testing.T) {
+	b, err := os.ReadFile(os.Getenv("MAGPIE_TEST_FINGERPRINT_08_TGZ"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(b)) != "a2368f3604124bae14dab87279519db175b0c6f794c273da222d3eea580eaf82" {
+		t.Fatal("community 0.2.8 release digest mismatch")
+	}
+	files, err := iosNPMTarballFiles(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := iosNPMManifestMap(files["package.json"])
+	if iosNPMString(m["name"]) != "@magpie-community/page-fingerprint" || iosNPMString(m["version"]) != "0.2.8" {
+		t.Fatal("unexpected community 0.2.8 identity")
+	}
+	verifyMobileFingerprint(t, IOSPackageBundle{Name: iosNPMString(m["name"]), Version: iosNPMString(m["version"]), Manifest: m, ManifestData: files["package.json"], Entry: iosNPMModuleEntry(m, files), Files: files})
+}
+
 func TestIOSNPMPageFingerprintOriginal(t *testing.T) {
 	b, err := os.ReadFile(os.Getenv("MAGPIE_TEST_FINGERPRINT_ORIGINAL_TGZ"))
 	if err != nil {

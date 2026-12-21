@@ -42,9 +42,7 @@ func mobilePageService(w http.ResponseWriter, r *http.Request, p *pluginPage, re
 	h.Set("Referrer-Policy", "no-referrer")
 	own := strings.Join(ownSources(r, base), " ")
 	policy := "sandbox allow-scripts; default-src 'none'; script-src " + own + "; connect-src " + own + "; img-src " + own + " data:; style-src 'unsafe-inline' " + own + "; font-src " + own + "; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
-	if plugin.IOSFingerprintVerified(root) {
-		policy = strings.Replace(policy, "connect-src "+own, "connect-src "+own+" https://lm.ikale.io/data/ https://cdn.jsdmirror.com/npm/lmfpd-data@latest/", 1)
-	}
+	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Security-Policy", policy)
 	if strings.HasPrefix(part, "_data/") {
 		if strings.TrimPrefix(part, "_data/") == "files" {
@@ -77,7 +75,8 @@ func mobilePageService(w http.ResponseWriter, r *http.Request, p *pluginPage, re
 			http.NotFound(w, r)
 			return true
 		}
-		options, _ := json.Marshal(map[string]any{"port": port})
+		trusted := plugin.IOSFingerprintVerified(root)
+		options, _ := json.Marshal(map[string]any{"port": port, "reference": trusted})
 		h.Set("Content-Type", "text/javascript; charset=utf-8")
 		io.WriteString(w, "(function(options){\n"+mobilePageRuntime+"\nconst ready=start(function(module,exports,require){\n")
 		w.Write(code)
@@ -208,8 +207,8 @@ const path={join:(...xs)=>xs.join('/').replace(/\/+/g,'/'),dirname:x=>x.slice(0,
 path.resolve=path.join
 function read(p){if(!files.has(p))throw Object.assign(Error('Missing file'),{code:'ENOENT'});return files.get(p)}
 const dataPath=p=>{const value=String(p);if(value==='/data')return '.';if(!value.startsWith('/data/'))throw Error('Plugin data path is outside /data');const name=value.slice(6);if(!name||name.split('/').some(x=>!x||x==='.'||x==='..'||x.includes('\\')||x.includes(':')))throw Error('Plugin data path is invalid');return name}
-const dataReference=p=>String(p)==='/data/reference.bin'
-const dataTemp=p=>/^\/data\/(?:reference\.bin\.tmp-[0-9a-f]{16}|reference-refresh-[^/]+\.bin)$/.test(String(p))
+const dataReference=p=>options.reference&&String(p)==='/data/reference.bin'
+const dataTemp=p=>options.reference&&/^\/data\/reference(?:-refresh-[a-zA-Z0-9-]+)?\.bin(?:\.tmp-[0-9a-f]{16})?$/.test(String(p))&&!dataReference(p)
 const dataRequest=async(method,body)=>{const response=await nativeFetch(new URL('_reference/cache',base),{method,credentials:'omit',headers:body||method==='PATCH'?{'Content-Type':'application/octet-stream','X-Magpie-Page':'fingerprint'}:{},body});if(!response.ok)throw Object.assign(Error(await response.text()),{code:response.status===404?'ENOENT':'EIO'});return response}
 const pageDataBase64=bytes=>{let value='';for(let i=0;i<bytes.length;i+=32768)value+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(value)}
 const pageDataCall=async(operation,p,destination,data)=>{const bytes=data==null?new Uint8Array():Buffer.from(data);const response=await nativeFetch(new URL('_data/files',base),{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json','X-Magpie-Page':'storage'},body:JSON.stringify({operation,path:dataPath(p),destination:destination?dataPath(destination):'',data:bytes.length?pageDataBase64(bytes):''})});let result={};try{result=await response.json()}catch{};if(!response.ok)throw Object.assign(Error(result.error||response.statusText),{code:response.status===404?'ENOENT':response.status===413?'EFBIG':response.status===403?'EACCES':'EIO'});return result.value??''}

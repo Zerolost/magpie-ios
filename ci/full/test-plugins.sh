@@ -29,6 +29,8 @@ export MAGPIE_TEST_FINGERPRINT_TGZ="$RUNNER_TEMP/magpie-community-page-fingerpri
 export MAGPIE_TEST_FINGERPRINT_ORIGINAL_TGZ="$RUNNER_TEMP/magpie-fingerprint-0.2.0.tgz"
 curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_FINGERPRINT_TGZ" https://raw.githubusercontent.com/magpie-community/plugins/dist/tgz/magpie-community-page-fingerprint-0.2.7.tgz
 curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_FINGERPRINT_ORIGINAL_TGZ" https://github.com/KaranocaVe/magpie-fingerprint/releases/download/v0.2.0/magpie-fingerprint-0.2.0.tgz
+export MAGPIE_TEST_FINGERPRINT_08_TGZ="$RUNNER_TEMP/magpie-community-page-fingerprint-0.2.8.tgz"
+curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_FINGERPRINT_08_TGZ" https://raw.githubusercontent.com/magpie-community/plugins/dist/tgz/magpie-community-page-fingerprint-0.2.8.tgz
 test_failure=0
 (
   cd build/core/source
