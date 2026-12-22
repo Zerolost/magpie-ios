@@ -145,7 +145,7 @@ func iosWorkerExport(raw json.RawMessage, kind api.ResolveKind) string {
 		return iosNPMString(raw)
 	}
 	condition := "import"
-	if kind == api.ResolveRequireCall || kind == api.ResolveRequireResolve {
+	if kind == api.ResolveJSRequireCall || kind == api.ResolveJSRequireResolve {
 		condition = "require"
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
