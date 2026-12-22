@@ -282,7 +282,6 @@ private struct NativeDiagnosticsRuntimeLogSection: View {
     } footer: {
       Text("只记录本次运行的有限结构化阶段结果；最多保留 300 条，不含请求正文、地址、路径、令牌、用户内容或原始错误。")
     }
-    .accessibilityIdentifier("magpie.diagnostics.logs")
     .onAppear { log.drainCoreEvents() }
   }
 }

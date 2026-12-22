@@ -60,6 +60,8 @@ var referenceCatalog = struct {
 	sources map[string]referenceRelease
 }{sources: make(map[string]referenceRelease)}
 
+var referenceStorageMu sync.RWMutex
+
 func parseReferenceManifest(raw []byte) (referenceRelease, error) {
 	var m referenceManifest
 	if len(raw) > manifestLimit || json.Unmarshal(raw, &m) != nil || m.Schema != "lmfpd-data-v1" || m.DetectorSchema != "shared-detector-v2" || m.BuiltAt == "" || len(m.Models) == 0 {
@@ -210,6 +212,12 @@ func validateReferenceSnapshot(raw []byte, downloaded bool) error {
 }
 
 func openReference(root *os.Root) (*os.File, os.FileInfo, error) {
+	referenceStorageMu.RLock()
+	defer referenceStorageMu.RUnlock()
+	return openReferenceLocked(root)
+}
+
+func openReferenceLocked(root *os.Root) (*os.File, os.FileInfo, error) {
 	info, err := root.Lstat(referenceFile)
 	if err != nil {
 		return nil, nil, err
@@ -231,7 +239,9 @@ func openReference(root *os.Root) (*os.File, os.FileInfo, error) {
 }
 
 func writeReference(root *os.Root, raw []byte) error {
-	if file, _, err := openReference(root); err == nil {
+	referenceStorageMu.Lock()
+	defer referenceStorageMu.Unlock()
+	if file, _, err := openReferenceLocked(root); err == nil {
 		file.Close()
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err

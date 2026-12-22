@@ -65,7 +65,11 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
     XCTAssertTrue(panel.waitForNonExistence(timeout: 6))
     XCTAssertFalse(pause.exists)
     let clear = app.buttons["magpie.diagnostics.log.clear"].firstMatch
-    for _ in 0..<4 where !clear.wait(for: \.isHittable, toEqual: true, timeout: 1) { app.swipeUp() }
+    let scroll = app.collectionViews.firstMatch
+    for _ in 0..<6 where !clear.wait(for: \.isHittable, toEqual: true, timeout: 1) {
+      XCTAssertTrue(scroll.exists)
+      scroll.swipeUp()
+    }
     XCTAssertTrue(clear.isHittable)
     XCTAssertTrue(app.descendants(matching: .any)["magpie.diagnostics.log.export"].firstMatch.exists)
     clear.tap()

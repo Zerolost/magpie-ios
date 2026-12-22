@@ -234,10 +234,19 @@ func (tree *mobileDataTree) special(name string) bool {
 }
 
 func (tree *mobileDataTree) ignored(name string) bool {
-	if !tree.skipReference || filepath.Dir(name) != "." {
+	return tree.skipReference && filepath.Dir(name) == "." && mobileFingerprintReferencePath(name)
+}
+
+func mobileFingerprintReferencePath(name string) bool {
+	if name == "reference.bin" {
+		return true
+	}
+	rawID, ok := strings.CutPrefix(name, ".reference-")
+	if !ok {
 		return false
 	}
-	return name == "reference.bin" || strings.HasPrefix(name, ".reference-")
+	id, err := uuid.Parse(rawID)
+	return err == nil && id.String() == rawID
 }
 
 func (tree *mobileDataTree) canAdd(name string) bool {
@@ -266,6 +275,13 @@ func (tree *mobileDataTree) scan(dir string) error {
 	for _, child := range names {
 		name := filepath.Join(dir, child)
 		if tree.ignored(name) {
+			info, err := tree.root.Lstat(name)
+			if err != nil {
+				return err
+			}
+			if !mobileDataRegular(info) {
+				return syscall.EACCES
+			}
 			continue
 		}
 		if !tree.canAdd(name) {
@@ -373,13 +389,25 @@ func (tree *mobileDataTree) write(name, raw string, appendMode, exclusive bool) 
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
-	if err == nil && entry.File {
-		err = tree.root.Rename(target, name)
-	}
 	if err != nil {
 		tree.root.Remove(target)
+		return err
 	}
-	return err
+	if entry.File {
+		if err := tree.root.Rename(target, name); err != nil {
+			tree.root.Remove(target)
+			return err
+		}
+	}
+	info, err := tree.root.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !mobileDataRegular(info) {
+		return syscall.EACCES
+	}
+	tree.entries[name] = mobileDataEntry{File: true, Size: int64(len(data)), Mtime: info.ModTime().UnixMilli(), info: info}
+	return nil
 }
 
 func (tree *mobileDataTree) run(op, name string, arg func(int) string) (string, error) {
@@ -632,8 +660,12 @@ func IOSPageDataIO(bundleRoot, operation, name, destination string, data []byte)
 	}
 	var value string
 	err := IOSWithPageData(bundleRoot, func(root *os.Root) error {
+		fingerprint := IOSFingerprintVerified(bundleRoot)
+		if fingerprint && (mobileFingerprintReferencePath(name) || operation == "rename" && mobileFingerprintReferencePath(destination)) {
+			return syscall.EACCES
+		}
 		tree := mobileDataTree{root: root, entries: map[string]mobileDataEntry{}, maxFile: mobileDataFileLimit}
-		if IOSFingerprintVerified(bundleRoot) {
+		if fingerprint {
 			tree.specialRoot = "jobs"
 			tree.specialLimit = mobileFingerprintHistoryLimit
 			tree.skipReference = true
