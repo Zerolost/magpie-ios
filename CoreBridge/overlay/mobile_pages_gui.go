@@ -1,15 +1,17 @@
 package gui
 
 import (
+	"bytes"
 	"encoding/json"
-	"github.com/yetone/magpie/internal/gateway"
-	"github.com/yetone/magpie/internal/plugin"
-	"github.com/yetone/magpie/internal/settings"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/plugin"
+	"github.com/yetone/magpie/internal/settings"
 )
 
 func mobilePageInstalled(dir string) bool {
@@ -137,21 +139,30 @@ func mobilePageGateway(w http.ResponseWriter, r *http.Request, root, endpoint st
 		http.NotFound(w, r)
 		return
 	}
+	if r.Method == http.MethodOptions {
+		switch endpoint {
+		case "v1/models", "v1/magpie/quotas", "v1/magpie/route":
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET")
+		case "v1/chat/completions", "v1/responses", "v1/messages":
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Magpie-Page, X-Magpie-Session, X-Magpie-Account, Anthropic-Version, Anthropic-Beta, Accept")
+			w.Header().Set("Access-Control-Allow-Methods", "POST")
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	switch endpoint {
 	case "v1/models", "v1/magpie/quotas", "v1/magpie/route":
-		if r.Method != "GET" {
-			http.Error(w, "method not allowed", 405)
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 	case "v1/chat/completions", "v1/responses", "v1/messages":
-		if r.Method != "POST" || r.Header.Get("X-Magpie-Page") != "fingerprint" {
-			if r.Method == "OPTIONS" {
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Magpie-Page")
-				w.Header().Set("Access-Control-Allow-Methods", "POST")
-				w.WriteHeader(204)
-				return
-			}
-			http.Error(w, "forbidden", 403)
+		if r.Method != http.MethodPost || r.Header.Get("X-Magpie-Page") != "fingerprint" {
+			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 	default:
@@ -162,9 +173,18 @@ func mobilePageGateway(w http.ResponseWriter, r *http.Request, root, endpoint st
 	if r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery
 	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, http.MaxBytesReader(w, r.Body, 16384))
+	var body io.Reader
+	if r.Method == http.MethodPost {
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16384))
+		if err != nil {
+			http.Error(w, "request body is too large or incomplete", http.StatusRequestEntityTooLarge)
+			return
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, body)
 	if err != nil {
-		http.Error(w, "bad request", 400)
+		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 	for _, name := range []string{"X-Magpie-Account", "X-Magpie-Session", "Anthropic-Version", "Anthropic-Beta", "Accept"} {
@@ -176,18 +196,34 @@ func mobilePageGateway(w http.ResponseWriter, r *http.Request, root, endpoint st
 		req.Header.Set("Content-Type", "application/json")
 	}
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	modelDirectory := endpoint == "v1/models"
+	span := iosBeginDiagnostic("model_directory")
+	modelOutcome := "completed"
+	modelStatus := 0
+	if modelDirectory {
+		defer func() { span.finish(modelOutcome, modelStatus) }()
+	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if modelDirectory {
+			modelOutcome = "network_failure"
+		}
 		http.Error(w, "local gateway unavailable", 502)
 		return
 	}
 	defer resp.Body.Close()
+	modelStatus = resp.StatusCode
+	if modelDirectory && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		modelOutcome = "http_status"
+	}
 	for _, key := range []string{"Content-Type", "X-Magpie-Provider", "X-Magpie-Model"} {
 		w.Header().Set(key, resp.Header.Get(key))
 	}
 	w.Header().Set("Access-Control-Expose-Headers", "X-Magpie-Provider,X-Magpie-Model")
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, io.LimitReader(resp.Body, 8<<20))
+	if _, err := io.Copy(w, io.LimitReader(resp.Body, 8<<20)); err != nil && modelDirectory {
+		modelOutcome = "response_failure"
+	}
 }
 
 const mobilePageRuntime = `
@@ -209,7 +245,7 @@ function read(p){if(!files.has(p))throw Object.assign(Error('Missing file'),{cod
 const dataPath=p=>{const value=String(p);if(value==='/data')return '.';if(!value.startsWith('/data/'))throw Error('Plugin data path is outside /data');const name=value.slice(6);if(!name||name.split('/').some(x=>!x||x==='.'||x==='..'||x.includes('\\')||x.includes(':')))throw Error('Plugin data path is invalid');return name}
 const dataReference=p=>options.reference&&String(p)==='/data/reference.bin'
 const dataTemp=p=>options.reference&&/^\/data\/reference(?:-refresh-[a-zA-Z0-9-]+)?\.bin(?:\.tmp-[0-9a-f]{16})?$/.test(String(p))&&!dataReference(p)
-const dataRequest=async(method,body)=>{const response=await nativeFetch(new URL('_reference/cache',base),{method,credentials:'omit',headers:body||method==='PATCH'?{'Content-Type':'application/octet-stream','X-Magpie-Page':'fingerprint'}:{},body});if(!response.ok)throw Object.assign(Error(await response.text()),{code:response.status===404?'ENOENT':'EIO'});return response}
+const dataRequest=async(method,body)=>{const response=await nativeFetch(new URL('_reference/cache',base),{method,credentials:'omit',headers:body||method==='PATCH'?{'Content-Type':'application/octet-stream','X-Magpie-Page':'fingerprint'}:{},body});if(!response.ok)throw Object.assign(Error((await response.text()).trim()||('Reference storage request failed with HTTP '+response.status)),{code:response.status===404?'ENOENT':'EIO'});return response}
 const pageDataBase64=bytes=>{let value='';for(let i=0;i<bytes.length;i+=32768)value+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(value)}
 const pageDataCall=async(operation,p,destination,data)=>{const bytes=data==null?new Uint8Array():Buffer.from(data);const response=await nativeFetch(new URL('_data/files',base),{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json','X-Magpie-Page':'storage'},body:JSON.stringify({operation,path:dataPath(p),destination:destination?dataPath(destination):'',data:bytes.length?pageDataBase64(bytes):''})});let result={};try{result=await response.json()}catch{};if(!response.ok)throw Object.assign(Error(result.error||response.statusText),{code:response.status===404?'ENOENT':response.status===413?'EFBIG':response.status===403?'EACCES':'EIO'});return result.value??''}
 const pageDataHex=raw=>{const bytes=new Uint8Array(raw.length/2);for(let i=0;i<bytes.length;i++)bytes[i]=parseInt(raw.slice(i*2,i*2+2),16);return new Buffer(bytes)}
@@ -225,7 +261,14 @@ const fs={
  rm:async p=>{if(dataReference(p))return;if(dataTemp(p))return files.delete(p);return pageDataCall('rm',p)},
  utimes:async p=>{if(dataReference(p))await dataRequest('PATCH')}
 }
-const identity=rand(32).toString('hex')
+const sha256=value=>{
+ const input=typeof value==='string'?enc.encode(value):new Uint8Array(value), size=((input.length+9+63)>>6)<<6, data=new Uint8Array(size), k=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];let h=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]
+ data.set(input);data[input.length]=128;const bits=input.length*8;data[size-8]=Math.floor(bits/0x100000000)>>>24;data[size-7]=Math.floor(bits/0x100000000)>>>16;data[size-6]=Math.floor(bits/0x100000000)>>>8;data[size-5]=Math.floor(bits/0x100000000);data[size-4]=bits>>>24;data[size-3]=bits>>>16;data[size-2]=bits>>>8;data[size-1]=bits
+ for(let offset=0;offset<size;offset+=64){const w=new Uint32Array(64);for(let i=0;i<16;i++)w[i]=new DataView(data.buffer,offset).getUint32(i*4);for(let i=16;i<64;i++){const x=w[i-15],y=w[i-2],sx=(x>>>7|x<<25)^(x>>>18|x<<14)^(x>>>3),sy=(y>>>17|y<<15)^(y>>>19|y<<13)^(y>>>10);w[i]=(w[i-16]+sx+w[i-7]+sy)>>>0}let [a,b,c,d,e,f,g,j]=h;for(let i=0;i<64;i++){const s1=(e>>>6|e<<26)^(e>>>11|e<<21)^(e>>>25|e<<7), ch=(e&f)^(~e&g), t1=(j+s1+ch+k[i]+w[i])>>>0, s0=(a>>>2|a<<30)^(a>>>13|a<<19)^(a>>>22|a<<10), maj=(a&b)^(a&c)^(b&c), t2=(s0+maj)>>>0;[j,g,f,e,d,c,b,a]=[g,f,e,(d+t1)>>>0,c,b,a,(t1+t2)>>>0]}h=h.map((x,i)=>(x+[a,b,c,d,e,f,g,j][i])>>>0)}return h.map(x=>x.toString(16).padStart(8,'0')).join('')
+}
+const serviceHash=algorithm=>{if(algorithm!=='sha256')throw Error('Unsupported page service digest');const parts=[];const hash={update:part=>{parts.push(typeof part==='string'?enc.encode(part):new Uint8Array(part));return hash},digest:encoding=>{if(encoding!=='hex')throw Error('Unsupported page service digest encoding');return sha256(Buffer.concat(parts))}};return hash}
+const serviceHmac=(algorithm,key)=>{if(algorithm!=='sha256')throw Error('Unsupported page service digest');let secret=typeof key==='string'?enc.encode(key):new Uint8Array(key);const fromHex=value=>{const out=new Uint8Array(value.length/2);for(let i=0;i<out.length;i++)out[i]=parseInt(value.slice(i*2,i*2+2),16);return out};if(secret.length>64)secret=fromHex(sha256(secret));const block=new Uint8Array(64);block.set(secret);const innerPad=new Uint8Array(64),outerPad=new Uint8Array(64);for(let i=0;i<64;i++){innerPad[i]=block[i]^0x36;outerPad[i]=block[i]^0x5c}const parts=[];const hash={update:part=>{parts.push(typeof part==='string'?enc.encode(part):new Uint8Array(part));return hash},digest:encoding=>{const message=Buffer.concat(parts),inner=new Uint8Array(64+message.length);inner.set(innerPad);inner.set(message,64);const innerDigest=fromHex(sha256(inner)),outer=new Uint8Array(96);outer.set(outerPad);outer.set(innerDigest,64);const result=sha256(outer);if(encoding==='hex')return result;if(encoding==='base64')return Buffer.from(fromHex(result)).toString('base64');if(encoding==null)return Buffer.from(fromHex(result));throw Error('Unsupported page service digest encoding')}};return hash}
+
 const load=id=>{
  switch(id.replace(/^node:/,'')){
  case 'fs/promises':return fs
@@ -234,7 +277,7 @@ const load=id=>{
  case 'path':return path
  case 'util':return {stripVTControlCharacters:x=>x}
  case 'buffer':return {Buffer}
- case 'crypto':return {randomBytes:n=>{const b=rand(n);if(n===32&&!servers.size)serviceToken=b.toString('hex');return b},randomUUID:()=>crypto.randomUUID(),timingSafeEqual:(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]),createHmac:()=>({update:()=>({digest:()=>identity})})}
+ case 'crypto':return {createHash:serviceHash,createHmac:serviceHmac,randomBytes:n=>{const b=rand(n);if(n===32&&!servers.size)serviceToken=b.toString('hex');return b},randomUUID:()=>crypto.randomUUID(),timingSafeEqual:(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i])}
  default:throw Error('不支持的页面模块: '+id)
  }
 }
@@ -263,9 +306,14 @@ async function fetch(input,init={}){
   init=await requestInit(input,init)
   const method=String(init.method||'GET').toUpperCase()
   if(method!=='GET'&&method!=='POST')throw Error('Unsupported method')
-  const headers=Object.fromEntries(new Headers(init.headers))
-  if(method==='POST')headers['X-Magpie-Page']='fingerprint'
-  return nativeFetch(new URL('_gateway'+url.pathname,base),{method,credentials:'omit',signal:init.signal,headers,body:method==='POST'?init.body:undefined})
+  const headers=new Headers()
+  if(method==='POST'){
+   const original=new Headers(init.headers)
+   for(const key of ['X-Magpie-Account','X-Magpie-Session','Anthropic-Version','Anthropic-Beta','Accept'])if(original.has(key))headers.set(key,original.get(key))
+   headers.set('X-Magpie-Page','fingerprint')
+   headers.set('Content-Type','application/json')
+  }
+  return nativeFetch(new URL('_gateway'+url.pathname+url.search,base),{method,credentials:'omit',redirect:'error',signal:init.signal,headers,body:method==='POST'?init.body:undefined})
  }
  if(url.href.startsWith('https://lm.ikale.io/data/')||url.href.startsWith('https://cdn.jsdmirror.com/npm/lmfpd-data@latest/')){
   const primary=url.origin==='https://lm.ikale.io',prefix=primary?'/data/':'/npm/lmfpd-data@latest/',part=url.pathname.startsWith(prefix)?url.pathname.slice(prefix.length):''

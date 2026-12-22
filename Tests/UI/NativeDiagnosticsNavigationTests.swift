@@ -64,5 +64,11 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
     toggle("enabled")
     XCTAssertTrue(panel.waitForNonExistence(timeout: 6))
     XCTAssertFalse(pause.exists)
+    let clear = app.buttons["magpie.diagnostics.log.clear"].firstMatch
+    for _ in 0..<4 where !clear.wait(for: \.isHittable, toEqual: true, timeout: 1) { app.swipeUp() }
+    XCTAssertTrue(clear.isHittable)
+    XCTAssertTrue(app.descendants(matching: .any)["magpie.diagnostics.log.export"].firstMatch.exists)
+    clear.tap()
+    XCTAssertTrue(app.staticTexts["magpie.diagnostics.log.empty"].firstMatch.waitForExistence(timeout: 5))
   }
 }

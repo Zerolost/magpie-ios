@@ -37,7 +37,7 @@ func iosWorkerFile(t *testing.T, root, name, source string) {
 }
 
 func TestIOSNPMWorkerExecution(t *testing.T) {
-	root, _ := iosWorkerFixture(t, `const out=execFileSync('node',['./job.ts','世界'],{encoding:'utf8'});return {output:out}`)
+	root, vm := iosWorkerFixture(t, `const out=execFileSync('node',['./job.ts','世界'],{encoding:'utf8'});return {output:out}`)
 	if err := os.MkdirAll(filepath.Join(root, "node_modules", "sample-text"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +49,36 @@ func TestIOSNPMWorkerExecution(t *testing.T) {
 	if err != nil || answer.Text != "Hello 世界" {
 		t.Fatalf("worker: %q, %v", answer.Text, err)
 	}
+	t.Run("module formats", func(t *testing.T) {
+		for _, dir := range []string{"node_modules/dual", "node_modules/ordered", "esm", "common", "payload", "data"} {
+			if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		iosWorkerFile(t, root, "node_modules/dual/package.json", `{"exports":{".":{"import":"./es.mjs","require":"./common.cjs"}}}`)
+		iosWorkerFile(t, root, "node_modules/dual/es.mjs", `export default 'E'`)
+		iosWorkerFile(t, root, "node_modules/dual/common.cjs", `module.exports='C'`)
+		iosWorkerFile(t, root, "node_modules/ordered/package.json", `{"exports":{"default":"./first.cjs","node":"./later.cjs"}}`)
+		iosWorkerFile(t, root, "node_modules/ordered/first.cjs", `module.exports='1'`)
+		iosWorkerFile(t, root, "node_modules/ordered/later.cjs", `module.exports='2'`)
+		iosWorkerFile(t, root, "data/index.json", `{"text":"!"}`)
+		iosWorkerFile(t, root, "payload/index.cjs", `module.exports=require('../data').text`)
+		iosWorkerFile(t, root, "common/index.cts", `const text:string=require('dual');module.exports=text+require('../payload')`)
+		iosWorkerFile(t, root, "esm/index.mts", `import value from 'dual';export const text:string=value`)
+		iosWorkerFile(t, root, "main.mts", `import {text} from './esm';import n from 'ordered';process.stdout.write(text+n)`)
+		iosWorkerFile(t, root, "main.cts", `const text:string=require('./common');process.stdout.write(text)`)
+		iosWorkerFile(t, root, "main.cjs", `process.stdout.write(require('dual')+require('ordered'))`)
+		for name, want := range map[string]string{"main.mts": "E1", "main.cts": "C!", "main.cjs": "C1"} {
+			raw, err := vm.startWorker("run", `["`+name+`"]`)
+			var result iosWorkerResult
+			if err != nil || json.Unmarshal([]byte(raw), &result) != nil || result.Stdout != want {
+				t.Fatalf("%s: want %q, got %q, %v", name, want, result.Stdout, err)
+			}
+		}
+		if _, err := vm.startWorker("run", `["data/index.json"]`); err == nil {
+			t.Fatal("worker executed a JSON resource")
+		}
+	})
 }
 
 func TestIOSNPMWorkerLoopback(t *testing.T) {

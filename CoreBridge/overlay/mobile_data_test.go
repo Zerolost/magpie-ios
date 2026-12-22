@@ -227,6 +227,60 @@ func TestIOSNPMNodeDataConcurrentAppend(t *testing.T) {
 	iosDataWant(t, vm, strings.Repeat("80ff", n), "dataReadHex", "log")
 }
 
+func TestIOSPageDataReferenceAndHistoryQuotas(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < mobileDataLimit; i++ {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("ordinary-%02d", i)), []byte("old"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file, err := os.OpenFile(filepath.Join(dir, "reference.bin"), os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(64 << 20); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "jobs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < mobileFingerprintHistoryLimit-1; i++ {
+		if err := os.WriteFile(filepath.Join(dir, "jobs", fmt.Sprintf("job-%03d.json", i)), []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	tree := mobileDataTree{root: root, entries: map[string]mobileDataEntry{}, maxFile: mobileDataFileLimit, specialRoot: "jobs", specialLimit: mobileFingerprintHistoryLimit, skipReference: true}
+	if err := tree.scan("."); err != nil {
+		t.Fatal(err)
+	}
+	if len(tree.entries) != mobileDataLimit+mobileFingerprintHistoryLimit {
+		t.Fatalf("isolated entry count: %d", len(tree.entries))
+	}
+	if err := tree.write("ordinary-00", "01", false, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := tree.read("ordinary-00")
+	if err != nil || string(data) != "\x01" {
+		t.Fatalf("ordinary read after reference scan: %q %v", data, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "jobs", "job-overflow.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	overflow := mobileDataTree{root: root, entries: map[string]mobileDataEntry{}, maxFile: mobileDataFileLimit, specialRoot: "jobs", specialLimit: mobileFingerprintHistoryLimit, skipReference: true}
+	if err := overflow.scan("."); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("history overflow: %v", err)
+	}
+}
+
 func TestIOSNPMPageDataPersistenceAndIsolation(t *testing.T) {
 	entries := iosCatalogFixture(t, 2)
 	roots := make([]string, len(entries))

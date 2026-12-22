@@ -196,7 +196,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (abort?.aborted) throw abort.reason ?? mobileAbortError()
   if (raw?.timeout) throw mobileTimeoutError()
   if (raw?.error) throw new Error(raw.error)
-  return mobileResponse({...raw, url:raw?.url || url})
+  return mobileResponse({...raw, url:raw?.url || url}, method)
 }
 const module = { exports: {} }
 const schema = (type, more = {}) => {
@@ -335,6 +335,9 @@ async function mobileCollectBytes(stream, limit = 2 << 20) {
         if (part.done) break
         add(part.value)
       }
+    } catch (error) {
+      try { await reader.cancel(error) } catch {}
+      throw error
     } finally {
       reader.releaseLock()
     }
@@ -357,10 +360,12 @@ const mobileSize = size => {
 const mobileHex = value => Uint8Array.prototype.toHex.call(value)
 const mobileEncoder = new TextEncoder()
 const mobileUtf8 = value => mobileEncoder.encode(String(value))
-const mobileResponse = raw => {
-  const bytes = raw?.bodyBase64 ? Buffer.from(raw.bodyBase64, 'base64') : Buffer.from(raw?.body || '')
+const mobileResponse = (raw, method = 'GET') => {
+  const status = Number(raw?.status || 200)
+  const noBody = status === 204 || status === 205 || status === 304 || method.toUpperCase() === 'HEAD'
+  const bytes = noBody ? null : raw?.bodyBase64 ? Buffer.from(raw.bodyBase64, 'base64') : Buffer.from(raw?.body || '')
   const response = new Response(bytes, {
-    status: Number(raw?.status || 200),
+    status,
     statusText: String(raw?.statusText || ''),
     headers: raw?.headers || {}
   })
@@ -413,14 +418,9 @@ class MobileBuffer extends Uint8Array {
       if (!clean) return new MobileBuffer(0)
       return MobileBuffer.from(mobileIO('base64Decode', clean, enc), 'hex')
     }
-    if (enc === 'latin1') {
+    if (enc === 'latin1' || enc === 'ascii') {
       const out = new MobileBuffer(text.length)
       for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i) & 0xff
-      return out
-    }
-    if (enc === 'ascii') {
-      const out = new MobileBuffer(text.length)
-      for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i) & 0x7f
       return out
     }
     if (enc === 'utf16le') {
@@ -519,13 +519,17 @@ class MobileBuffer extends Uint8Array {
   write(str, offset = 0, length, encoding = 'utf8') {
     if (typeof offset === 'string') { encoding = offset; offset = 0; length = this.length }
     else if (typeof length === 'string') { encoding = length; length = this.length - offset }
-    if (!Number.isInteger(offset) || offset < 0 || offset > this.length || length !== undefined && (!Number.isInteger(length) || length < 0)) throw new RangeError('Invalid buffer range')
-    const maxLen = Math.min(length === undefined ? this.length - offset : length, this.length - offset)
-    if (maxLen <= 0 || offset < 0 || offset >= this.length) return 0
-    if (mobileNormEnc(encoding) === 'utf8') return mobileEncoder.encodeInto(String(str), this.subarray(offset, offset + maxLen)).written
-    const src = MobileBuffer.from(String(str), encoding)
+    if (!Number.isInteger(offset) || offset < 0 || offset > this.length || length !== undefined && (!Number.isInteger(length) || length < 0 || length > this.length)) throw new RangeError('Invalid buffer range')
+    const maxLen = Math.min(length ?? this.length, this.length - offset)
+    const enc = mobileNormEnc(encoding)
+    if (maxLen === 0) {
+      if (!MobileBuffer.isEncoding(enc)) throw new TypeError('Unknown encoding')
+      return 0
+    }
+    if (enc === 'utf8') return mobileEncoder.encodeInto(String(str), this.subarray(offset, offset + maxLen)).written
+    const src = MobileBuffer.from(String(str), enc)
     let n = Math.min(src.length, maxLen)
-    if (mobileNormEnc(encoding) === 'utf16le') n -= n % 2
+    if (enc === 'utf16le') n -= n % 2
     this.set(src.subarray(0, n), offset)
     return n
   }
@@ -545,11 +549,43 @@ class MobileBuffer extends Uint8Array {
     if (needle.length === 0) return Math.min(byteOffset, this.length)
     if (needle.length > this.length - byteOffset) return -1
     const last = needle.length - 1
+    let budget = Math.max(128, needle.length)
     for (let i = super.indexOf(needle[0], byteOffset); i >= 0 && i + last < this.length; i = super.indexOf(needle[0], i + 1)) {
       if (this[i + last] !== needle[last]) continue
       let j = 1
       while (j < last && this[i + j] === needle[j]) j++
       if (j >= last) return i
+      if ((budget -= j) > 0) continue
+      const anchor = j
+      const end = this.length - needle.length + anchor
+      let checked = 0
+      for (let at = super.indexOf(needle[anchor], byteOffset + anchor); at >= 0 && at <= end; at = super.indexOf(needle[anchor], at + 1)) {
+        if (++checked > 64) break
+        const start = at - anchor
+        let k = 0
+        while (k < needle.length && this[start + k] === needle[k]) k++
+        if (k === needle.length) return start
+      }
+      if (checked <= 64) return -1
+      const prefix = new Uint32Array(Math.min(needle.length, 65536))
+      for (let k = 1, p = 0; k < prefix.length; k++) {
+        while (p && needle[k] !== needle[p]) p = prefix[p - 1]
+        if (needle[k] === needle[p]) p++
+        prefix[k] = p
+      }
+      for (let k = i + 1, p = 0; k < this.length; k++) {
+        while (p && this[k] !== needle[p]) p = prefix[p - 1]
+        if (this[k] === needle[p]) p++
+        if (p === prefix.length) {
+          const start = k + 1 - p
+          if (start + needle.length > this.length) return -1
+          let end = p
+          while (end < needle.length && this[start + end] === needle[end]) end++
+          if (end === needle.length) return start
+          p = prefix[p - 1]
+        }
+      }
+      return -1
     }
     return -1
   }

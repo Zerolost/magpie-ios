@@ -174,6 +174,29 @@ const c = new AbortController()
 const promise = timer.setTimeout(2000,1,{signal:c.signal})
 c.abort()
 try { await promise; return false } catch (e) { return e.name === 'AbortError' && e.code === 'ABORT_ERR' }`,
+		"response-body": `const assert = require('node:assert/strict')
+for (const status of [204, 205, 304]) {
+  const response = mobileResponse({status, headers:{'x-test':'ok'}, body:'ignored'})
+  assert.strictEqual(response.status, status)
+  assert.strictEqual(response.headers.get('x-test'), 'ok')
+  assert.strictEqual(response.body, null)
+  assert.strictEqual(await response.text(), '')
+}
+assert.strictEqual(mobileResponse({status:200}, 'head').body, null)
+assert(mobileResponse({status:200, body:''}).body !== null)
+return await mobileResponse({status:201, body:'ok'}).text() === 'ok'`,
+		"buffer-write": `const assert = require('node:assert/strict')
+const raw = Buffer.alloc(5, 1), view = raw.subarray(1, 4)
+assert.throws(() => view.write('abc', 1, 4), RangeError)
+assert.throws(() => view.write('abc', 3, 0, 'unknown'), TypeError)
+assert.strictEqual(view.write('abc', 1, 3), 2)
+assert.strictEqual(view.write('abc', 3, 1), 0)
+return raw.equals(Buffer.from([1, 1, 97, 98, 1]))`,
+		"buffer-ascii": `const assert = require('node:assert/strict')
+const bytes = Buffer.from('ÿéĀ🐟', 'ascii')
+assert(bytes.equals(Buffer.from([255, 233, 0, 61, 31])))
+assert.strictEqual(bytes.write('ñü', 1, 1, 'ASCII'), 1)
+return bytes[1] === 241 && bytes.toString('ascii', 1, 2) === 'q'`,
 		"buffer": `const assert = require('node:assert/strict')
 const {SlowBuffer, constants} = require('node:buffer')
 assert.strictEqual(Buffer, globalThis.Buffer)

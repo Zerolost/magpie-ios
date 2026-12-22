@@ -8,6 +8,7 @@ private final class NativeDiagnostics: ObservableObject {
   @Published var enabled: Bool = false {
     didSet {
       if paused { paused = false }
+      NativeRuntimeLog.shared.setEnabled(enabled)
       refresh(reset: true)
     }
   }
@@ -82,6 +83,7 @@ struct NativeDiagnosticsView: View {
         }
         overlaySettings
         samplingSettings
+        NativeDiagnosticsRuntimeLogSection()
         if controls.enabled && !controls.sampling.isEmpty {
           NativeDiagnosticsDashboard(recorder: controls.recorder, controls: controls)
           Section {
@@ -231,6 +233,57 @@ private struct NativeDiagnosticsDashboard: View {
         Text("JSON 文本只包含采样选项、累计统计和最近两分钟的性能与系统状态。无设备标识、绝对时间、请求或日志。")
       }
     }
+  }
+}
+
+@MainActor
+private struct NativeDiagnosticsRuntimeLogSection: View {
+  @ObservedObject private var log: NativeRuntimeLog = .shared
+
+  var body: some View {
+    Section {
+      HStack {
+        Button("清空") { log.clear() }
+          .accessibilityIdentifier("magpie.diagnostics.log.clear")
+        Spacer()
+        ShareLink(item: log.export()) {
+          Label("导出日志", systemImage: "square.and.arrow.up")
+        }
+        .accessibilityIdentifier("magpie.diagnostics.log.export")
+      }
+      if log.events.isEmpty {
+        Text("暂无运行事件")
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+          .accessibilityIdentifier("magpie.diagnostics.log.empty")
+      } else {
+        ForEach(log.events.suffix(40).reversed()) { event in
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+              Text(event.time, format: .dateTime.hour().minute().second())
+                .monospacedDigit()
+              Text(event.level.title)
+                .foregroundStyle(event.level == .error ? Color.red : event.level == .warning ? Color.orange : Color.secondary)
+              Text(event.stage.title)
+                .foregroundStyle(.secondary)
+            }
+            .font(.caption)
+            Text(event.message)
+              .font(.footnote)
+              .textSelection(.enabled)
+              .accessibilityIdentifier("magpie.diagnostics.log.entry")
+          }
+          .padding(.vertical, 2)
+        }
+      }
+    } header: {
+      Text("运行日志")
+        .accessibilityIdentifier("magpie.diagnostics.log.header")
+    } footer: {
+      Text("只记录本次运行的有限结构化阶段结果；最多保留 300 条，不含请求正文、地址、路径、令牌、用户内容或原始错误。")
+    }
+    .accessibilityIdentifier("magpie.diagnostics.logs")
+    .onAppear { log.drainCoreEvents() }
   }
 }
 

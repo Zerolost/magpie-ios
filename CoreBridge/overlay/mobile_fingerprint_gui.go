@@ -97,9 +97,11 @@ func referenceNetworkError(err error) string {
 }
 
 func mobileReferenceFetch(w http.ResponseWriter, r *http.Request, endpoint string, client *http.Client) {
+	span := iosBeginDiagnostic("reference_download")
 	source, path, _ := strings.Cut(endpoint, "/")
 	base := referenceSources[source]
 	if base == "" || r.Method != "GET" || r.URL.RawQuery != "" {
+		span.finish("invalid_response", http.StatusNotFound)
 		http.NotFound(w, r)
 		return
 	}
@@ -124,27 +126,42 @@ func mobileReferenceFetch(w http.ResponseWriter, r *http.Request, endpoint strin
 	}
 	req, err := http.NewRequestWithContext(netproxy.Downloads(r.Context()), "GET", base+path, nil)
 	if err != nil {
+		span.finish("invalid_response", http.StatusInternalServerError)
 		http.Error(w, "invalid data source", 500)
 		return
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		span.finish(iosReferenceFailure(err), 0)
 		http.Error(w, referenceNetworkError(err), 502)
 		return
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
+		span.finish("http_status", resp.StatusCode)
 		http.Error(w, fmt.Sprintf("source returned HTTP %d", resp.StatusCode), 502)
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || int64(len(data)) > limit || len(data) == 0 {
+	if err != nil {
+		span.finish(iosReferenceFailure(err), resp.StatusCode)
+		http.Error(w, "incomplete or oversized reference data", 502)
+		return
+	}
+	if int64(len(data)) > limit {
+		span.finish("invalid_response", resp.StatusCode)
+		http.Error(w, "incomplete or oversized reference data", 502)
+		return
+	}
+	if len(data) == 0 {
+		span.finish("empty_response", resp.StatusCode)
 		http.Error(w, "incomplete or oversized reference data", 502)
 		return
 	}
 	if path == "bundle.json" {
 		release, err := parseReferenceManifest(data)
 		if err != nil {
+			span.finish("invalid_response", resp.StatusCode)
 			http.Error(w, err.Error(), 502)
 			return
 		}
@@ -155,6 +172,7 @@ func mobileReferenceFetch(w http.ResponseWriter, r *http.Request, endpoint strin
 	} else {
 		w.Header().Set("Content-Type", "application/octet-stream")
 	}
+	span.finish("completed", resp.StatusCode)
 	w.Write(data)
 }
 
@@ -235,6 +253,8 @@ func writeReference(root *os.Root, raw []byte) error {
 }
 
 func mobileReferenceCache(w http.ResponseWriter, r *http.Request, bundle string) {
+	w, finishDiagnostic := iosTrackRuntimeResponse(w, "reference_storage")
+	defer finishDiagnostic()
 	var raw []byte
 	var info os.FileInfo
 	if r.URL.RawQuery != "" {
@@ -340,6 +360,8 @@ type mobilePageDataRequest struct {
 }
 
 func mobileReferenceFiles(w http.ResponseWriter, r *http.Request, root string) {
+	w, finishDiagnostic := iosTrackRuntimeResponse(w, "reference_storage")
+	defer finishDiagnostic()
 	if r.Method == "OPTIONS" && r.URL.RawQuery == "" {
 		w.Header().Set("Access-Control-Allow-Methods", "POST")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Magpie-Page")

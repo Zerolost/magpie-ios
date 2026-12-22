@@ -19,6 +19,7 @@ import (
 
 const mobileDataLimit = 32
 const mobileDataFileLimit = 16 << 20
+const mobileFingerprintHistoryLimit = 201
 
 type mobileDataEntry struct {
 	File      bool  `json:"file"`
@@ -35,10 +36,13 @@ type mobileDataDirent struct {
 }
 
 type mobileDataTree struct {
-	root    *os.Root
-	entries map[string]mobileDataEntry
-	memory  map[string]string
-	maxFile int64
+	root          *os.Root
+	entries       map[string]mobileDataEntry
+	memory        map[string]string
+	maxFile       int64
+	specialRoot   string
+	specialLimit  int
+	skipReference bool
 }
 
 func mobileDataResult(raw string, err error) (moejs.Value, error) {
@@ -225,16 +229,48 @@ func (tree *mobileDataTree) fileLimit() int64 {
 	return mobileLimit
 }
 
+func (tree *mobileDataTree) special(name string) bool {
+	return tree.specialRoot != "" && (name == tree.specialRoot || strings.HasPrefix(name, tree.specialRoot+"/"))
+}
+
+func (tree *mobileDataTree) ignored(name string) bool {
+	if !tree.skipReference || filepath.Dir(name) != "." {
+		return false
+	}
+	return name == "reference.bin" || strings.HasPrefix(name, ".reference-")
+}
+
+func (tree *mobileDataTree) canAdd(name string) bool {
+	limit := mobileDataLimit
+	if tree.special(name) {
+		limit = tree.specialLimit
+	}
+	count := 0
+	for path := range tree.entries {
+		if tree.special(path) == tree.special(name) {
+			count++
+		}
+	}
+	return count < limit
+}
+
+func (tree *mobileDataTree) scanLimit() int {
+	return mobileDataLimit + tree.specialLimit + 1
+}
+
 func (tree *mobileDataTree) scan(dir string) error {
-	names, err := mobileDataNames(tree.root, dir, mobileDataLimit-len(tree.entries))
+	names, err := mobileDataNames(tree.root, dir, tree.scanLimit())
 	if err != nil {
 		return err
 	}
 	for _, child := range names {
-		if len(tree.entries) >= mobileDataLimit {
+		name := filepath.Join(dir, child)
+		if tree.ignored(name) {
+			continue
+		}
+		if !tree.canAdd(name) {
 			return syscall.ENOSPC
 		}
-		name := filepath.Join(dir, child)
 		if !mobileDataRelPath(name) {
 			return syscall.EACCES
 		}
@@ -301,7 +337,7 @@ func (tree *mobileDataTree) write(name, raw string, appendMode, exclusive bool) 
 	if entry.Directory {
 		return syscall.EISDIR
 	}
-	if !entry.File && len(tree.entries) >= mobileDataLimit {
+	if !entry.File && !tree.canAdd(name) {
 		return syscall.ENOSPC
 	}
 	if int64(len(raw)/2) > tree.fileLimit() || appendMode && entry.Size+int64(len(raw)/2) > tree.fileLimit() {
@@ -450,8 +486,26 @@ func (tree *mobileDataTree) mkdir(name string, recursive bool) error {
 	if !recursive && len(missing) > 1 {
 		return syscall.ENOENT
 	}
-	if len(missing)+len(tree.entries) > mobileDataLimit {
-		return syscall.ENOSPC
+	ordinary, special := 0, 0
+	for path := range tree.entries {
+		if tree.special(path) {
+			special++
+		} else {
+			ordinary++
+		}
+	}
+	for _, path := range missing {
+		if tree.special(path) {
+			if special >= tree.specialLimit {
+				return syscall.ENOSPC
+			}
+			special++
+		} else {
+			if ordinary >= mobileDataLimit {
+				return syscall.ENOSPC
+			}
+			ordinary++
+		}
 	}
 	for i := len(missing) - 1; i >= 0; i-- {
 		if tree.root == nil {
@@ -579,6 +633,11 @@ func IOSPageDataIO(bundleRoot, operation, name, destination string, data []byte)
 	var value string
 	err := IOSWithPageData(bundleRoot, func(root *os.Root) error {
 		tree := mobileDataTree{root: root, entries: map[string]mobileDataEntry{}, maxFile: mobileDataFileLimit}
+		if IOSFingerprintVerified(bundleRoot) {
+			tree.specialRoot = "jobs"
+			tree.specialLimit = mobileFingerprintHistoryLimit
+			tree.skipReference = true
+		}
 		if err := tree.scan("."); err != nil {
 			return err
 		}

@@ -157,6 +157,9 @@ final class NativeHostModel: ObservableObject {
 
   @Published private(set) var localState: LocalState = .stopped {
     didSet {
+      if oldValue != localState {
+        NativeRuntimeLog.shared.drainCoreEvents()
+      }
       syncSupport()
       if localState == .running {
         if pluginScreenIsVisible { plugins.setVisible(true) }

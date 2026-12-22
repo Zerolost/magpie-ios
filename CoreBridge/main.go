@@ -202,6 +202,25 @@ func MagpieLastError() *C.char {
 	return C.CString(runtimeError)
 }
 
+//export MagpieSetDiagnosticsEnabled
+func MagpieSetDiagnosticsEnabled(enabled C.int) {
+	gui.IOSSetRuntimeDiagnostics(enabled != 0)
+}
+
+//export MagpieDrainDiagnostics
+func MagpieDrainDiagnostics() *C.char {
+	data, err := json.Marshal(gui.IOSDrainRuntimeDiagnostics())
+	if err != nil {
+		return C.CString("[]")
+	}
+	return C.CString(string(data))
+}
+
+//export MagpieClearDiagnostics
+func MagpieClearDiagnostics() {
+	gui.IOSClearRuntimeDiagnostics()
+}
+
 func main() {}
 
 //export MagpieImportURL

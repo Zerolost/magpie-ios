@@ -533,7 +533,6 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
       lhs.url == rhs.url && lhs.reload == rhs.reload && lhs.bottom == rhs.bottom && lhs.failed == rhs.failed
   }
   private static let nativeShellScript = NativePageControls.shellScript
-
   static func preload(_ model: NativeHostModel, session: NativePageSession) {
     let link: Coordinator = Coordinator(model: model, session: session)
     let web: WKWebView = build(link, session: session)
@@ -595,8 +594,8 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
       guard isActive, message.frameInfo.isMainFrame, let model, let session, let view = webView,
             message.webView === view, pageControls?.webView === view,
             instance == session.pageDataStoreIdentifier,
-            let url = message.frameInfo.request.url, isTrustedOrigin(url),
-            let raw = message.body as? String else { return }
+            let url = message.frameInfo.request.url, isTrustedOrigin(url) else { return }
+      guard let raw = message.body as? String else { return }
       if message.name == NativePageControls.channel {
         if raw == "back-on" || raw == "back-off" {
           let allowed: Bool = raw == "back-on"

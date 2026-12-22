@@ -1,8 +1,12 @@
 package gui
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -203,6 +207,12 @@ func TestMobileMarketPageRequestDispatch(t *testing.T) {
 	const service = `function serve(ctx, options) {
   Bun.serve({port: options.port, async fetch(req) {
     const u = new URL(req.url)
+    if (u.pathname === '/api/crypto') {
+      const crypto = require('crypto')
+      const hash = crypto.createHash('sha256').update('abc').digest('hex')
+      const hmac = crypto.createHmac('sha256', 'key').update('The quick brown fox jumps over the lazy dog').digest('hex')
+      return new Response(hash+'|'+hmac)
+    }
     if (u.pathname === '/api/nested') return fetch(new Request(u.origin+'/api/echo?n=2', {method:'POST',body:'inner'}))
     return new Response([u.port,u.pathname,u.search,req.method,req.headers.get('X-Note'),await req.text()].join('|'))
   }})
@@ -227,6 +237,7 @@ const document = {createElement:()=>({}), documentElement:{append:el=>assert.fai
  const req=new Request(new URL('api/echo?n=1',location), {method:'POST',headers:{'X-Note':'a'},body:'hello'})
  assert.equal(await (await window.fetch(req)).text(),'4567|/api/echo|?n=1|POST|a|hello')
  assert.equal(await (await window.fetch('/api/nested')).text(),'4567|/api/echo|?n=2|POST||inner')
+ assert.equal(await (await window.fetch('/api/crypto')).text(),'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad|f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8')
  assert.equal(await (await window.fetch('app.js')).text(),'asset:app.js')
  assert.equal(await (await window.fetch('https://example.invalid/api/echo')).text(),'asset:https://example.invalid/api/echo')
  console.log('done')
@@ -239,5 +250,128 @@ const document = {createElement:()=>({}), documentElement:{append:el=>assert.fai
 				t.Fatalf("page dispatch: %v %s", err, output)
 			}
 		})
+	}
+}
+
+func mobileFingerprintBundle(t *testing.T) string {
+	t.Helper()
+	archive := os.Getenv("MAGPIE_TEST_FINGERPRINT_ORIGINAL_TGZ")
+	if archive == "" {
+		t.Skip("MAGPIE_TEST_FINGERPRINT_ORIGINAL_TGZ is not configured")
+	}
+	data, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+	files := map[string][]byte{}
+	tr := tar.NewReader(gz)
+	for {
+		h, nextErr := tr.Next()
+		if nextErr == io.EOF {
+			break
+		}
+		if nextErr != nil {
+			t.Fatal(nextErr)
+		}
+		name := strings.TrimPrefix(h.Name, "package/")
+		if name == h.Name || h.Typeflag != tar.TypeReg {
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(tr, h.Size+1))
+		if readErr != nil || int64(len(body)) != h.Size {
+			t.Fatalf("archive entry %s: %v", name, readErr)
+		}
+		files[name] = body
+	}
+	manifestData := files["package.json"]
+	var manifest map[string]json.RawMessage
+	var identity struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(manifestData, &manifest) != nil || json.Unmarshal(manifestData, &identity) != nil || identity.Name == "" || identity.Version == "" {
+		t.Fatal("invalid Fingerprint package identity")
+	}
+	root := filepath.Join(settings.Dir(), "ios-plugins", "bundle-"+strings.Repeat("e", 64))
+	if err := plugin.BuildIOSPluginBundle(root, plugin.IOSPackageBundle{Name: identity.Name, Version: identity.Version, Manifest: manifest, ManifestData: manifestData, Files: files, Entry: "page/index.html"}, "magpie.generated.cjs"); err != nil {
+		t.Fatal(err)
+	}
+	if !plugin.IOSFingerprintVerified(root) {
+		t.Fatal("real Fingerprint archive was not trusted")
+	}
+	return root
+}
+
+func TestMobileMarketPageFingerprintGatewayHTTP(t *testing.T) {
+	home := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"} {
+		t.Setenv(key, home)
+	}
+	root := mobileFingerprintBundle(t)
+	var calls int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch r.URL.Path {
+		case "/v1/models", "/v1/magpie/quotas":
+			if r.URL.RawQuery != "kept=1" {
+				http.Error(w, "query missing", 400)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"data":[]}`)
+		case "/v1/responses":
+			body, _ := io.ReadAll(r.Body)
+			if r.URL.RawQuery != "probe=1" || string(body) != `{"model":"fixture/text"}` || r.Header.Get("X-Magpie-Session") != "session-fixture" || r.Header.Get("Content-Type") != "application/json" {
+				http.Error(w, "request mismatch", 400)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, "data: ok\\n\\n")
+		case "/v1/magpie/route":
+			w.WriteHeader(http.StatusBadGateway)
+			io.WriteString(w, "route failure")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	t.Setenv("MAGPIE_ADDR", strings.TrimPrefix(upstream.URL, "http://"))
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://page.invalid/"+path, strings.NewReader(body))
+		if method == http.MethodPost {
+			r.Header.Set("X-Magpie-Page", "fingerprint")
+			r.Header.Set("X-Magpie-Session", "session-fixture")
+		}
+		w := httptest.NewRecorder()
+		mobilePageGateway(w, r, root, strings.TrimPrefix(r.URL.Path, "/"))
+		return w
+	}
+	if w := call(http.MethodOptions, "v1/models", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("options: %d", w.Code)
+	}
+	before := calls
+	if w := call(http.MethodGet, "v1/models?kept=1", ""); w.Code != 200 || w.Body.Len() == 0 {
+		t.Fatalf("models: %d %s", w.Code, w.Body.String())
+	}
+	if calls != before+1 {
+		t.Fatalf("models calls: %d", calls-before)
+	}
+	if w := call(http.MethodGet, "v1/magpie/quotas?kept=1", ""); w.Code != 200 || w.Body.Len() == 0 {
+		t.Fatalf("quotas: %d %s", w.Code, w.Body.String())
+	}
+	if w := call(http.MethodPost, "v1/responses?probe=1", `{"model":"fixture/text"}`); w.Code != 200 || w.Body.Len() == 0 || w.Header().Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("responses: %d %s", w.Code, w.Body.String())
+	}
+	if w := call(http.MethodGet, "v1/magpie/route", ""); w.Code != http.StatusBadGateway || w.Body.Len() == 0 {
+		t.Fatalf("route: %d %s", w.Code, w.Body.String())
+	}
+	t.Setenv("MAGPIE_ADDR", "127.0.0.1:1")
+	if w := call(http.MethodGet, "v1/models?kept=1", ""); w.Code != http.StatusBadGateway || w.Body.Len() == 0 {
+		t.Fatalf("network: %d %s", w.Code, w.Body.String())
 	}
 }

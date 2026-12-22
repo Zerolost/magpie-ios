@@ -7,6 +7,9 @@ extern "C" {
 
 char *MagpieStart(char *rootPath);
 void MagpieStop(void);
+void MagpieSetDiagnosticsEnabled(int enabled);
+char *MagpieDrainDiagnostics(void);
+void MagpieClearDiagnostics(void);
 char *MagpieLastError(void);
 char *MagpieImportURL(char *link);
 char *MagpieSetLocalGateway(char *host, char *port, int enabled, int rotate);

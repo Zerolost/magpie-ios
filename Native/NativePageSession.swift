@@ -230,6 +230,7 @@ final class NativePageSession: ObservableObject {
   }
 
   func pageDidStart() {
+    NativeRuntimeLog.shared.drainCoreEvents()
     usageBridge.invalidate()
     if let documentID { previousDocument = documentID; self.documentID = nil }
     if !pageIsLoading { pageIsLoading = true }
@@ -237,6 +238,7 @@ final class NativePageSession: ObservableObject {
   }
 
   func pageDidFinish() {
+    NativeRuntimeLog.shared.drainCoreEvents()
     pauseRecovery()
     recovery.finish()
     previousDocument = nil
@@ -251,6 +253,7 @@ final class NativePageSession: ObservableObject {
 
   func pageDidFail(_ error: Error, provisional: Bool = false) {
     let failure = error as NSError
+    NativeRuntimeLog.shared.drainCoreEvents()
     if failure.domain == NSURLErrorDomain {
       switch failure.code {
       case NSURLErrorCancelled:

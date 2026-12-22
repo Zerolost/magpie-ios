@@ -31,6 +31,12 @@ curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_FINGERPRINT_TGZ" https://raw
 curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_FINGERPRINT_ORIGINAL_TGZ" https://github.com/KaranocaVe/magpie-fingerprint/releases/download/v0.2.0/magpie-fingerprint-0.2.0.tgz
 export MAGPIE_TEST_FINGERPRINT_08_TGZ="$RUNNER_TEMP/magpie-community-page-fingerprint-0.2.8.tgz"
 curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_FINGERPRINT_08_TGZ" https://raw.githubusercontent.com/magpie-community/plugins/dist/tgz/magpie-community-page-fingerprint-0.2.8.tgz
+for fixture in "$MAGPIE_TEST_FINGERPRINT_ORIGINAL_TGZ" "$MAGPIE_TEST_FINGERPRINT_TGZ" "$MAGPIE_TEST_FINGERPRINT_08_TGZ"; do
+  if [[ ! -f "$fixture" || ! -s "$fixture" ]]; then
+    echo "Missing or empty Fingerprint fixture: $fixture" >&2
+    exit 1
+  fi
+done
 test_failure=0
 (
   cd build/core/source
@@ -38,7 +44,7 @@ test_failure=0
 ) | tee build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
-  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestMobileZlib|TestMobileHook|TestMobileProvider|TestIOSNPM|TestIOSGitHub)' ./internal/plugin
+  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestMobileZlib|TestMobileHook|TestMobileProvider|TestIOSNPM|TestIOSGitHub|TestIOSPageDataReferenceAndHistoryQuotas$)' ./internal/plugin
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
@@ -46,7 +52,7 @@ test_failure=0
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
-  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSWebShareHandler|TestIOSLibrary|TestMobileMarket)' ./internal/gui ./internal/library
+  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSWebShareHandler|TestIOSLibrary|TestMobileMarket|TestIOSRuntimeDiagnostics)' ./internal/gui ./internal/library
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
@@ -115,6 +121,7 @@ required: set[str] = {
   'TestIOSPluginBundleProviderRoundTrip',
   'TestIOSPluginBundleStandaloneAndWrapped',
   'TestMobileMarketAddInvokeRemove',
+  'TestIOSRuntimeDiagnosticsGenerationAndCapacity',
   'TestMobileMarketNPMMiddlewareTransformsRequestAndRemoves',
   'TestMobileProviderEntryUsesGeneratedServerExport',
   'TestMobileProviderEntryPrefersExportsRootToLegacyMain',
@@ -140,8 +147,11 @@ required: set[str] = {
   'TestMobileZlibRuntime',
   'TestMobileZlibWebStreamsRuntime',
   'TestIOSNPMPageDataPersistenceAndIsolation',
+  'TestIOSPageDataReferenceAndHistoryQuotas',
+  'TestMobileMarketPageFingerprintGatewayHTTP',
   'TestMobileMarketPageFingerprintReferenceIntegrity',
   'TestMobileMarketPageFingerprintReferenceSourceBounds',
+  'TestMobileMarketPageFingerprintReferenceAtomicConcurrent',
   'TestIOSNPMPageFingerprintDist',
   'TestIOSNPMPageFingerprintCommunity08',
   'TestIOSNPMPageFingerprintOriginal',
@@ -171,9 +181,12 @@ required: set[str] = {
   'TestIOSBunResponseHookTimeoutIsRecorded',
   'TestQuotasOverLAN'
 }
-assert required.issubset(passed), sorted(required.difference(passed))
-assert passed and not failed and not skipped, (passed, failed, skipped)
-assert any(event.get('Action') == 'pass' and not event.get('Test') for event in events), 'Go package did not pass'
+missing = sorted(required.difference(passed))
+rejected = [(event['Test'], event['Action']) for event in events if event.get('Test') and event.get('Action') in {'skip', 'fail'}]
+if missing or rejected or not passed:
+  raise SystemExit(f'Go tests missing a pass: {missing}; skipped or failed: {rejected}')
+if not any(event.get('Action') == 'pass' and not event.get('Test') for event in events):
+  raise SystemExit('Go package did not pass')
 summary: dict[str, Any] = {'runtime': 'pinned Bun 1.4.2 reference and iPhone-compatible moejs host', 'bun_version': '1.4.2', 'reference_scope': 'TypeScript module loading and simple output only', 'passed': len(passed), 'failed': len(failed), 'skipped': len(skipped), 'required': sorted(required), 'tests': passed}
 Path('build/full/tests/plugin-summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2) + '\n')
 print(summary)
