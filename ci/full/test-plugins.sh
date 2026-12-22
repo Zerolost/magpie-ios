@@ -143,6 +143,7 @@ required: set[str] = {
   'TestMobileMarketPageFingerprintReferenceIntegrity',
   'TestMobileMarketPageFingerprintReferenceSourceBounds',
   'TestIOSNPMPageFingerprintDist',
+  'TestIOSNPMPageFingerprintCommunity08',
   'TestIOSNPMPageFingerprintOriginal',
   'TestMobileMarketPageLifecycle',
   'TestMobileMarketPageServiceUI',
