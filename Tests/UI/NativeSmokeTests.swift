@@ -231,8 +231,9 @@ final class NativeSmokeTests: XCTestCase {
     XCTAssertLessThanOrEqual(add.frame.maxY, tab.frame.minY)
     let origin: XCUICoordinate = app.coordinate(withNormalizedOffset: .zero)
     let visible: CGRect = web.frame.intersection(app.frame)
-    let start: XCUICoordinate = origin.withOffset(CGVector(dx: visible.midX, dy: visible.minY + visible.height * 0.68))
-    let end: XCUICoordinate = origin.withOffset(CGVector(dx: visible.midX, dy: visible.minY + visible.height * 0.28))
+    let dragX: CGFloat = visible.minX + visible.width * 0.7
+    let start: XCUICoordinate = origin.withOffset(CGVector(dx: dragX, dy: visible.minY + visible.height * 0.68))
+    let end: XCUICoordinate = origin.withOffset(CGVector(dx: dragX, dy: visible.minY + visible.height * 0.28))
     func advance() {
       start.press(forDuration: 0.02, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
     }
