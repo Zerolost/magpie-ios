@@ -1553,6 +1553,33 @@ const mobileFSPath = value => {
   }
   throw mobilePathError('EACCES')
 }
+const mobileFSUtimesSeconds = value => {
+  if (typeof value === 'string') {
+    const seconds = Number(value)
+    if (seconds == value) return String(seconds)
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value < 0 ? Date.now() / 1000 : value)
+  if (value instanceof Date) return String(value.getTime() / 1000)
+  const error = new TypeError('The "time" argument must be an instance of Date or an Time in seconds.')
+  error.code = 'ERR_INVALID_ARG_TYPE'
+  throw error
+}
+const mobileFSUtimesPath = value => {
+  if (!Buffer.isBuffer(value)) return mobileFSPath(value)
+  try { return mobileFSPath(new TextDecoder('utf-8',{fatal:true}).decode(value)) } catch { throw mobilePathError('EACCES') }
+}
+const mobileFSUtimesSync = (value, atime, mtime) => {
+  if (typeof value !== 'string' && !(value instanceof URL) && !Buffer.isBuffer(value)) {
+    const error = new TypeError('The "path" argument must be of type string or an instance of Buffer or URL.')
+    error.code = 'ERR_INVALID_ARG_TYPE'
+    throw error
+  }
+  const a = mobileFSUtimesSeconds(atime)
+  const m = mobileFSUtimesSeconds(mtime)
+  const f = mobileFSUtimesPath(value)
+  if (f.dataRel === undefined) throw mobilePathError('EROFS')
+  return mobileFSCheck(mobileIO('dataSync', f.dataRel, 'utimes', a, m))
+}
 const mobileFSStat = value => {
   const f = mobileFSPath(value)
   if (f.dir) return {isFile:()=>false,isDirectory:()=>true,isSymbolicLink:()=>false,size:0,mtimeMs:0,mtime:new Date(0)}
@@ -2099,6 +2126,7 @@ const mobileFSCreateWriteStream = (value, rawOptions = {}) => {
 
 const mobileFS = Object.freeze({
   constants: mobileFSConstants,
+  utimesSync:mobileFSUtimesSync,
   existsSync(value) { try { mobileFSStat(value); return true } catch { return false } },
   accessSync(value, mode = 0) {
     const f = mobileFSPath(value)
@@ -2362,6 +2390,7 @@ const mobileFS = Object.freeze({
 })
 const mobileFSPromises = Object.freeze({
   constants: mobileFSConstants,
+  utimes:async (value,atime,mtime)=>mobileFS.utimesSync(value,atime,mtime),
   access:async (...args)=>mobileFS.accessSync(...args),
   readFile:async (...args)=>mobileFS.readFileSync(...args),
   writeFile:async (...args)=>mobileFS.writeFileSync(...args),

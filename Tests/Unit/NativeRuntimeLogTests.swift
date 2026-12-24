@@ -137,7 +137,7 @@ final class NativeRuntimeLogTests: XCTestCase {
     let log: NativeRuntimeLog = NativeRuntimeLog(capacity: NativeRuntimeLog.Outcome.allCases.count)
     log.setEnabled(true)
     defer { log.setEnabled(false) }
-    let expected: [NativeRuntimeLog.Level] = [.info, .info, .error, .error, .error, .warning, .error, .warning, .error, .error, .error, .error, .error, .error, .warning, .info, .warning, .error, .error, .info]
+    let expected: [NativeRuntimeLog.Level] = [.info, .info, .error, .error, .error, .warning, .error, .warning, .error, .error, .error, .error, .error, .error, .warning, .info, .warning, .error, .error, .info, .error, .error]
     for outcome in NativeRuntimeLog.Outcome.allCases {
       log.record(stage: .core, outcome: outcome)
     }

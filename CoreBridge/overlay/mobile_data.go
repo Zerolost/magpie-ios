@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,11 +24,11 @@ const mobileDataFileLimit = 16 << 20
 const mobileFingerprintHistoryLimit = 201
 
 type mobileDataEntry struct {
-	Mode      uint32 `json:"mode,omitempty"`
-	File      bool   `json:"file"`
-	Directory bool   `json:"directory"`
-	Size      int64  `json:"size"`
-	Mtime     int64  `json:"mtimeMs"`
+	Mode      uint32  `json:"mode,omitempty"`
+	File      bool    `json:"file"`
+	Directory bool    `json:"directory"`
+	Size      int64   `json:"size"`
+	Mtime     float64 `json:"mtimeMs"`
 	info      os.FileInfo
 }
 
@@ -68,6 +69,29 @@ func mobileDataResult(raw string, err error) (moejs.Value, error) {
 func mobileDataJSON(value any) (string, error) {
 	data, err := json.Marshal(value)
 	return string(data), err
+}
+
+func mobileDataMtimeMs(info os.FileInfo) float64 {
+	stamp := info.ModTime()
+	return float64(stamp.Unix())*1000 + float64(stamp.Nanosecond())/1e6
+}
+
+func mobileDataTimeval(value string) (syscall.Timeval, error) {
+	seconds, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return syscall.Timeval{}, syscall.EINVAL
+	}
+	whole := math.Floor(seconds)
+	if whole < -0x1p63 || whole >= 0x1p63 {
+		return syscall.Timeval{}, syscall.EINVAL
+	}
+	microseconds := math.Floor((seconds - whole) * 1e6)
+	if microseconds < 0 || microseconds >= 1e6 {
+		return syscall.Timeval{}, syscall.EINVAL
+	}
+	timeval := syscall.NsecToTimeval(int64(microseconds) * 1000)
+	timeval.Sec += int64(whole)
+	return timeval, nil
 }
 
 func mobileDataRelPath(name string) bool {
@@ -296,7 +320,7 @@ func (tree *mobileDataTree) scan(dir string) error {
 		if err != nil {
 			return err
 		}
-		entry := mobileDataEntry{File: !info.IsDir(), Directory: info.IsDir(), Mtime: info.ModTime().UnixMilli(), info: info}
+		entry := mobileDataEntry{File: !info.IsDir(), Directory: info.IsDir(), Mtime: mobileDataMtimeMs(info), info: info}
 		if entry.File {
 			if !mobileDataRegular(info) {
 				return syscall.EACCES
@@ -408,7 +432,42 @@ func (tree *mobileDataTree) write(name, raw string, appendMode, exclusive bool) 
 	if !mobileDataRegular(info) {
 		return syscall.EACCES
 	}
-	tree.entries[name] = mobileDataEntry{File: true, Size: int64(len(data)), Mtime: info.ModTime().UnixMilli(), info: info}
+	tree.entries[name] = mobileDataEntry{File: true, Size: int64(len(data)), Mtime: mobileDataMtimeMs(info), info: info}
+	return nil
+}
+
+func (tree *mobileDataTree) utimes(name, atimeValue, mtimeValue string) error {
+	atime, err := mobileDataTimeval(atimeValue)
+	if err != nil {
+		return err
+	}
+	mtime, err := mobileDataTimeval(mtimeValue)
+	if err != nil {
+		return err
+	}
+	entry := tree.entries[name]
+	if tree.root == nil {
+		entry.Mtime = float64(mtime.Sec)*1000 + float64(mtime.Usec)/1000
+		tree.entries[name] = entry
+		return nil
+	}
+	file, err := tree.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || entry.info == nil || !os.SameFile(info, entry.info) {
+		return syscall.EACCES
+	}
+	if err := syscall.Futimes(int(file.Fd()), []syscall.Timeval{atime, mtime}); err != nil {
+		return err
+	}
+	if updated, err := file.Stat(); err == nil {
+		entry.Mtime = mobileDataMtimeMs(updated)
+		entry.info = updated
+		tree.entries[name] = entry
+	}
 	return nil
 }
 
@@ -450,6 +509,9 @@ func (tree *mobileDataTree) run(op, name string, arg func(int) string) (string, 
 		}
 		return mobileDataJSON(entry)
 	case "dataSync", "dataChmod":
+		if op == "dataSync" && arg(2) == "utimes" {
+			return "", tree.utimes(name, arg(3), arg(4))
+		}
 		var mode uint64
 		if op == "dataChmod" {
 			var err error
