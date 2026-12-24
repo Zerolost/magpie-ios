@@ -162,7 +162,7 @@ func iosPageServiceBundle(entry string, files map[string][]byte) (string, error)
 		}
 		relative = filepath.ToSlash(relative)
 		file := "/package/" + relative
-		uri, _ := (&url.URL{Scheme: "file", Path: file}).MarshalText()
+		uri := (&url.URL{Scheme: "file", Path: file}).String()
 		quote := func(value string) string {
 			encoded, _ := json.Marshal(value)
 			return string(encoded)
