@@ -24,7 +24,7 @@ func iosUtimesLoad(t *testing.T, ctx context.Context, root, source string) *mobi
 
 func iosUtimesNativeTimes(t *testing.T, bundle, name string) (float64, float64) {
 	t.Helper()
-	root, err := mobileDataRoot(bundle)
+	root, err := mobileDataRoot(filepath.Join(bundle, "bundle.js"))
 	if err != nil {
 		t.Fatalf("open plugin data root: %v", err)
 	}
