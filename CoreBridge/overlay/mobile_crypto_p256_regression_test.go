@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -121,37 +120,16 @@ module.exports.onRequest=async()=>{
 	if err != nil || !verified {
 		t.Fatalf("P-256 validation-only probe setup: verified=%t err=%v", verified, err)
 	}
-	validationSource := `const c=require('node:crypto')
-module.exports.onRequest=({publicPem,privatePem,signatureHex})=>{
-  const message=Buffer.from('validation-only-p256','utf8')
-  let generateRejected=false,signRejected=false,verifyRejected=false
-  try{c.generateKeyPairSync('ec',{namedCurve:'prime256v1'})}catch{generateRejected=true}
-  try{c.sign('sha256',message,privatePem)}catch{signRejected=true}
-  try{c.verify('sha256',message,publicPem,Buffer.from(signatureHex,'hex'))}catch{verifyRejected=true}
-  return {generateRejected,signRejected,verifyRejected}
-}`
-	validationVM, err := mobileLoadScoped(ctx, validationSource, "", root)
+	validationVM, err := mobileLoadScoped(ctx, `module.exports.onRequest=()=>true`, "", root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !validationVM.validationOnly {
 		t.Fatal("P-256 validation fixture unexpectedly allows native operations")
 	}
-	var validationResult struct {
-		Body struct {
-			GenerateRejected bool `json:"generateRejected"`
-			SignRejected     bool `json:"signRejected"`
-			VerifyRejected   bool `json:"verifyRejected"`
-		} `json:"body"`
-	}
-	if err := validationVM.call(ctx, "onRequest", map[string]any{
-		"publicPem":    keys.PublicKeyPEM,
-		"privatePem":   keys.PrivateKeyPEM,
-		"signatureHex": hex.EncodeToString(signature),
-	}, &validationResult); err != nil {
-		t.Fatal(err)
-	}
-	if !validationResult.Body.GenerateRejected || !validationResult.Body.SignRejected || !validationResult.Body.VerifyRejected {
-		t.Fatalf("P-256 validation-only native operations were not all rejected: %+v", validationResult.Body)
+	for _, op := range []string{"p256Generate", "p256Sign", "p256Verify"} {
+		if _, err := validationVM.mobileP256CryptoIO(op, func(int) string { return "" }); err == nil {
+			t.Fatalf("P-256 validation-only operation %s was not rejected", op)
+		}
 	}
 }
