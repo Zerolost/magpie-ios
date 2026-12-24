@@ -75,15 +75,22 @@ func TestIOSNode22ProcessNextTickExitCodeDifferential(t *testing.T) {
 	if mainResult.Body != want {
 		t.Fatalf("Node 22 main process mismatch: Node=%s iPhone=%s", want, mainResult.Body)
 	}
-	root, _ := iosWorkerFixture(t, `const output=execFileSync('node',['./process-nexttick.mjs'],{encoding:'utf8'});return {output}`)
+	root, vm := iosWorkerFixture(t, `return {output:'fixture'}`)
 	workerSource := `try{const result=await (async()=>{` + iosProcessNextTickProbe + `})();` + versionCheck + `process.stdout.write(JSON.stringify(result))}catch(error){process.stdout.write(JSON.stringify({workerError:String(error),name:error?.name,code:error?.code,stack:error?.stack}))}`
 	iosWorkerFile(t, root, "process-nexttick.mjs", workerSource)
-	answer, err := mobileRunTool(ctx, root, "run", json.RawMessage(`{}`), "test")
+	raw, err := vm.startWorker("run", `["process-nexttick.mjs"]`)
 	if err != nil {
-		t.Fatalf("worker process probe failed: %v", err)
+		t.Fatalf("worker process probe start failed: %v", err)
 	}
-	if answer.Text != want {
-		t.Fatalf("Node 22 worker process mismatch: Node=%s iPhone=%s", want, answer.Text)
+	var result iosWorkerResult
+	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+		t.Fatalf("worker process probe result invalid: %v; raw=%s", err, raw)
+	}
+	if result.Stderr != "" {
+		t.Fatalf("worker process probe stderr: %s", result.Stderr)
+	}
+	if result.Stdout != want {
+		t.Fatalf("worker process mismatch: Node=%s Worker=%s", want, result.Stdout)
 	}
 }
 
