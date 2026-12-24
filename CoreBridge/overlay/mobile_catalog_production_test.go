@@ -142,3 +142,57 @@ func TestIOSCatalogProductionHostToolFailureIsolation(t *testing.T) {
 		t.Fatalf("tool answer = %+v, err = %v", answer, err)
 	}
 }
+
+func TestIOSCatalogProductionRegistryDecoding(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "registry.json")
+	reader := iosRegistryReader{}
+	for _, raw := range []string{
+		`{"packages":{"a":"插件","b":"/some/path"},"specs":{"b":"c"},"commits":{"x":"y"},"fingerprint":"test"}`,
+		`{"packages":{"a":"one","a":"two"}}`,
+		`{"packages":{"a":"one"},"packages":{"b":"two"}}`,
+		`{"packages":{"x":"\u0041"}}`, `{"PACKAGES":{}}`, `{"packages":{"x":null}}`,
+		`{"packages":null}`, `{"packages":{},"extra":1}`, `{"packages":{"x":2}}`, `{"packages":{}}notjson`,
+	} {
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var want iosNPMRegistryMap
+		valid := json.Unmarshal([]byte(raw), &want) == nil && want.Packages != nil
+		got, err := reader.read(path)
+		if (err == nil) != valid || valid && !reflect.DeepEqual(got, want) {
+			t.Fatalf("registry %s: %+v %v, want %+v valid %v", raw, got, err, want, valid)
+		}
+	}
+}
+
+func TestIOSCatalogProductionManifestBounds(t *testing.T) {
+	entries := iosCatalogFixture(t, 1)
+	root := Target(entries[0].Spec)
+	manifest := filepath.Join(root, "package.json")
+	resolve := func(valid bool) {
+		t.Helper()
+		roots, err := (&IOSCatalog{}).ResolveEntriesContext(context.Background(), entries)
+		if err != nil || (roots[entries[0].Spec] == root) != valid {
+			t.Fatalf("roots %v error %v, want valid %v", roots, err, valid)
+		}
+	}
+	resolve(true)
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.Rename(manifest, outside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, manifest); err != nil {
+		t.Fatal(err)
+	}
+	resolve(false)
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []int{8192, 8193, 1 << 20, 1<<20 + 1} {
+		raw := `{"name":"@fixture/entry-0"}`
+		if err := os.WriteFile(manifest, []byte(raw+strings.Repeat(" ", size-len(raw))), 0600); err != nil {
+			t.Fatal(err)
+		}
+		resolve(size <= 1<<20)
+	}
+}

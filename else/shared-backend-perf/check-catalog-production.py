@@ -859,8 +859,8 @@ def execute(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
   output.mkdir(exist_ok=False)
   baseline_probe = output / "catalog-production-probe-baseline_test.go"
   candidate_probe = output / "catalog-production-probe-candidate_test.go"
-  baseline_probe.write_text(make_probe("baseline", profiles))
-  candidate_probe.write_text(make_probe("candidate", profiles))
+  baseline_probe.write_text(make_probe("baseline", manifest["profiles"]))
+  candidate_probe.write_text(make_probe("candidate", manifest["profiles"]))
   fixture_root = output / "fixtures"
   fixture_root.mkdir()
   groups = expected_groups(profiles, tiers)

@@ -10,9 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
+	"github.com/tidwall/gjson"
 	"github.com/yetone/magpie/internal/lastgood"
 	"github.com/yetone/magpie/internal/steady"
+	"golang.org/x/sys/unix"
 )
 
 func iosReadPluginList(path string, _ lastgood.Valid) ([]byte, error) {
@@ -52,13 +55,61 @@ func (r *iosRegistryReader) read(path string) (iosNPMRegistryMap, error) {
 	if r.path == path && r.raw != nil && bytes.Equal(raw, r.raw) {
 		return r.value, nil
 	}
-	if json.Unmarshal(raw, &mapping) != nil || mapping.Packages == nil {
+	if fast, ok := iosPlainRegistry(raw); ok {
+		mapping = fast
+	} else if json.Unmarshal(raw, &mapping) != nil || mapping.Packages == nil {
 		return iosNPMRegistryMap{}, errors.New("iOS package registry is corrupt")
 	}
 	if len(raw) <= 2<<20 {
 		r.path, r.raw, r.value = path, raw, mapping
 	}
 	return mapping, nil
+}
+
+func iosPlainRegistry(raw []byte) (iosNPMRegistryMap, bool) {
+	var mapping iosNPMRegistryMap
+	if len(raw) > 2<<20 || bytes.IndexByte(raw, '\\') >= 0 || !utf8.Valid(raw) || !json.Valid(raw) {
+		return mapping, false
+	}
+	root := gjson.Parse(string(raw))
+	if !root.IsObject() {
+		return mapping, false
+	}
+	valid := true
+	root.ForEach(func(key, value gjson.Result) bool {
+		var target *map[string]string
+		switch key.Str {
+		case "fingerprint":
+			valid = value.Type == gjson.String
+			mapping.Fingerprint = value.Str
+			return valid
+		case "packages":
+			target = &mapping.Packages
+		case "specs":
+			target = &mapping.Specs
+		case "commits":
+			target = &mapping.Commits
+		default:
+			valid = false
+			return false
+		}
+		if *target != nil || !value.IsObject() {
+			valid = false
+			return false
+		}
+		entries := make(map[string]string, strings.Count(value.Raw, `"`)/4)
+		value.ForEach(func(name, path gjson.Result) bool {
+			if path.Type != gjson.String {
+				valid = false
+				return false
+			}
+			entries[name.Str] = path.Str
+			return true
+		})
+		*target = entries
+		return valid
+	})
+	return mapping, valid && mapping.Packages != nil
 }
 
 func (m iosNPMRegistryMap) lookup(spec string) (bool, string, string) {
@@ -163,125 +214,77 @@ func iosPackageManifestAtRoot(base, root string, directory *os.Root) (string, bo
 	return manifest.Name, true
 }
 
-func iosOpenPackageRootContext(ctx context.Context, base string) (*os.Root, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, false, err
-	}
-	if !filepath.IsAbs(base) {
-		return nil, false, nil
-	}
-	info, err := os.Lstat(base)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, false, ctxErr
-	}
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, false, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, false, err
-	}
-	directory, err := os.OpenRoot(base)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		if directory != nil {
-			directory.Close()
-		}
-		return nil, false, ctxErr
-	}
-	if err != nil {
-		return nil, false, nil
-	}
-	opened, err := directory.Stat(".")
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		directory.Close()
-		return nil, false, ctxErr
-	}
-	if err != nil || !os.SameFile(info, opened) {
-		directory.Close()
-		return nil, false, nil
-	}
-	return directory, true, nil
-}
+const iosCatalogDirectoryFlags = unix.O_RDONLY | unix.O_CLOEXEC | unix.O_DIRECTORY | unix.O_NOFOLLOW
 
-func iosPackageManifestAtRootContext(ctx context.Context, base, root string, directory *os.Root) (string, bool, error) {
+var iosManifestBuffers = sync.Pool{New: func() any { return new([8193]byte) }}
+
+func iosPackageManifestAtRootContext(ctx context.Context, base, root string, directory int) (string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
 	suffix, ok := strings.CutPrefix(root, base)
-	if !ok || !filepath.IsAbs(base) || directory == nil {
+	if !ok || !strings.HasPrefix(suffix, "/bundle-") || len(suffix) != len("/bundle-")+64 || directory < 0 {
 		return "", false, nil
 	}
-	digest, ok := strings.CutPrefix(suffix, string(os.PathSeparator)+"bundle-")
-	if !ok || len(digest) != 64 {
-		return "", false, nil
-	}
-	for _, value := range digest {
-		if err := ctx.Err(); err != nil {
-			return "", false, err
-		}
+	for _, value := range suffix[len("/bundle-"):] {
 		if !(value >= '0' && value <= '9' || value >= 'a' && value <= 'f') {
 			return "", false, nil
 		}
 	}
+	pkg, err := unix.Openat(directory, suffix[1:], iosCatalogDirectoryFlags, 0)
+	if err != nil {
+		return "", false, ctx.Err()
+	}
+	defer unix.Close(pkg)
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
-	packagePath := "bundle-" + digest
-	rootInfo, err := directory.Lstat(packagePath)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", false, ctxErr
+	fd, err := unix.Openat(pkg, "package.json", unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+	if err != nil {
+		return "", false, ctx.Err()
 	}
-	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
-		return "", false, nil
+	defer unix.Close(fd)
+	var stat unix.Stat_t
+	if unix.Fstat(fd, &stat) != nil || stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Size <= 0 || stat.Size > 1<<20 {
+		return "", false, ctx.Err()
 	}
-	if err := ctx.Err(); err != nil {
-		return "", false, err
+	buffer := iosManifestBuffers.Get().(*[8193]byte)
+	defer iosManifestBuffers.Put(buffer)
+	data := buffer[:]
+	if stat.Size >= int64(len(data)) {
+		data = make([]byte, int(stat.Size)+1)
 	}
-	manifestPath := filepath.Join(packagePath, "package.json")
-	manifestInfo, err := directory.Lstat(manifestPath)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", false, ctxErr
-	}
-	if err != nil || !manifestInfo.Mode().IsRegular() || manifestInfo.Size() > 1<<20 {
-		return "", false, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return "", false, err
-	}
-	manifestFile, err := directory.Open(manifestPath)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		if manifestFile != nil {
-			manifestFile.Close()
+	data = data[:int(stat.Size)+1]
+	read := 0
+	for read < len(data) {
+		if err := ctx.Err(); err != nil {
+			return "", false, err
 		}
-		return "", false, ctxErr
+		n, err := unix.Read(fd, data[read:])
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return "", false, ctx.Err()
+		}
+		if n == 0 {
+			break
+		}
+		read += n
 	}
-	if err != nil {
-		return "", false, nil
+	if read != int(stat.Size) {
+		return "", false, ctx.Err()
 	}
-	data, err := io.ReadAll(manifestFile)
-	manifestFile.Close()
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", false, ctxErr
-	}
-	if err != nil {
-		return "", false, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return "", false, err
-	}
-	var manifest *struct {
+	var manifest struct {
 		Name string `json:"name"`
 	}
-	decodeErr := json.Unmarshal(data, &manifest)
-	if err := ctx.Err(); err != nil {
-		return "", false, err
+	if json.Unmarshal(data[:read], &manifest) != nil || manifest.Name == "" {
+		return "", false, ctx.Err()
 	}
-	if decodeErr != nil || manifest == nil {
-		return "", false, nil
-	}
-	return manifest.Name, true, nil
+	return manifest.Name, true, ctx.Err()
 }
 
-func (m iosNPMRegistryMap) resolveInRootContext(ctx context.Context, spec, base string, directory *os.Root) (string, string, error) {
+func (m iosNPMRegistryMap) resolveInRootContext(ctx context.Context, spec, base string, directory int) (string, string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
@@ -354,18 +357,18 @@ type iosCatalogResolver struct {
 	ctx           context.Context
 	catalog       *IOSCatalog
 	base          string
-	directory     *os.Root
+	directory     int
 	rootAttempted bool
 }
 
 func newIOSCatalogResolver(ctx context.Context, catalog *IOSCatalog) *iosCatalogResolver {
-	return &iosCatalogResolver{ctx: ctx, catalog: catalog}
+	return &iosCatalogResolver{ctx: ctx, catalog: catalog, directory: -1}
 }
 
 func (r *iosCatalogResolver) close() {
-	if r.directory != nil {
-		r.directory.Close()
-		r.directory = nil
+	if r.directory >= 0 {
+		unix.Close(r.directory)
+		r.directory = -1
 	}
 }
 
@@ -408,12 +411,16 @@ func (r *iosCatalogResolver) resolve(entry Entry) (string, error) {
 		}
 		r.base = iosPackageBase()
 		r.rootAttempted = true
-		r.directory, _, _ = iosOpenPackageRootContext(r.ctx, r.base)
+		if filepath.IsAbs(r.base) {
+			if fd, err := unix.Open(r.base, iosCatalogDirectoryFlags, 0); err == nil {
+				r.directory = fd
+			}
+		}
 		if err := r.ctx.Err(); err != nil {
 			return "", err
 		}
 	}
-	if r.directory == nil {
+	if r.directory < 0 {
 		r.catalog.Incomplete = true
 		return "", nil
 	}
