@@ -127,12 +127,44 @@ func iosPlainRegistry(raw []byte) (iosNPMRegistryMap, bool) {
 	return mapping, valid && mapping.Packages != nil
 }
 
+func iosSimpleGitSpec(spec string) bool {
+	repo, ref, hasRef := strings.Cut(spec, "#")
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || hasRef && ref == "" {
+		return false
+	}
+	for _, part := range []string{owner, name, ref} {
+		for i, c := range part {
+			if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+				continue
+			}
+			if i == 0 || c != '-' && c != '.' && c != '_' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func iosCatalogIsPath(spec string) bool {
+	if spec == "" || spec[0] == '@' {
+		return false
+	}
+	if spec[0] == '/' || spec[0] == '.' || spec[0] == '\\' || strings.HasPrefix(spec, "file://") {
+		return true
+	}
+	return len(spec) >= 3 && spec[1] == ':' && IsPath(spec)
+}
+
 func (m iosNPMRegistryMap) lookup(spec string) (bool, string, string) {
-	git := IsGit(spec)
+	git := !strings.HasPrefix(spec, "@") && strings.ContainsAny(spec, "/:") && (iosSimpleGitSpec(spec) || IsGit(spec))
 	name := ""
 	root := m.Specs[spec]
 	if !git {
-		name = Name(spec)
+		name = spec
+		if at := strings.LastIndexByte(spec, '@'); at > 0 && !iosCatalogIsPath(spec) {
+			name = spec[:at]
+		}
 		if root == "" {
 			root = m.Packages[name]
 		}
@@ -251,6 +283,27 @@ func (b *iosCatalogBuffer) release() {
 	}
 }
 
+var iosCatalogNoFollowAny int
+
+func iosOpenCatalogManifest(ctx context.Context, directory int, name string) (int, error) {
+	const flags = unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NONBLOCK | unix.O_NOCTTY
+	if iosCatalogNoFollowAny != 0 {
+		fd, err := unix.Openat(directory, name+"/package.json", flags|iosCatalogNoFollowAny, 0)
+		if err != unix.EINVAL && err != unix.ENOTSUP {
+			return fd, err
+		}
+	}
+	pkg, err := unix.Openat(directory, name, iosCatalogDirectoryFlags, 0)
+	if err != nil {
+		return -1, err
+	}
+	defer unix.Close(pkg)
+	if err := ctx.Err(); err != nil {
+		return -1, err
+	}
+	return unix.Openat(pkg, "package.json", flags|unix.O_NOFOLLOW, 0)
+}
+
 func iosPackageManifestAtRootContext(ctx context.Context, base, root string, directory int) (string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return "", false, err
@@ -264,15 +317,7 @@ func iosPackageManifestAtRootContext(ctx context.Context, base, root string, dir
 			return "", false, nil
 		}
 	}
-	pkg, err := unix.Openat(directory, suffix[1:], iosCatalogDirectoryFlags, 0)
-	if err != nil {
-		return "", false, ctx.Err()
-	}
-	defer unix.Close(pkg)
-	if err := ctx.Err(); err != nil {
-		return "", false, err
-	}
-	fd, err := unix.Openat(pkg, "package.json", unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+	fd, err := iosOpenCatalogManifest(ctx, directory, suffix[1:])
 	if err != nil {
 		return "", false, ctx.Err()
 	}
@@ -308,13 +353,46 @@ func iosPackageManifestAtRootContext(ctx context.Context, base, root string, dir
 	if read != int(stat.Size) {
 		return "", false, ctx.Err()
 	}
+	name := iosCatalogManifestName(data[:read])
+	return name, name != "", ctx.Err()
+}
+
+var iosDecodedManifests = struct {
+	sync.RWMutex
+	entries map[string]string
+	keys    [32]string
+	next    int
+}{entries: make(map[string]string)}
+
+func iosCatalogManifestName(data []byte) string {
+	eligible := len(data) <= 8192
+	if eligible {
+		iosDecodedManifests.RLock()
+		name := iosDecodedManifests.entries[string(data)]
+		iosDecodedManifests.RUnlock()
+		if name != "" {
+			return name
+		}
+	}
 	var manifest struct {
 		Name string `json:"name"`
 	}
-	if json.Unmarshal(data[:read], &manifest) != nil || manifest.Name == "" {
-		return "", false, ctx.Err()
+	if json.Unmarshal(data, &manifest) != nil || manifest.Name == "" {
+		return ""
 	}
-	return manifest.Name, true, ctx.Err()
+	if eligible {
+		cache := &iosDecodedManifests
+		cache.Lock()
+		if cache.entries[string(data)] == "" {
+			delete(cache.entries, cache.keys[cache.next])
+			key := string(data)
+			cache.entries[key] = manifest.Name
+			cache.keys[cache.next] = key
+			cache.next = (cache.next + 1) % len(cache.keys)
+		}
+		cache.Unlock()
+	}
+	return manifest.Name
 }
 
 func (m iosNPMRegistryMap) resolveInRootContext(ctx context.Context, spec, base string, directory int) (string, string, error) {
@@ -412,7 +490,7 @@ func (r *iosCatalogResolver) resolve(entry Entry) (string, error) {
 	if entry.Off {
 		return "", nil
 	}
-	if IsPath(entry.Spec) {
+	if iosCatalogIsPath(entry.Spec) {
 		root := Target(entry.Spec)
 		info, err := os.Lstat(root)
 		if ctxErr := r.ctx.Err(); ctxErr != nil {

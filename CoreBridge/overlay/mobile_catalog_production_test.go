@@ -220,3 +220,27 @@ func TestIOSCatalogProductionRegistryBufferReuse(t *testing.T) {
 		}
 	}
 }
+
+func TestIOSCatalogProductionSpecClassification(t *testing.T) {
+	m := iosNPMRegistryMap{}
+	for _, spec := range []string{"", "@scope/pkg@1.0.0", "test", "test@1", "owner/repo#v1", "owner/repo#", "foo/.bar", "a/b/c", "./foo@bar", "file:///path", "/file", `C:\users`, `\\share\folder`, "https://github.com/user/repo", "git+https://example.invalid/foo", "gitlab:owner/repo", "包名@1"} {
+		git, name, _ := m.lookup(spec)
+		if git != IsGit(spec) || iosCatalogIsPath(spec) != IsPath(spec) || !git && name != Name(spec) {
+			t.Errorf("unexpected classification for %q: git=%v name=%q", spec, git, name)
+		}
+	}
+}
+
+func TestIOSCatalogProductionRefreshesChangedManifest(t *testing.T) {
+	entries := iosCatalogFixture(t, 1)
+	path := filepath.Join(Target(entries[0].Spec), "package.json")
+	for _, name := range []string{"@fixture/entry-0", "@fixture/entry-1", "@fixture/entry-0"} {
+		if err := os.WriteFile(path, []byte(`{"name":"`+name+`"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		roots, err := (&IOSCatalog{}).ResolveEntriesContext(context.Background(), entries)
+		if err != nil || (len(roots) == 1) != (name == "@fixture/entry-0") {
+			t.Fatalf("%s: roots %v, err %v", name, roots, err)
+		}
+	}
+}
