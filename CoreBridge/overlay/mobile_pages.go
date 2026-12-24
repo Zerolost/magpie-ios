@@ -11,8 +11,8 @@ import (
 	"github.com/yetone/magpie/internal/settings"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 )
@@ -141,86 +141,65 @@ func PrepareIOSPage(root string, m map[string]json.RawMessage, files map[string]
 }
 
 func iosPageServiceBundle(entry string, files map[string][]byte) (string, error) {
-	modules := make(map[string]string)
-	for relative, data := range files {
-		if relative == "package.source.json" || relative == IOSPageScript {
-			continue
-		}
-		ext := strings.ToLower(filepath.Ext(relative))
-		if ext != ".js" && ext != ".mjs" && ext != ".cjs" && ext != ".json" && ext != ".ts" && ext != ".tsx" && ext != ".jsx" {
-			continue
-		}
-		if len(data) > 8<<20 {
-			continue
-		}
-		if ext == ".json" {
-			if !json.Valid(data) {
-				continue
+	bundle := api.Plugin{Name: "ios-page", Setup: func(build api.PluginBuild) {
+		build.OnResolve(api.OnResolveOptions{Filter: ".*"}, func(args api.OnResolveArgs) (api.OnResolveResult, error) {
+			name := args.Path
+			if args.Importer != "" {
+				if !strings.HasPrefix(name, ".") {
+					return api.OnResolveResult{Path: name, External: true}, nil
+				}
+				name = path.Join(path.Dir(args.Importer), name)
 			}
-			modules[filepath.ToSlash(relative)] = "module.exports=" + string(data) + ";"
-			continue
-		}
-		relative = filepath.ToSlash(relative)
-		file := "/package/" + relative
-		uri := (&url.URL{Scheme: "file", Path: file}).String()
-		quote := func(value string) string {
-			encoded, _ := json.Marshal(value)
-			return string(encoded)
-		}
-		loader := api.LoaderJS
-		switch ext {
-		case ".ts":
-			loader = api.LoaderTS
-		case ".tsx":
-			loader = api.LoaderTSX
-		case ".jsx":
-			loader = api.LoaderJSX
-		}
-		result := api.Transform(string(data), api.TransformOptions{
-			Sourcefile: relative,
-			Loader:     loader,
-			Format:     api.FormatCommonJS,
-			Target:     api.ES2020,
-			Define: map[string]string{
-				"import.meta.url":      quote(string(uri)),
-				"import.meta.dir":      quote(filepath.ToSlash(filepath.Dir(file))),
-				"import.meta.dirname":  quote(filepath.ToSlash(filepath.Dir(file))),
-				"import.meta.filename": quote(file),
-				"__dirname":            quote(filepath.ToSlash(filepath.Dir(file))),
-				"__filename":           quote(file),
-			},
-			TsconfigRaw: "{}",
+			if _, err := safeIOSPackagePath(name); err != nil {
+				return api.OnResolveResult{}, err
+			}
+			for _, suffix := range []string{"", ".js", ".mjs", ".cjs", ".json", ".ts", ".tsx", ".jsx", "/index.js", "/index.mjs", "/index.ts"} {
+				key := name + suffix
+				if _, ok := files[key]; ok {
+					return api.OnResolveResult{Path: key, Namespace: "ios-page"}, nil
+				}
+			}
+			return api.OnResolveResult{}, fmt.Errorf("找不到页面模块 %s", name)
 		})
-		if len(result.Errors) > 0 || len(result.Code) == 0 {
-			return "", fmt.Errorf("页面服务脚本格式无效: %s", relative)
-		}
-		modules[relative] = string(result.Code)
-	}
-	if _, ok := modules[entry]; !ok {
+		build.OnLoad(api.OnLoadOptions{Filter: ".*", Namespace: "ios-page"}, func(args api.OnLoadArgs) (api.OnLoadResult, error) {
+			key := args.Path
+			data := files[key]
+			if len(data) > 8<<20 || key == IOSPageScript || key == "package.source.json" {
+				return api.OnLoadResult{}, errors.New("无效的页面模块")
+			}
+			loader := api.LoaderJS
+			switch strings.ToLower(path.Ext(key)) {
+			case ".ts":
+				loader = api.LoaderTS
+			case ".tsx":
+				loader = api.LoaderTSX
+			case ".jsx":
+				loader = api.LoaderJSX
+			case ".json":
+				text := string(data)
+				return api.OnLoadResult{Contents: &text, Loader: api.LoaderJSON}, nil
+			case ".js", ".mjs", ".cjs":
+			default:
+				return api.OnLoadResult{}, errors.New("页面模块类型不支持")
+			}
+			file := "/package/" + key
+			quote := func(value string) string { encoded, _ := json.Marshal(value); return string(encoded) }
+			uri := (&url.URL{Scheme: "file", Path: file}).String()
+			result := api.Transform(string(data), api.TransformOptions{Sourcefile: key, Loader: loader, Target: api.ES2020, Define: map[string]string{
+				"import.meta.url": quote(uri), "import.meta.dir": quote(path.Dir(file)), "import.meta.dirname": quote(path.Dir(file)), "import.meta.filename": quote(file), "__dirname": quote(path.Dir(file)), "__filename": quote(file),
+			}, TsconfigRaw: "{}"})
+			if len(result.Errors) > 0 {
+				return api.OnLoadResult{Errors: result.Errors}, nil
+			}
+			text := string(result.Code)
+			return api.OnLoadResult{Contents: &text, Loader: api.LoaderJS}, nil
+		})
+	}}
+	result := api.Build(api.BuildOptions{EntryPoints: []string{entry}, Bundle: true, Write: false, Plugins: []api.Plugin{bundle}, Format: api.FormatCommonJS, Target: api.ES2020, Platform: api.PlatformNeutral, TsconfigRaw: "{}", LogLevel: api.LogLevelSilent})
+	if len(result.Errors) > 0 || len(result.OutputFiles) != 1 || len(result.OutputFiles[0].Contents) == 0 || len(result.OutputFiles[0].Contents) > 12<<20 {
 		return "", errors.New("页面服务脚本格式无效")
 	}
-	keys := make([]string, 0, len(modules))
-	for key := range modules {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	var out strings.Builder
-	out.WriteString("(function(root,rootRequire){const factories={")
-	for _, key := range keys {
-		quoted, _ := json.Marshal(key)
-		out.Write(quoted)
-		out.WriteString(":function(module,exports,require){")
-		out.WriteString(modules[key])
-		out.WriteString("},")
-	}
-	entryJSON, _ := json.Marshal(entry)
-	out.WriteString("};const cache=new Map();const normalize=p=>{const a=[];for(const x of p.split('/')){if(!x||x==='.')continue;if(x==='..')a.pop();else a.push(x)}return a.join('/')};const resolve=(parent,id)=>{if(!id.startsWith('.'))return id;const base=parent.slice(0,parent.lastIndexOf('/')+1);const name=normalize(base+id);for(const candidate of [name,name+'.js',name+'.mjs',name+'.cjs',name+'.json',name+'.ts',name+'.tsx',name+'.jsx',name+'/index.js',name+'/index.mjs'])if(factories[candidate])return candidate;throw Error('Missing page module: '+id)};const execute=name=>{if(cache.has(name))return cache.get(name).exports;const factory=factories[name];if(!factory)throw Error('Missing page module: '+name);const module={exports:{}};cache.set(name,module);factory(module,module.exports,id=>id.startsWith('.')?execute(resolve(name,id)):rootRequire(id));return module.exports};root.exports=execute(")
-	out.Write(entryJSON)
-	out.WriteString(");})(module,require);")
-	if out.Len() == 0 || out.Len() > 12<<20 {
-		return "", errors.New("页面服务脚本格式无效")
-	}
-	return out.String(), nil
+	return string(result.OutputFiles[0].Contents), nil
 }
 
 func iosPageHook(spec string) string {

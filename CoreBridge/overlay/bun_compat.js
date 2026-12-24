@@ -1891,7 +1891,6 @@ const mobileFSWriteArgs = (value, offset, length, position) => {
 }
 class FileHandle {
   constructor(fd) { this.fd = fd }
-  get [Symbol.toStringTag]() { return 'FileHandle' }
   _state() { return mobileFSGetHandle(this.fd) }
   async close() {
     if (this.fd === -1) return
