@@ -723,6 +723,7 @@ func (tree *mobileDataTree) mkdir(name string, recursive bool) error {
 		} else if err := tree.root.Mkdir(missing[i], 0700); err != nil {
 			return err
 		}
+		tree.entries[missing[i]] = mobileDataEntry{Directory: true}
 	}
 	return nil
 }
