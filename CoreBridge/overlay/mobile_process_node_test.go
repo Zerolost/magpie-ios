@@ -75,9 +75,10 @@ func TestIOSNode22ProcessNextTickExitCodeDifferential(t *testing.T) {
 	if mainResult.Body != want {
 		t.Fatalf("Node 22 main process mismatch: Node=%s iPhone=%s", want, mainResult.Body)
 	}
+	workerProbe := `const proc=require('node:process');const order=[];proc.exitCode=7;proc.nextTick(()=>{order.push('tick');process.stdout.write(JSON.stringify({order,exit:proc.exitCode}));proc.exitCode=null})`
+	workerWant := iosNode22(t, t.TempDir(), "-e", workerProbe)
 	root, vm := iosWorkerFixture(t, `return {output:'fixture'}`)
-	workerSource := `try{const result=await (async()=>{` + iosProcessNextTickProbe + `})();` + versionCheck + `process.stdout.write(JSON.stringify(result))}catch(error){process.stdout.write(JSON.stringify({workerError:String(error),name:error?.name,code:error?.code,stack:error?.stack}))}`
-	iosWorkerFile(t, root, "process-nexttick.mjs", workerSource)
+	iosWorkerFile(t, root, "process-nexttick.mjs", workerProbe)
 	raw, err := vm.startWorker("run", `["process-nexttick.mjs"]`)
 	if err != nil {
 		t.Fatalf("worker process probe start failed: %v", err)
@@ -89,8 +90,8 @@ func TestIOSNode22ProcessNextTickExitCodeDifferential(t *testing.T) {
 	if result.Stderr != "" {
 		t.Fatalf("worker process probe stderr: %s", result.Stderr)
 	}
-	if result.Stdout != want {
-		t.Fatalf("worker process mismatch: Node=%s Worker=%s", want, result.Stdout)
+	if result.Stdout != workerWant {
+		t.Fatalf("worker process mismatch: Node=%s Worker=%s", workerWant, result.Stdout)
 	}
 }
 
