@@ -192,8 +192,11 @@ jobs:
             build/acceptance/performance
             build/full/tests/bench-mobile.json
             build/full/tests/bench-mobile.log
-            else/shared-backend-perf/runs/ci-catalog-sources-*
+            else/shared-backend-perf/runs/ci-catalog-sources-*/prepared.json
+            else/shared-backend-perf/runs/ci-catalog-sources-*/*.log
             else/shared-backend-perf/runs/ci-catalog-production-*
+            !else/shared-backend-perf/runs/ci-catalog-production-*/go-cache/**
+            !else/shared-backend-perf/runs/ci-catalog-production-*/fixtures/**
           if-no-files-found: ignore
           retention-days: 14
 

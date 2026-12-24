@@ -115,8 +115,11 @@ jobs:
             build/full/tests/bench-mobile.log
             build/full/tests/code-size.json
             build/acceptance/performance
-            else/shared-backend-perf/runs/ci-catalog-sources-*
+            else/shared-backend-perf/runs/ci-catalog-sources-*/prepared.json
+            else/shared-backend-perf/runs/ci-catalog-sources-*/*.log
             else/shared-backend-perf/runs/ci-catalog-production-*
+            !else/shared-backend-perf/runs/ci-catalog-production-*/go-cache/**
+            !else/shared-backend-perf/runs/ci-catalog-production-*/fixtures/**
           if-no-files-found: ignore
           retention-days: 7
       - name: Archive and package unsigned IPA for local signing

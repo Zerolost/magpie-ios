@@ -38,6 +38,17 @@ def check_deployment(archive: zipfile.ZipFile, path: str, info: dict[str, Any]) 
   raise SystemExit(f'Missing iOS 16.0 device target in {path}')
 
 
+def check_core(archive: zipfile.ZipFile, executable: str, revision: str) -> None:
+  marker: bytes = f'ios-{revision[:12]}'.encode()
+  tail: bytes = b''
+  with archive.open(executable) as binary:
+    while block := binary.read(262144):
+      if marker in tail + block:
+        return
+      tail = block[-len(marker):]
+  raise SystemExit('Missing pinned Go Core revision in the application executable')
+
+
 def main() -> None:
   ipa: Path = Path(sys.argv[1]).resolve()
   mode: str = sys.argv[2]
@@ -74,7 +85,12 @@ def main() -> None:
       raise SystemExit('Missing embedded Magpie Share extension')
     check_deployment(archive, executable, app)
     check_deployment(archive, extension_executable, extension)
-  revision: str = Path('UPSTREAM_SHA').read_text().strip()
+    revision: str = Path('UPSTREAM_SHA').read_text().strip()
+    version: str = command('ruby', '-ryaml', '-e', 'puts YAML.load_file("project-full.yml").fetch("settings").fetch("base").fetch("MARKETING_VERSION")')
+    if not version or app.get('CFBundleShortVersionString') != version:
+      raise SystemExit('Application version differs from MagpieFull')
+    check_core(archive, executable, revision)
+    executable_size: int = archive.getinfo(executable).file_size
   source_commit: str = command('git', 'rev-parse', 'HEAD')
   if not all(re.fullmatch(r'[0-9a-f]{40}', value) for value in (revision, source_commit)):
     raise SystemExit('Invalid source revision')
@@ -92,9 +108,13 @@ def main() -> None:
   code_size: dict[str, Any] = json.loads(Path('build/full/tests/code-size.json').read_text())
   if code_size.get('baseline_commit') != '5b37cfe292b230df0303e008bf7016519becfc4f' or code_size.get('candidate_commit') != source_commit:
     raise SystemExit('Code size report uses the wrong comparison range')
-  catalog = json.loads(Path('build/full/tests/bench-catalog.json').read_text())
-  if catalog['base'] != code_size['baseline_commit'] or catalog['head'] != source_commit or len(catalog['cases']) != 5:
-    raise SystemExit('Unexpected package catalog baseline')
+  performance_dir: Path = Path('build/acceptance/performance')
+  performance: dict[str, Any] = json.loads((performance_dir / 'summary.json').read_text())
+  baseline: str = (performance_dir / 'catalog-baseline-source.txt').read_text().strip()
+  if not re.fullmatch(r'[0-9a-f]{40}', baseline) or performance.get('catalog_baseline') != baseline or performance.get('candidate') != source_commit or performance.get('upstream') != revision:
+    raise SystemExit('Unexpected performance baseline or candidate')
+  if performance.get('catalog_gate') != 'passed' or performance.get('catalog_cases') != 4 or performance.get('parity') is not True or performance.get('sample_contract', {}).get('catalog_samples_per_side') != 200:
+    raise SystemExit('Production catalog gate did not pass')
   sha: str = hashlib.sha256(ipa.read_bytes()).hexdigest()
   manifest: dict[str, Any] = {
     'schema': 1,
@@ -112,6 +132,10 @@ def main() -> None:
     'directly_installable': False,
     'local_certificate_signing_required': True,
     'verification': {'native_simulator': native_counts, 'local_middleware_host': plugin_summary, 'algorithm_benchmark': benchmark, 'code_size': code_size, 'signed_device': False, 'remote_plugin_execution': 'not validated'},
+    'project': 'MagpieFull',
+    'ipa_bytes': ipa.stat().st_size,
+    'executable_bytes': executable_size,
+    'performance': performance,
     'sha256': sha,
     'xcode': command('xcodebuild', '-version'),
     'go': command('go', 'version'),

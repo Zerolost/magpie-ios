@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from catalog_perf_common import PERF_DIR, ROOT, WORKLOADS, caller_contract_text, git_text, paths_sha256, resolve_revision, tree_sha256, validate_workloads
+from catalog_perf_common import PERF_DIR, ROOT, WORKLOADS, caller_contract, caller_contract_text, git_text, paths_sha256, resolve_revision, tree_sha256, validate_workloads
 
 SOURCE_INPUTS = ["CoreBridge", "UPSTREAM_SHA"]
 CALLER_FILES = ("mobile_host.go", "mobile_catalog.go", "mobile_provider.go")
@@ -97,7 +97,7 @@ def write_json(path: Path, value: Any) -> None:
 
 
 def run_prepare(stage: Path, upstream: Path, log_path: Path, side: str) -> None:
-  command = [sys.executable, "CoreBridge/prepare.py", "--source", str(upstream)]
+  command = [sys.executable, "-B", "CoreBridge/prepare.py", "--source", str(upstream)]
   process = subprocess.run(command, cwd=stage, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
   log_path.write_text(process.stdout)
   if process.returncode != 0:
@@ -112,12 +112,17 @@ def run_prepare(stage: Path, upstream: Path, log_path: Path, side: str) -> None:
       raise ValueError(f"blocked: generated source does not contain staged caller {filename}")
     original_bytes = original.read_bytes()
     generated_bytes = generated.read_bytes()
+    expected: bytes = original_bytes
     if side == "baseline" and filename == "mobile_host.go":
-      wrapper = b"\nconst mobileWrapper = "
-      matches = generated_bytes.startswith(original_bytes) and wrapper in generated_bytes[len(original_bytes):]
-    else:
-      matches = generated_bytes == original_bytes
-    if not matches:
+      wrapper: str = json.dumps(original.with_name('bun_compat.js').read_text(), ensure_ascii=False)
+      expected += ('\nconst mobileWrapper = ' + wrapper + '\n').encode()
+    if filename == "mobile_provider.go":
+      marker: bytes = b'if _, only := Middleware(spec); only {'
+      guard: bytes = b'if w, only := Window(spec); w != nil && (only || w.Page != nil && w.Page.Service != nil) { return "", false }\n\t'
+      if original_bytes.count(marker) != 1:
+        raise ValueError(f"unexpected {side} provider guard")
+      expected = original_bytes.replace(marker, guard + marker)
+    if generated_bytes != expected:
       raise ValueError(f"blocked: generated source does not match staged caller input {filename} for {side}")
 
 

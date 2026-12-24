@@ -42,15 +42,23 @@ final class NativeUpdatePromptTests: XCTestCase {
     XCTAssertTrue(app.navigationBars["版本更新"].waitForExistence(timeout: 8))
   }
 
+  private func scrollToPromptButton(_ button: XCUIElement, in app: XCUIApplication) {
+    for _ in 0..<5 {
+      if button.exists && button.isHittable { return }
+      app.swipeUp()
+    }
+  }
+
   func testRootAutomaticallyDiscoversOfflineReleaseAndReachesRealDetails() {
     let app: XCUIApplication = launchFixture("root")
     defer { app.terminate() }
     waitForPrompt(app)
-    let download: XCUIElement = app.buttons["magpie.updates.lcsign"].firstMatch
-    for _ in 0..<5 where !download.isHittable { app.swipeUp() }
-    XCTAssertTrue(download.isHittable)
-    XCTAssertTrue(app.buttons["magpie.updates.ignoreOnce"].exists)
-    XCTAssertTrue(app.buttons["magpie.updates.ignoreFuture"].exists)
+    for identifier in ["magpie.updates.lcsign", "magpie.updates.ignoreOnce", "magpie.updates.ignoreFuture"] {
+      let button: XCUIElement = app.buttons[identifier].firstMatch
+      scrollToPromptButton(button, in: app)
+      XCTAssertTrue(button.exists, identifier)
+      XCTAssertTrue(button.isHittable, identifier)
+    }
   }
 
   func testForegroundAutomaticallyDiscoversAfterAttemptAndSuccessCooldownsExpire() {
@@ -95,7 +103,7 @@ final class NativeUpdatePromptTests: XCTestCase {
     let app: XCUIApplication = launchFixture("root", suite: suite)
     waitForPrompt(app)
     let ignore: XCUIElement = app.buttons["magpie.updates.ignoreOnce"].firstMatch
-    for _ in 0..<5 where !ignore.isHittable { app.swipeUp() }
+    scrollToPromptButton(ignore, in: app)
     XCTAssertTrue(ignore.isHittable)
     ignore.tap()
     XCTAssertTrue(app.navigationBars["发现新版本"].waitForNonExistence(timeout: 10))
@@ -111,7 +119,7 @@ final class NativeUpdatePromptTests: XCTestCase {
     let app: XCUIApplication = launchFixture("root", suite: suite)
     waitForPrompt(app)
     let ignore: XCUIElement = app.buttons["magpie.updates.ignoreFuture"].firstMatch
-    for _ in 0..<5 where !ignore.isHittable { app.swipeUp() }
+    scrollToPromptButton(ignore, in: app)
     XCTAssertTrue(ignore.isHittable)
     ignore.tap()
     XCTAssertTrue(app.navigationBars["发现新版本"].waitForNonExistence(timeout: 10))

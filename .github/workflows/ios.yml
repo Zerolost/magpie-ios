@@ -1,9 +1,9 @@
-name: iOS Package
+name: iOS Prototype Package (without Go Core)
 
 on:
   push:
-    branches:
-      - "**"
+    branches-ignore:
+      - port/upstream-ios-20261212
   pull_request:
   workflow_dispatch:
     inputs:
