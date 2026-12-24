@@ -1658,6 +1658,52 @@ const mobileFSStat = value => {
   const info = JSON.parse(mobileFSCheck(f.resource ? mobileIO('packageStat', f.resource) : mobileIO('dataStat', f.dataRel)))
   return {isFile:()=>!!info.file,isDirectory:()=>!!info.directory,isSymbolicLink:()=>false,size:Number(info.size||0),mode:(info.directory?0o40000:0o100000)|(info.mode??(info.directory?0o700:0o600)),mtimeMs:Number(info.mtimeMs||0),mtime:new Date(Number(info.mtimeMs||0))}
 }
+const mobileFSCpError = (code, message = 'Plugin filesystem: ' + code) => Object.assign(new Error(message), {code})
+const mobileFSCpSync = (source, destination, rawOptions) => {
+  if (rawOptions !== undefined && (!rawOptions || typeof rawOptions !== 'object' || Array.isArray(rawOptions))) {
+    throw mobileFSCpError('ERR_INVALID_ARG_TYPE', 'The "options" argument must be of type object.')
+  }
+  const options = rawOptions || {}
+  if (options.preserveTimestamps === true || options.dereference === true || options.verbatimSymlinks === true || options.filter !== undefined) {
+    throw mobileFSCpError('ERR_FS_CP_UNSUPPORTED_OPTION', 'Plugin filesystem: cpSync does not support timestamps, symlink handling, or filters')
+  }
+  if (options.mode !== undefined && (!Number.isInteger(options.mode) || options.mode < 0 || options.mode > 7)) {
+    const error = new RangeError('The value of "mode" is out of range. It must be >= 0 && <= 7.')
+    error.code = 'ERR_OUT_OF_RANGE'
+    throw error
+  }
+  const recursive = !!options.recursive
+  const force = options.force === undefined ? true : !!options.force
+  const errorOnExist = !!options.errorOnExist
+  const sourcePath = mobileFSPath(source)
+  const destinationPath = mobileFSPath(destination)
+  if (sourcePath.dataRel === undefined || destinationPath.dataRel === undefined || sourcePath.dataRel === '.' || destinationPath.dataRel === '.') throw mobilePathError('EROFS')
+  const sourceStat = mobileFSStat(source)
+  let destinationStat
+  try { destinationStat = mobileFSStat(destination) } catch (error) { if (error.code !== 'ENOENT') throw error }
+  if (sourcePath.path === destinationPath.path || sourceStat.isDirectory() && destinationPath.path.startsWith(sourcePath.path + '/')) {
+    throw mobileFSCpError('ERR_FS_CP_EINVAL', 'Plugin filesystem: source and destination cannot be the same or nested')
+  }
+  if (sourceStat.isDirectory() && !recursive) throw mobileFSCpError('ERR_FS_EISDIR', 'Plugin filesystem: recursive option not enabled for directory copy')
+  if (sourceStat.isDirectory() && destinationStat && !destinationStat.isDirectory()) {
+    throw mobileFSCpError('ERR_FS_CP_DIR_TO_NON_DIR', 'Plugin filesystem: cannot overwrite a non-directory with a directory')
+  }
+  if (!sourceStat.isDirectory() && destinationStat && destinationStat.isDirectory()) {
+    throw mobileFSCpError('ERR_FS_CP_NON_DIR_TO_DIR', 'Plugin filesystem: cannot overwrite a directory with a non-directory')
+  }
+  if (!sourceStat.isDirectory() && destinationStat && !force && errorOnExist) {
+    throw mobileFSCpError('ERR_FS_CP_EEXIST', 'Plugin filesystem: copy target already exists')
+  }
+  try {
+    mobileFSCheck(mobileIO('dataSync', sourcePath.dataRel, 'cp', destinationPath.dataRel, recursive ? '1' : '0', force ? '1' : '0', errorOnExist ? '1' : '0'))
+  } catch (error) {
+    if (error.code === 'EINVAL') throw mobileFSCpError('ERR_FS_CP_EINVAL', 'Plugin filesystem: invalid copy path')
+    if (error.code === 'EISDIR') throw mobileFSCpError('ERR_FS_CP_NON_DIR_TO_DIR', 'Plugin filesystem: cannot overwrite a directory with a non-directory')
+    if (error.code === 'ENOTDIR' && sourceStat.isDirectory()) throw mobileFSCpError('ERR_FS_CP_DIR_TO_NON_DIR', 'Plugin filesystem: cannot overwrite a non-directory with a directory')
+    if (error.code === 'EEXIST' && !force && errorOnExist) throw mobileFSCpError('ERR_FS_CP_EEXIST', 'Plugin filesystem: copy target already exists')
+    throw error
+  }
+}
 const mobileFSDirents = (list, withFileTypes) => withFileTypes
   ? list.map(e => ({name:e.name, isFile:()=>!!e.file, isDirectory:()=>!!e.dir, isSymbolicLink:()=>false}))
   : list.map(e => e.name)
@@ -2314,6 +2360,7 @@ const mobileFS = Object.freeze({
     const buf = mobileFS.readFileSync(src)
     mobileFS.writeFileSync(dest, buf, mode & mobileFSConstants.COPYFILE_EXCL ? {flag:'wx'} : undefined)
   },
+  cpSync(source,destination,options) { return mobileFSCpSync(source,destination,options) },
   openSync(value, flags = 'r', mode = 0) { return mobileFSOpenSync(value, flags, mode) },
   closeSync(fd) { return mobileFSCloseSync(fd) },
   fstatSync(fd, opts) { return mobileFSStat(mobileFSGetHandle(fd).path) },
@@ -2480,6 +2527,7 @@ const mobileFSPromises = Object.freeze({
   rmdir:async (...args)=>mobileFS.rmdirSync(...args),
   rename:async (...args)=>mobileFS.renameSync(...args),
   copyFile:async (...args)=>mobileFS.copyFileSync(...args),
+  cp:async (...args)=>mobileFSCpSync(...args),
   open:async(value, flags = 'r', mode = 0) => new FileHandle(mobileFSOpenSync(value, flags, mode)),
 })
 const mobileProcessReceived = value => {

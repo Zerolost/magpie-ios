@@ -110,12 +110,28 @@ func mobileDataRelPath(name string) bool {
 }
 
 func (vm *mobileVM) mobileDataIO(op string, arg func(int) string) (moejs.Value, error) {
+	if op == "dataSync" && arg(2) == "cp" {
+		original := arg
+		op = "dataCp"
+		arg = func(index int) string {
+			if index == 1 {
+				return original(index)
+			}
+			return original(index + 1)
+		}
+	}
 	name := arg(1)
 	if op == "packageReaddir" {
 		return mobileDataResult(vm.mobilePackageReaddir(name))
 	}
-	if vm.worker != nil || !mobileDataRelPath(name) || op == "dataRename" && !mobileDataRelPath(arg(2)) {
+	if vm.worker != nil || !mobileDataRelPath(name) || op == "dataRename" && !mobileDataRelPath(arg(2)) || op == "dataCp" && (!mobileDataRelPath(arg(2)) || name == "." || arg(2) == ".") {
 		return mobileDataResult("", syscall.EACCES)
+	}
+	if op == "dataCp" {
+		valid := func(flag string) bool { return flag == "0" || flag == "1" }
+		if !valid(arg(3)) || !valid(arg(4)) || !valid(arg(5)) {
+			return mobileDataResult("", syscall.EINVAL)
+		}
 	}
 	if op == "dataMkdir" || op == "dataRm" {
 		valid := func(flag string) bool { return flag == "0" || flag == "1" }
@@ -471,9 +487,83 @@ func (tree *mobileDataTree) utimes(name, atimeValue, mtimeValue string) error {
 	return nil
 }
 
+func (tree *mobileDataTree) copy(source, destination string, recursive, force, errorOnExist bool) error {
+	entry, exists := tree.entries[source]
+	if !exists {
+		return syscall.ENOENT
+	}
+	if source == destination || entry.Directory && strings.HasPrefix(destination, source+"/") {
+		return syscall.EINVAL
+	}
+	if entry.Directory && !recursive {
+		return syscall.EISDIR
+	}
+	parent := filepath.Dir(destination)
+	if parent != "." && !tree.entries[parent].Directory {
+		if tree.entries[parent].File {
+			return syscall.ENOTDIR
+		}
+		if err := tree.mkdir(parent, true); err != nil {
+			return err
+		}
+	}
+	return tree.copyEntry(source, destination, recursive, force, errorOnExist)
+}
+
+func (tree *mobileDataTree) copyEntry(source, destination string, recursive, force, errorOnExist bool) error {
+	if !mobileDataRelPath(destination) || destination == "." {
+		return syscall.EACCES
+	}
+	sourceEntry, exists := tree.entries[source]
+	if !exists {
+		return syscall.ENOENT
+	}
+	destinationEntry, destinationExists := tree.entries[destination]
+	if sourceEntry.Directory {
+		if destinationExists && !destinationEntry.Directory {
+			return syscall.ENOTDIR
+		}
+		if !destinationExists {
+			if err := tree.mkdir(destination, false); err != nil {
+				return err
+			}
+		}
+		children := make([]string, 0)
+		for path := range tree.entries {
+			if filepath.Dir(path) == source {
+				children = append(children, path)
+			}
+		}
+		sort.Strings(children)
+		for _, child := range children {
+			if err := tree.copyEntry(child, filepath.Join(destination, filepath.Base(child)), recursive, force, errorOnExist); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if destinationExists && destinationEntry.Directory {
+		return syscall.EISDIR
+	}
+	if destinationExists && !force {
+		if errorOnExist {
+			return syscall.EEXIST
+		}
+		return nil
+	}
+	data, err := tree.read(source)
+	if err != nil {
+		return err
+	}
+	return tree.write(destination, hex.EncodeToString(data), false, false)
+}
+
 func (tree *mobileDataTree) run(op, name string, arg func(int) string) (string, error) {
 	if op == "dataMkdir" {
 		return "", tree.mkdir(name, arg(2) == "1")
+	}
+	if op == "dataCp" {
+		return "", tree.copy(name, arg(2), arg(3) == "1", arg(4) == "1", arg(5) == "1")
 	}
 	entry, exists := tree.entries[name]
 	if name == "." {
