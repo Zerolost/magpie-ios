@@ -122,6 +122,13 @@ def patch_source(root: Path) -> None:
   gofmt = os.environ.get("GOFMT_BINARY", "gofmt")
   subprocess.run([gofmt, "-w", str(jobs), str(memlive)], check=True)
 
+
+def copy_writable(source: str, destination: str) -> str:
+  copied: str = shutil.copy2(source, destination)
+  os.chmod(copied, os.stat(copied, follow_symlinks=False).st_mode | 0o200, follow_symlinks=False)
+  return copied
+
+
 def apply(destination: Path) -> None:
   go = os.environ.get("GO_BINARY", "go")
   download = subprocess.run([go, "mod", "download", "-json", f"{MODULE}@{VERSION}"], cwd=destination, check=True, text=True, stdout=subprocess.PIPE)
@@ -129,7 +136,7 @@ def apply(destination: Path) -> None:
   target = destination.parent / "moejs-priority"
   if target.exists():
     shutil.rmtree(target)
-  shutil.copytree(source, target, ignore=shutil.ignore_patterns(".git"))
+  shutil.copytree(source, target, ignore=shutil.ignore_patterns(".git"), copy_function=copy_writable)
   patch_source(target)
   subprocess.run([go, "mod", "edit", f"-replace={MODULE}=../moejs-priority"], cwd=destination, check=True)
   print(f"Installed priority-job hook for {MODULE}@{VERSION}")
