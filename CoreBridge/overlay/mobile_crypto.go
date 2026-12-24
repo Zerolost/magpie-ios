@@ -276,6 +276,8 @@ func (vm *mobileVM) mobileCryptoIO(op string, arg func(int) string) (moejs.Value
 			return moejs.Undefined(), err
 		}
 		return moejs.String(hex.EncodeToString(data)), nil
+	case "p256Generate", "p256Sign", "p256Verify":
+		return vm.mobileP256CryptoIO(op, arg)
 	}
 	return moejs.Undefined(), errMobile
 }
