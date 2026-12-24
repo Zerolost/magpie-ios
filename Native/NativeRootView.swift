@@ -1,37 +1,43 @@
 import SwiftUI
 
 struct NativeRootView: View {
+  var body: some View {
+    NativeRootContent().magpieMotionScope(initialPage: .home)
+  }
+}
+
+private struct NativeRootContent: View {
   @StateObject private var updates: NativeUpdateCenter = NativeUpdateCenter.forApplication()
   @StateObject private var model = NativeHostModel()
   @Environment(\.scenePhase) private var scenePhase
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
+  @Environment(\.nativeMotion) private var motion
+  @EnvironmentObject private var toolbarMotion: NativeToolbarMotionRegistry
   @AppStorage(NativeInterfacePreferences.appearanceKey) private var appearance: NativeInterfaceAppearance = .system
   @AppStorage(NativeInterfacePreferences.accentKey) private var accentRawValue = NativeAccentChoice.indigo.rawValue
-  @AppStorage(NativeInterfacePreferences.motionKey) private var motion: NativeMotionStyle = .balanced
   @State private var selectedTab = 0
   @State private var showingImport = false
   @State private var showingRemoteLink = false
   @State private var shareItem: NativeShareItem?
   @State private var browserDestination: NativeBrowserDestination?
-  @Namespace private var toolbarNamespace
-  @StateObject private var toolbarMotion = NativeToolbarMotionRegistry()
+
+  private var tabSelection: Binding<Int> {
+    Binding(get: { selectedTab }, set: { tab, transaction in
+      guard tab != selectedTab else { return }
+      motion.perform(in: transaction) {
+        toolbarMotion.activateTab(tab, durationNanoseconds: transaction.disablesAnimations ? 0 : motion.pairingDuration)
+        selectedTab = tab
+      }
+    })
+  }
 
   var body: some View {
     rootTabs
-      .environmentObject(toolbarMotion)
-      .magpieToolbarMotionNamespace(toolbarNamespace)
       .tint(NativeAccentChoice(rawValue: accentRawValue)?.color ?? .indigo)
+      .magpieMotion(value: accentRawValue)
       .background(NativePalette.background.ignoresSafeArea())
       .magpieTabBehavior()
       .overlay { NativeDiagnosticsOverlay() }
       .magpieOnChange(of: selectedTab, initial: true) { _, tab in
-        toolbarMotion.activate(
-          NativeToolbarPage.tab(tab),
-          durationNanoseconds: NativeToolbarMotion.pairingDuration(
-            reduced: reduceMotion,
-            style: motion
-          )
-        )
         let pluginsVisible: Bool = tab == 3
         if model.pluginScreenIsVisible != pluginsVisible { model.pluginScreenIsVisible = pluginsVisible }
         model.home.setVisible(tab == 0)
@@ -40,7 +46,7 @@ struct NativeRootView: View {
       .magpieOnChange(of: model.pluginImportRevision) { _, _ in
         guard model.plugins.shouldShowImportedPlugin else { return }
         model.plugins.openLocalView("plugins")
-        selectedTab = 3
+        tabSelection.wrappedValue = 3
       }
       .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
         if selectedTab != 3 { model.plugins.evict() }
@@ -48,7 +54,7 @@ struct NativeRootView: View {
       }
       .modifier(NativeRootLifecycleModifier(model: model))
       .modifier(NativeRootPresentationStateModifier(model: model, showingImport: $showingImport, showingRemoteLink: $showingRemoteLink, shareItem: $shareItem))
-      .modifier(NativeRootSheetsModifier(model: model, selectedTab: $selectedTab, showingImport: $showingImport, showingRemoteLink: $showingRemoteLink, shareItem: $shareItem, browserDestination: $browserDestination))
+      .modifier(NativeRootSheetsModifier(model: model, selectedTab: tabSelection, showingImport: $showingImport, showingRemoteLink: $showingRemoteLink, shareItem: $shareItem, browserDestination: $browserDestination))
       .modifier(NativeRootAlertsModifier(model: model, browserDestination: $browserDestination))
       .magpieOnChange(of: scenePhase, initial: true) { _, phase in
         #if DEBUG && targetEnvironment(simulator)
@@ -70,7 +76,7 @@ struct NativeRootView: View {
   }
 
   private var rootTabs: some View {
-    TabView(selection: $selectedTab) {
+    TabView(selection: tabSelection) {
       magpieTab
       NativePluginsScreen(model: model, session: model.plugins)
         .magpieTabSurface()
@@ -87,7 +93,7 @@ struct NativeRootView: View {
       session: model.home,
       pageControls: model.home.controls,
       requestedView: "providers",
-      onOpenPlugins: { selectedTab = 3 }
+      onOpenPlugins: { tabSelection.wrappedValue = 3 }
     )
       .magpieTabSurface()
       .tabItem { Label("Magpie", systemImage: "bird") }
@@ -98,7 +104,7 @@ struct NativeRootView: View {
   private var connectionsTab: some View {
     NativeConnectionsScreen(model: model) { connection in
       model.openRemote(connection)
-      selectedTab = 0
+      tabSelection.wrappedValue = 0
     }
     .magpieTabSurface()
     .tabItem { Label("连接", systemImage: "network") }
@@ -108,7 +114,7 @@ struct NativeRootView: View {
 
   private var settingsTab: some View {
     NativeSettingsScreen(model: model, updates: updates, onOpenSync: {
-      if model.home.openLocalSync() { selectedTab = 0 }
+      if model.home.openLocalSync() { tabSelection.wrappedValue = 0 }
     }) { url in
       shareItem = NativeShareItem(url: url)
     }
@@ -142,12 +148,15 @@ struct NativeRemoteSignInConfirmation: View {
       .magpiePage()
       .navigationTitle("连接到 Magpie？")
       .navigationBarTitleDisplayMode(.inline)
+      .magpieToolbarTitle("连接到 Magpie？", page: .sheet)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("取消", action: onCancel)
+            .magpieToolbarEntrance(pair: .leadingCancel, page: .sheet)
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("连接", action: onConfirm)
+            .magpieToolbarEntrance(pair: .trailingConfirm, page: .sheet)
         }
       }
     }
@@ -200,12 +209,15 @@ struct NativeImportConfirmation: View {
       .magpiePage()
       .navigationTitle("检查导入链接")
       .navigationBarTitleDisplayMode(.inline)
+      .magpieToolbarTitle("检查导入链接", page: .sheet)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("取消", action: onCancel)
+            .magpieToolbarEntrance(pair: .leadingCancel, page: .sheet)
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("确认") { onConfirm() }
+            .magpieToolbarEntrance(pair: .trailingConfirm, page: .sheet)
             .disabled(preview.rejection != nil)
         }
       }

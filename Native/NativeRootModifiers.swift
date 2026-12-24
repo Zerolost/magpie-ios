@@ -54,7 +54,7 @@ struct NativeIncomingPluginModifier: ViewModifier {
   let inPluginsScreen: Bool
 
   func body(content: Content) -> some View {
-    content.sheet(item: Binding<NativeIncomingPlugin?>(get: {
+    content.magpieSheet(item: Binding<NativeIncomingPlugin?>(get: {
       model.pluginScreenIsVisible == inPluginsScreen ? model.pendingIncomingPlugin : nil
     }, set: { value in
       if value == nil { model.deferIncomingPlugin() }
@@ -80,9 +80,11 @@ struct NativeIncomingPluginModifier: ViewModifier {
         .magpiePage()
         .navigationTitle("导入插件？")
         .navigationBarTitleDisplayMode(.inline)
+        .magpieToolbarTitle("导入插件？", page: .sheet)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button("取消") { model.deferIncomingPlugin() }
+              .magpieToolbarEntrance(pair: .leadingCancel, page: .sheet)
           }
         }
       }
@@ -104,24 +106,24 @@ struct NativeRootSheetsModifier: ViewModifier {
   func body(content: Content) -> some View {
     content
       .modifier(NativeIncomingPluginModifier(model: model, inPluginsScreen: false))
-      .sheet(isPresented: $showingImport, onDismiss: {
+      .magpieSheet(isPresented: $showingImport, onDismiss: {
         model.cancelImport()
         model.incomingSheetDidDismiss()
       }) {
         importSheet
       }
-      .sheet(isPresented: $showingRemoteLink, onDismiss: {
+      .magpieSheet(isPresented: $showingRemoteLink, onDismiss: {
         model.cancelRemoteSignInLink()
         model.incomingSheetDidDismiss()
       }) {
         remoteLinkSheet
       }
-      .sheet(item: $shareItem) { item in
+      .magpieSheet(item: $shareItem) { item in
         NativeActivitySheet(items: [item.url])
           .magpieSheet()
           .presentationDetents([.medium, .large])
       }
-      .sheet(item: $browserDestination) { item in
+      .magpieSheet(item: $browserDestination) { item in
         NativeBrowserScreen(url: item.url)
           .ignoresSafeArea()
       }

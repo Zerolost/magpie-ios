@@ -37,8 +37,110 @@ final class NativeRuntimeLog: ObservableObject {
     var title: String {
       switch self {
       case .upstreamTransport: return "上游传输"
-      case .pluginLoader: return "插件 loader"
-      case .gatewayNotAPIReply: return "NotAnAPIReply"
+      case .pluginLoader: return "插件加载器"
+      case .gatewayNotAPIReply: return "网关判定"
+      }
+    }
+  }
+
+  enum Method: String, Codable {
+    case vPost = "POST"
+    case vGet = "GET"
+    case vPut = "PUT"
+    case vPatch = "PATCH"
+    case vDelete = "DELETE"
+    case vHead = "HEAD"
+    case vOptions = "OPTIONS"
+    case vOther = "OTHER"
+
+    var title: String {
+      switch self {
+      case .vPost: return "POST"
+      case .vGet: return "GET"
+      case .vPut: return "PUT"
+      case .vPatch: return "PATCH"
+      case .vDelete: return "DELETE"
+      case .vHead: return "HEAD"
+      case .vOptions: return "OPTIONS"
+      case .vOther: return "OTHER"
+      }
+    }
+  }
+
+  enum Endpoint: String, Codable {
+    case vChatCompletions = "chat_completions"
+    case vResponses = "responses"
+    case vMessages = "messages"
+    case vModels = "models"
+    case vOther = "other"
+
+    var title: String {
+      switch self {
+      case .vChatCompletions: return "Chat Completions"
+      case .vResponses: return "Responses"
+      case .vMessages: return "Messages"
+      case .vModels: return "模型列表"
+      case .vOther: return "其他接口"
+      }
+    }
+  }
+
+  enum FailurePoint: String, Codable {
+    case vLoaderInit = "loader_init"
+    case vLoaderCall = "loader_call"
+    case vLoaderResponse = "loader_response"
+    case vRequestBuild = "request_build"
+    case vTransport = "transport"
+    case vResponseRead = "response_read"
+    case vDecode = "decode"
+    case vTimeout = "timeout"
+    case vCancelled = "cancelled"
+    case vLimit = "limit"
+    case vAuth = "auth"
+    case vUrl = "url"
+    case vProxy = "proxy"
+    case vProvider = "provider"
+    case vDns = "dns"
+    case vTls = "tls"
+    case vConnect = "connect"
+    case vRequestWrite = "request_write"
+    case vResponseHeaders = "response_headers"
+    case vResponseDecode = "response_decode"
+    case vBridge = "bridge"
+    case vLoaderMissing = "loader_missing"
+    case vLoaderException = "loader_exception"
+    case vInvalidResponse = "invalid_response"
+    case vEmptyResponse = "empty_response"
+    case vOther = "other"
+
+    var title: String {
+      switch self {
+      case .vLoaderInit: return "初始化插件"
+      case .vLoaderCall: return "执行插件请求"
+      case .vLoaderResponse: return "读取插件返回值"
+      case .vRequestBuild: return "构造请求"
+      case .vTransport: return "上游传输"
+      case .vResponseRead: return "读取响应正文"
+      case .vDecode: return "解析响应"
+      case .vTimeout: return "等待超时"
+      case .vCancelled: return "请求取消"
+      case .vLimit: return "超过大小限制"
+      case .vAuth: return "账户校验"
+      case .vUrl: return "请求地址校验"
+      case .vProxy: return "代理选择"
+      case .vProvider: return "查找服务商"
+      case .vDns: return "域名解析"
+      case .vTls: return "TLS 握手"
+      case .vConnect: return "建立连接"
+      case .vRequestWrite: return "写入请求正文"
+      case .vResponseHeaders: return "接收响应头"
+      case .vResponseDecode: return "解码响应"
+      case .vBridge: return "插件桥接"
+      case .vLoaderMissing: return "插件缺少请求实现"
+      case .vLoaderException: return "插件执行异常"
+      case .vInvalidResponse: return "响应结构无效"
+      case .vEmptyResponse: return "响应正文为空"
+      case .vOther: return "未分类"
       }
     }
   }
@@ -64,6 +166,8 @@ final class NativeRuntimeLog: ObservableObject {
     case htmlResponse = "html_response"
     case invalidJSON = "invalid_json"
     case compressedStream = "compressed_stream"
+    case loaderFailure = "loader_failure"
+    case requestFailure = "request_failure"
 
     var title: String {
       switch self {
@@ -78,6 +182,8 @@ final class NativeRuntimeLog: ObservableObject {
       case .dnsFailure: return "DNS 失败"
       case .tlsFailure: return "TLS 失败"
       case .networkFailure: return "网络失败"
+      case .loaderFailure: return "插件请求失败"
+      case .requestFailure: return "请求准备失败"
       case .invalidResponse: return "响应无效"
       case .storageFailure: return "本地存储失败"
       case .responseFailure: return "响应传输失败"
@@ -96,7 +202,7 @@ final class NativeRuntimeLog: ObservableObject {
         return .info
       case .cancelled, .emptyRejected, .writeRejected, .rejected:
         return .warning
-      case .failed, .httpStatus, .emptyResponse, .timeout, .dnsFailure, .tlsFailure, .networkFailure,
+      case .loaderFailure, .requestFailure, .failed, .httpStatus, .emptyResponse, .timeout, .dnsFailure, .tlsFailure, .networkFailure,
            .invalidResponse, .storageFailure, .responseFailure, .htmlResponse, .invalidJSON:
         return .error
       case .compressedStream:
@@ -117,13 +223,33 @@ final class NativeRuntimeLog: ObservableObject {
     let attempt: Int?
     let requestBytes: Int64?
     let responseBytes: Int64?
+    let traceID: UInt64?
+    let method: Method?
+    let endpoint: Endpoint?
+    let failurePoint: FailurePoint?
+    let durationUS: Int64?
+    let sentBytes: Int64?
+
+    var durationText: String? {
+      if let durationUS, durationUS < 1000 { return "\(durationUS) µs" }
+      if let durationUS { return String(format: "%.3f ms", Double(durationUS) / 1000) }
+      if let durationMS { return "\(durationMS) ms" }
+      return nil
+    }
+
+    var requestLabel: String {
+      [traceID.map { "#\($0)" }, method?.title, endpoint?.title].compactMap { $0 }.joined(separator: " · ")
+    }
 
     var message: String {
       var parts = [stage.title]
       if let source { parts.append(source.title) }
+      if !requestLabel.isEmpty { parts.append(requestLabel) }
       parts.append(outcome.title)
+      if let failurePoint { parts.append(failurePoint.title) }
+      if let sentBytes { parts.append("传输读取 \(sentBytes) B") }
       if let status { parts.append("HTTP \(status)") }
-      if let durationMS { parts.append("\(durationMS) ms") }
+      if let durationText { parts.append(durationText) }
       if let attempt { parts.append("第\(attempt)次") }
       if let requestBytes { parts.append("请求 \(requestBytes) B") }
       if let responseBytes { parts.append("响应 \(responseBytes) B") }
@@ -138,6 +264,11 @@ final class NativeRuntimeLog: ObservableObject {
       if let attempt { parts.append("第\(attempt)次"); parts.append(String(attempt)) }
       if let requestBytes { parts.append("请求 \(requestBytes) B"); parts.append(String(requestBytes)) }
       if let responseBytes { parts.append("响应 \(responseBytes) B"); parts.append(String(responseBytes)) }
+      parts.append(requestLabel)
+      if let endpoint { parts.append(endpoint.rawValue) }
+      if let failurePoint { parts.append(failurePoint.title); parts.append(failurePoint.rawValue) }
+      if let sentBytes { parts.append(String(sentBytes)) }
+      if let durationText { parts.append(durationText) }
       return parts.joined(separator: " ")
     }
 
@@ -170,9 +301,21 @@ final class NativeRuntimeLog: ObservableObject {
     let attempt: Int?
     let requestBytes: Int64?
     let responseBytes: Int64?
+    let traceID: UInt64?
+    let method: Method?
+    let endpoint: Endpoint?
+    let failurePoint: FailurePoint?
+    let durationUS: Int64?
+    let sentBytes: Int64?
 
     enum CodingKeys: String, CodingKey {
       case time, stage, source, outcome, status
+      case traceID = "trace_id"
+      case method
+      case endpoint
+      case failurePoint = "failure_point"
+      case durationUS = "duration_us"
+      case sentBytes = "sent_bytes"
       case durationMS = "duration_ms"
       case attempt, requestBytes = "request_bytes", responseBytes = "response_bytes"
     }
@@ -187,7 +330,7 @@ final class NativeRuntimeLog: ObservableObject {
   private(set) var isEnabled = false
   @Published private(set) var revision: UInt64 = 0
 
-  init(capacity: Int = 300) {
+  init(capacity: Int = 3000) {
     self.capacity = max(1, capacity)
     slots = Array(repeating: nil, count: max(1, capacity))
   }
@@ -209,7 +352,7 @@ final class NativeRuntimeLog: ObservableObject {
 
   func record(stage: Stage, outcome: Outcome, status: Int? = nil, durationMS: Int64? = nil, attempt: Int? = nil, requestBytes: Int64? = nil, responseBytes: Int64? = nil) {
     guard isEnabled else { return }
-    append(Event(id: UUID(), time: Date(), level: outcome.level, stage: stage, source: nil, outcome: outcome, status: status, durationMS: durationMS, attempt: attempt, requestBytes: requestBytes, responseBytes: responseBytes))
+    append(Event(id: UUID(), time: Date(), level: outcome.level, stage: stage, source: nil, outcome: outcome, status: status, durationMS: durationMS, attempt: attempt, requestBytes: requestBytes, responseBytes: responseBytes, traceID: nil, method: nil, endpoint: nil, failurePoint: nil, durationUS: nil, sentBytes: nil))
     revision &+= 1
   }
 
@@ -222,17 +365,21 @@ final class NativeRuntimeLog: ObservableObject {
   func ingestCoreEvents(_ data: Data) {
     guard isEnabled, let decoded = try? JSONDecoder().decode([CoreEvent].self, from: data) else { return }
     for event in decoded {
-      append(Event(id: UUID(), time: Date(timeIntervalSince1970: Double(event.time) / 1000), level: event.outcome.level, stage: event.stage, source: event.source, outcome: event.outcome, status: event.status, durationMS: event.durationMS, attempt: event.attempt, requestBytes: event.requestBytes, responseBytes: event.responseBytes))
+      append(Event(id: UUID(), time: Date(timeIntervalSince1970: Double(event.time) / 1000), level: event.outcome.level, stage: event.stage, source: event.source, outcome: event.outcome, status: event.status, durationMS: event.durationMS, attempt: event.attempt, requestBytes: event.requestBytes, responseBytes: event.responseBytes, traceID: event.traceID, method: event.method, endpoint: event.endpoint, failurePoint: event.failurePoint, durationUS: event.durationUS, sentBytes: event.sentBytes))
     }
     if !decoded.isEmpty { revision &+= 1 }
   }
 
   func filteredEvents(_ source: [Event], query: String, level: Level? = nil, stage: Stage? = nil) -> [Event] {
     let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+    if terms.isEmpty && level == nil && stage == nil { return source }
     return source.filter { event in
       (level == nil || event.level == level) &&
         (stage == nil || event.stage == stage) &&
-        terms.allSatisfy { event.searchableText.localizedCaseInsensitiveContains($0) }
+        terms.allSatisfy { term in
+          if term.hasPrefix("#") { return event.traceID.map { "#\($0)" == term } ?? false }
+          return event.searchableText.localizedCaseInsensitiveContains(term)
+        }
     }
   }
 
@@ -251,6 +398,7 @@ final class NativeRuntimeLog: ObservableObject {
 
   func export(events selectedEvents: [Event]) -> String {
     let formatter: ISO8601DateFormatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     let rows = selectedEvents.map { event in
       var row: [String: Any] = [
         "time": formatter.string(from: event.time), "level": event.level.rawValue,
@@ -261,6 +409,12 @@ final class NativeRuntimeLog: ObservableObject {
       if let attempt = event.attempt { row["attempt"] = attempt }
       if let requestBytes = event.requestBytes { row["request_bytes"] = requestBytes }
       if let responseBytes = event.responseBytes { row["response_bytes"] = responseBytes }
+      if let value = event.traceID { row["trace_id"] = value }
+      if let value = event.method { row["method"] = value.rawValue }
+      if let value = event.endpoint { row["endpoint"] = value.rawValue }
+      if let value = event.failurePoint { row["failure_point"] = value.rawValue }
+      if let value = event.durationUS { row["duration_us"] = value }
+      if let value = event.sentBytes { row["sent_bytes"] = value }
       return row
     }
     guard let data = try? JSONSerialization.data(withJSONObject: rows, options: [.prettyPrinted, .sortedKeys]),

@@ -20,22 +20,21 @@ struct NativeRuntimeLogView: View {
     frozenEvents == nil ? log.overwrittenEventCount : frozenOverwriteCount
   }
 
-  private var matchingEvents: [NativeRuntimeLog.Event] {
-    log.filteredEvents(sourceEvents, query: searchText, level: selectedLevel, stage: selectedStage)
-  }
-
-  private var newestFirstEvents: [NativeRuntimeLog.Event] {
-    Array(matchingEvents.reversed())
-  }
+  @State private var sharedText: RuntimeLogShare?
 
   var body: some View {
-    List {
+    let snapshot: [NativeRuntimeLog.Event] = sourceEvents
+    let matches: [NativeRuntimeLog.Event] = log.filteredEvents(snapshot, query: searchText, level: selectedLevel, stage: selectedStage)
+    let newest: [NativeRuntimeLog.Event] = Array(matches.reversed())
+    return List {
       Section {
         HStack(spacing: 12) {
           Label(frozenEvents == nil ? "实时记录" : "显示已暂停", systemImage: frozenEvents == nil ? "dot.radiowaves.left.and.right" : "pause.circle")
             .font(.subheadline.weight(.medium))
+            .contentTransition(.opacity)
+            .magpieMotion(value: frozenEvents == nil)
           Spacer()
-          Text("\(matchingEvents.count) / \(sourceEvents.count) 条")
+          Text("\(matches.count) / \(snapshot.count) 条")
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
         }
@@ -50,7 +49,7 @@ struct NativeRuntimeLogView: View {
         } label: {
           Label(frozenEvents == nil ? "暂停列表更新" : "恢复实时更新", systemImage: frozenEvents == nil ? "pause.fill" : "arrow.clockwise")
         }
-        .disabled(sourceEvents.isEmpty && frozenEvents == nil)
+        .disabled(snapshot.isEmpty && frozenEvents == nil)
         .accessibilityIdentifier("magpie.diagnostics.log.pause")
         HStack(spacing: 10) {
           levelFilter
@@ -58,7 +57,7 @@ struct NativeRuntimeLogView: View {
         }
         .buttonStyle(.borderless)
         .accessibilityIdentifier("magpie.diagnostics.log.filters")
-        LabeledContent("保留记录", value: "\(sourceEvents.count) / \(log.maximumCount)")
+        LabeledContent("保留记录", value: "\(snapshot.count) / \(log.maximumCount)")
           .font(.caption)
           .monospacedDigit()
         if sourceOverwriteCount > 0 {
@@ -70,11 +69,11 @@ struct NativeRuntimeLogView: View {
       } header: {
         Text("日志概览")
       } footer: {
-        Text("列表只暂停显示，诊断采集仍会继续。最多保留最近 \(log.maximumCount) 条；关闭诊断模式会清空记录。")
+        Text("列表只暂停显示，诊断采集仍会继续。最多保留最近 \(log.maximumCount) 条。关闭诊断模式会清空记录。")
       }
 
       Section {
-        if newestFirstEvents.isEmpty {
+        if newest.isEmpty {
           VStack(spacing: 8) {
             Label(searchText.isEmpty && selectedLevel == nil && selectedStage == nil ? "暂无运行事件" : "没有匹配的事件", systemImage: "text.magnifyingglass")
               .font(.subheadline.weight(.medium))
@@ -87,7 +86,7 @@ struct NativeRuntimeLogView: View {
           .padding(.vertical, 20)
           .accessibilityIdentifier("magpie.diagnostics.log.empty")
         } else {
-          ForEach(newestFirstEvents) { event in
+          ForEach(newest) { event in
             Button {
               selectedEvent = event
             } label: {
@@ -111,17 +110,19 @@ struct NativeRuntimeLogView: View {
       }
     }
     .listStyle(.insetGrouped)
+    .magpiePage()
     .navigationTitle("运行日志")
+    .magpieToolbarTitle("运行日志", page: .runtimeLog)
     .navigationBarTitleDisplayMode(.inline)
-    .searchable(text: $searchText, prompt: "搜索阶段、结果或 HTTP 状态")
+    .searchable(text: $searchText, prompt: "搜索请求编号、阶段或 HTTP 状态")
     .toolbar {
       ToolbarItemGroup(placement: .navigationBarTrailing) {
         Menu {
-          ShareLink(item: log.export(events: sourceEvents)) {
+          Button { sharedText = RuntimeLogShare(text: log.export(events: snapshot)) } label: {
             Label("导出全部保留记录", systemImage: "square.and.arrow.up")
           }
           .accessibilityIdentifier("magpie.diagnostics.log.export")
-          ShareLink(item: log.export(events: matchingEvents)) {
+          Button { sharedText = RuntimeLogShare(text: log.export(events: matches)) } label: {
             Label("导出当前筛选结果", systemImage: "line.3.horizontal.decrease.circle")
           }
           .accessibilityIdentifier("magpie.diagnostics.log.export.filtered")
@@ -130,6 +131,7 @@ struct NativeRuntimeLogView: View {
         }
         .accessibilityLabel("导出运行日志")
         .accessibilityIdentifier("magpie.diagnostics.log.export.menu")
+        .magpieToolbarEntrance(pair: .trailingExport, page: .runtimeLog)
         Button {
           confirmingClear = true
         } label: {
@@ -137,6 +139,7 @@ struct NativeRuntimeLogView: View {
         }
         .accessibilityLabel("清空运行日志")
         .accessibilityIdentifier("magpie.diagnostics.log.clear")
+        .magpieToolbarEntrance(pair: .trailingClear, page: .runtimeLog)
       }
     }
     .confirmationDialog("清空本次运行日志？", isPresented: $confirmingClear, titleVisibility: .visible) {
@@ -151,14 +154,24 @@ struct NativeRuntimeLogView: View {
     } message: {
       Text("此操作不可撤销。新的事件仍会按诊断设置继续收集。")
     }
-    .sheet(item: $selectedEvent) { event in
-      NativeRuntimeLogEventDetail(event: event)
+    .magpieSheet(item: $sharedText) { item in
+      RuntimeLogShareSheet(text: item.text)
+    }
+    .magpieSheet(item: $selectedEvent) { event in
+      NativeRuntimeLogEventDetail(event: event) { trace in
+        selectedLevel = nil
+        selectedStage = nil
+        searchText = "#\(trace)"
+        selectedEvent = nil
+      }
         .presentationDetents([.medium, .large])
     }
     .magpieOnChange(of: log.revision) { _, _ in
       if !log.isEnabled {
         frozenEvents = nil
         frozenOverwriteCount = 0
+        selectedEvent = nil
+        sharedText = nil
       }
     }
   }
@@ -232,19 +245,26 @@ private struct NativeRuntimeLogRow: View {
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
         }
-        Text(event.outcome.title)
+        if !event.requestLabel.isEmpty {
+          Text(event.requestLabel)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+        Text([event.outcome.title, event.failurePoint?.title].compactMap { $0 }.joined(separator: " · "))
           .font(.footnote)
           .foregroundStyle(levelColor)
         HStack(spacing: 10) {
           if let status = event.status {
             Text("HTTP \(status)")
           }
-          if let durationMS = event.durationMS {
-            Text("\(durationMS) ms")
-          }
+          if let duration = event.durationText { Text(duration) }
           if let attempt = event.attempt {
             Text("第\(attempt)次")
           }
+        }
+        .font(.caption.monospacedDigit())
+        .foregroundStyle(.secondary)
+        HStack(spacing: 10) {
           if let requestBytes = event.requestBytes {
             Text("请求 \(requestBytes) B")
           }
@@ -270,6 +290,7 @@ private struct NativeRuntimeLogEventDetail: View {
   @Environment(\.dismiss) private var dismiss
   @State private var copied: Bool = false
   let event: NativeRuntimeLog.Event
+  let showTrace: (UInt64) -> Void
 
   private var levelColor: Color {
     switch event.level {
@@ -291,7 +312,12 @@ private struct NativeRuntimeLogEventDetail: View {
           LabeledContent("结果", value: event.outcome.title)
           LabeledContent("时间", value: event.time.formatted(.dateTime.year().month().day().hour().minute().second()))
           if let status = event.status { LabeledContent("HTTP 状态", value: String(status)) }
-          if let durationMS = event.durationMS { LabeledContent("耗时", value: "\(durationMS) ms") }
+          if let duration = event.durationText { LabeledContent("耗时", value: duration) }
+          if let point = event.failurePoint { LabeledContent("失败位置", value: point.title) }
+        }
+        .listRowBackground(NativePalette.card)
+        if event.requestBytes != nil || event.responseBytes != nil || event.traceID != nil || event.attempt != nil {
+          requestDetails
         }
         Section {
           Button {
@@ -305,14 +331,17 @@ private struct NativeRuntimeLogEventDetail: View {
             Label("分享此事件", systemImage: "square.and.arrow.up")
           }
         } footer: {
-          Text("摘要仅由预定义的阶段、来源、结果、时间、HTTP 状态、耗时、尝试次数和字节数组成。")
+          Text("摘要只含分类和计数，不含网址、请求头、正文或密钥。")
         }
       }
+      .magpiePage()
       .navigationTitle("事件详情")
+      .magpieToolbarTitle("事件详情", page: .sheet)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("完成") { dismiss() }
+            .magpieToolbarEntrance(pair: .trailingConfirm, page: .sheet)
         }
       }
       .alert("已复制脱敏摘要", isPresented: $copied) {
@@ -320,4 +349,42 @@ private struct NativeRuntimeLogEventDetail: View {
       }
     }
   }
+
+  private var requestDetails: some View {
+    Section {
+      if let trace = event.traceID {
+        Button { showTrace(trace) } label: {
+          LabeledContent("查看同一请求", value: "#\(trace)")
+        }
+        .accessibilityIdentifier("magpie.diagnostics.log.trace")
+      }
+      if let method = event.method { LabeledContent("请求方式", value: method.title) }
+      if let endpoint = event.endpoint { LabeledContent("接口类型", value: endpoint.title) }
+      if let attempt = event.attempt, attempt > 0 { LabeledContent("尝试次数", value: String(attempt)) }
+      if event.status == nil && event.stage != .pluginStorage {
+        LabeledContent("HTTP 状态", value: "未取得")
+      }
+      if let bytes = event.requestBytes { LabeledContent("请求正文", value: "\(bytes) B") }
+      if let bytes = event.sentBytes { LabeledContent("传输层已读取", value: "\(bytes) B") }
+      if let bytes = event.responseBytes { LabeledContent("已读响应正文", value: "\(bytes) B") }
+    } header: {
+      Text("请求明细")
+    } footer: {
+      Text("请求大小按当前阶段的正文计算，不含请求头。传输层读取字节数不代表服务器已收到。未取得 HTTP 状态时，读取 0 字节不能证明上游返回了空正文。")
+    }
+    .listRowBackground(NativePalette.card)
+  }
+}
+
+private struct RuntimeLogShare: Identifiable {
+  let id: UUID = UUID()
+  let text: String
+}
+
+private struct RuntimeLogShareSheet: UIViewControllerRepresentable {
+  let text: String
+  func makeUIViewController(context: Context) -> UIActivityViewController {
+    UIActivityViewController(activityItems: [text], applicationActivities: nil)
+  }
+  func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

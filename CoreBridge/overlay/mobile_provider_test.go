@@ -462,3 +462,172 @@ func TestMobileProviderCustomLoaderFetchRetriesEmptyResponse(t *testing.T) {
 		t.Fatalf("custom fetch response = status %d headers %v body %q err %v", response.StatusCode, response.Header, body, err)
 	}
 }
+
+func mobileTraceFixture(t *testing.T, loader string) FetchRequest {
+	t.Helper()
+	root := mobileProviderFixture(t, `let generation = 0
+export default async () => ({
+  auth: { provider: 'trace-fixture', methods: [{type:'api',label:'API key'}], loader: `+loader+` },
+  provider: { id:'trace-fixture', name:'Trace Fixture', npm:'@ai-sdk/openai-compatible', models:{fixture:{name:'Fixture'}} }
+})`)
+	ctx := context.Background()
+	entry, err := AddExact(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = Remove(ctx, entry.Spec) })
+	var signedIn struct {
+		OK      bool   `json:"ok"`
+		Account string `json:"account"`
+	}
+	if err := Call(ctx, "apiKey", map[string]any{"provider": "trace-fixture", "method": 0, "key": "test-key"}, &signedIn); err != nil || !signedIn.OK || signedIn.Account == "" {
+		t.Fatal("fixture sign-in failed")
+	}
+	return FetchRequest{Provider: "trace-fixture", Account: signedIn.Account, Method: "POST", URL: "https://example.invalid/v1/chat/completions?private=1", Body: []byte("{}"), Proxy: "direct"}
+}
+
+func collectMobileFetchTrace(t *testing.T) *[]MobileFetchDiagnostic {
+	t.Helper()
+	var events []MobileFetchDiagnostic
+	SetMobileFetchTraceHook(func(stage, source, outcome string, status, attempt int, request, response, ms int64, id uint64, method, endpoint, point string, us, sent int64) {
+		events = append(events, MobileFetchDiagnostic{
+			Stage: stage, Source: source, Outcome: outcome, Status: status, Attempt: attempt,
+			RequestBytes: request, ResponseBytes: response, DurationMS: ms, TraceID: id, Method: method,
+			Endpoint: endpoint, FailurePoint: point, DurationUS: us, SentBytes: sent,
+		})
+	})
+	t.Cleanup(func() { SetMobileFetchTraceHook(nil) })
+	return &events
+}
+
+func TestMobileProviderTracePairsRetryAndChildRequests(t *testing.T) {
+	r := mobileTraceFixture(t, `async getAuth => {
+  const version = String(++generation)
+  return {headers:{'x-generation':version}, fetch:async (url, init) => {
+    if (!(await getAuth())?.key || init.headers.get('x-generation') !== version) throw new Error('stale loader')
+    return fetch(url.replace('/chat/completions','/messages'), {...init, body: init.body + version})
+  }}
+}`)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body, err := io.ReadAll(req.Body)
+		n := calls.Add(1)
+		if err != nil || len(body) != 3 || req.Header.Get("X-Generation") != string(body[2:]) || req.URL.Path != "/v1/messages" {
+			t.Error("loader headers and request body do not match")
+		}
+		if n > 1 {
+			_, _ = io.WriteString(w, "OK")
+		}
+	}))
+	defer server.Close()
+	r.URL = server.URL + "/v1/chat/completions?private=1"
+	trace := collectMobileFetchTrace(t)
+	var oldCount int
+	SetMobileFetchDiagnosticHook(func(string, string, string, int, int, int64, int64, int64) { oldCount++ })
+	t.Cleanup(func() { SetMobileFetchDiagnosticHook(nil) })
+	res, err := Fetch(context.Background(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if err != nil || string(body) != "OK" || calls.Load() != 2 || len(*trace) != 4 || oldCount != 4 {
+		t.Fatalf("retry did not recover or hooks diverged, requests=%d traces=%d legacy=%d", calls.Load(), len(*trace), oldCount)
+	}
+	for i, e := range *trace {
+		if e.TraceID == 0 || e.TraceID != (*trace)[0].TraceID || e.Attempt != i/2+1 || e.DurationUS < 0 || e.DurationMS != e.DurationUS/1000 || e.Status != 200 || e.Method != "POST" || e.ResponseBytes != int64(i/2*2) {
+			t.Errorf("inconsistent trace at event %d", i)
+		}
+		if i%2 == 0 {
+			if e.Stage != "provider_transport" || e.Source != "upstream_transport" || e.RequestBytes != 3 || e.SentBytes != 3 || e.Endpoint != "messages" || e.Outcome != "completed" || e.FailurePoint != "" {
+				t.Errorf("unexpected transport metadata at event %d", i)
+			}
+		} else if e.Stage != "provider_fetch" || e.Source != "plugin_loader" || e.RequestBytes != 2 || e.SentBytes != -1 || e.Endpoint != "chat_completions" || (i == 1 && (e.Outcome != "empty_response" || e.FailurePoint != "empty_response")) || (i == 3 && (e.Outcome != "completed" || e.FailurePoint != "")) {
+			t.Errorf("unexpected loader metadata at event %d", i)
+		}
+	}
+}
+
+func TestMobileProviderTraceLoaderFailuresBeforeTransport(t *testing.T) {
+	for _, tc := range []struct{ name, loader, point string }{
+		{"init", `async () => { throw new Error('private init') }`, "loader_init"},
+		{"call", `async () => ({fetch: async () => { throw new Error('private network failure') }})`, "loader_call"},
+		{"response", `async () => ({fetch: async () => ({status:700, headers:{}, arrayBuffer:async()=>new ArrayBuffer(0)})})`, "loader_response"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := mobileTraceFixture(t, tc.loader)
+			trace := collectMobileFetchTrace(t)
+			res, err := Fetch(context.Background(), r)
+			if err == nil || res != nil || strings.Contains(err.Error(), "private") || len(*trace) != 1 {
+				t.Fatal("expected one redacted loader failure without child requests")
+			}
+			e := (*trace)[0]
+			if e.Stage != "provider_fetch" || e.Source != "plugin_loader" || e.Outcome != "loader_failure" || e.Status != 0 || e.TraceID == 0 || e.Attempt != 1 || e.Method != "POST" || e.Endpoint != "chat_completions" || e.FailurePoint != tc.point || e.SentBytes != -1 {
+				t.Fatal("wrong loader failure metadata")
+			}
+		})
+	}
+}
+
+func TestMobileProviderTraceBuildAndCancellation(t *testing.T) {
+	trace := collectMobileFetchTrace(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i, tc := range []struct {
+		ctx                              context.Context
+		target                           string
+		input                            mobileFetchInput
+		method, endpoint, outcome, point string
+	}{
+		{context.Background(), "not a url", mobileFetchInput{Method: "private"}, "OTHER", "other", "request_failure", "url"},
+		{context.Background(), "https://example.invalid/v1/models?private", mobileFetchInput{BodyBase64: "!"}, "GET", "models", "request_failure", "decode"},
+		{context.Background(), "https://example.invalid/v1/unused?path=/messages", mobileFetchInput{Method: "private method"}, "OTHER", "other", "request_failure", "request_build"},
+		{ctx, "https://example.invalid/v1/responses", mobileFetchInput{Method: "PATCH"}, "PATCH", "responses", "cancelled", "cancelled"},
+	} {
+		result, err := mobileProviderFetchRequest(tc.ctx, tc.target, tc.input)
+		if (err == nil && result["error"] == nil) || len(*trace) != i+1 {
+			t.Fatalf("missing error or trace for request %d", i)
+		}
+		e := (*trace)[i]
+		if e.Stage != "provider_transport" || e.Source != "upstream_transport" || e.TraceID == 0 || (i > 0 && e.TraceID <= (*trace)[i-1].TraceID) || e.Method != tc.method || e.Endpoint != tc.endpoint || e.Outcome != tc.outcome || e.FailurePoint != tc.point || e.SentBytes != 0 || e.Status != 0 {
+			t.Fatalf("unexpected request failure metadata at event %d", i)
+		}
+	}
+}
+
+type mobileTraceRoundTrip func(*http.Request) (*http.Response, error)
+
+func (fn mobileTraceRoundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
+
+func TestMobileProviderTracePartialWritesAndReadErrors(t *testing.T) {
+	trace := collectMobileFetchTrace(t)
+	old := mobileProviderClient
+	defer func() { mobileProviderClient = old }()
+	mobileProviderClient = &http.Client{Transport: mobileTraceRoundTrip(func(req *http.Request) (*http.Response, error) {
+		defer req.Body.Close()
+		if _, err := io.CopyN(io.Discard, req.Body, 2); err != nil {
+			return nil, err
+		}
+		if req.URL.Path == "/messages" {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(io.MultiReader(strings.NewReader("abc"), io.LimitReader(mobileTraceReadError{}, 1)))}, nil
+	})}
+	for _, path := range []string{"/messages", "/responses"} {
+		result, err := mobileProviderFetchRequest(context.Background(), "https://example.invalid"+path, mobileFetchInput{Method: "POST", Body: "12345"})
+		if err != nil || result["error"] == nil {
+			t.Fatal("expected a sanitized transport error")
+		}
+	}
+	if len(*trace) != 2 {
+		t.Fatal("expected one event for each partial transfer")
+	}
+	first, second := (*trace)[0], (*trace)[1]
+	if first.SentBytes != 2 || first.RequestBytes != 5 || first.Status != 0 || first.Outcome != "network_failure" || first.FailurePoint != "transport" || second.SentBytes != 2 || second.Status != 200 || second.ResponseBytes != 3 || second.FailurePoint != "response_read" {
+		t.Fatal("inaccurate partial transfer metadata")
+	}
+}
+
+type mobileTraceReadError struct{}
+
+func (mobileTraceReadError) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }

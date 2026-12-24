@@ -62,10 +62,12 @@ final class NativeFirstFrame {
     shown = true
     self.cover = nil
     cover.isUserInteractionEnabled = false
-    if UIAccessibility.isReduceMotionEnabled {
+    let motion = NativeMotionPolicy.current
+    if !motion.enabled {
       cover.removeFromSuperview()
     } else {
-      UIView.animate(withDuration: 0.24, delay: 0, options: [.beginFromCurrentState, .curveEaseOut, .allowUserInteraction]) {
+      let curve: UIView.AnimationOptions = motion.style == .gentle ? .curveEaseInOut : .curveEaseOut
+      UIView.animate(withDuration: motion.revealDuration, delay: 0, options: [.beginFromCurrentState, curve, .allowUserInteraction]) {
         cover.alpha = 0
       } completion: { _ in
         cover.removeFromSuperview()

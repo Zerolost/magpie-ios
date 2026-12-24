@@ -12,6 +12,12 @@ import (
 )
 
 type IOSRuntimeDiagnosticEvent struct {
+	TraceID       uint64 `json:"trace_id,omitempty"`
+	Method        string `json:"method,omitempty"`
+	Endpoint      string `json:"endpoint,omitempty"`
+	FailurePoint  string `json:"failure_point,omitempty"`
+	DurationUS    *int64 `json:"duration_us,omitempty"`
+	SentBytes     *int64 `json:"sent_bytes,omitempty"`
 	Time          int64  `json:"time"`
 	Stage         string `json:"stage"`
 	Source        string `json:"source,omitempty"`
@@ -26,7 +32,7 @@ type IOSRuntimeDiagnosticEvent struct {
 var iosRuntimeDiagnostics struct {
 	sync.Mutex
 	generation  atomic.Uint64
-	events      [300]IOSRuntimeDiagnosticEvent
+	events      [3000]IOSRuntimeDiagnosticEvent
 	next, count int
 }
 
@@ -60,10 +66,11 @@ func IOSDrainRuntimeDiagnostics() []IOSRuntimeDiagnosticEvent {
 	}
 	result := make([]IOSRuntimeDiagnosticEvent, d.count)
 	for i := range result {
-		result[i] = d.events[(d.next-d.count+i+len(d.events))%len(d.events)]
+		idx := (d.next - d.count + i + len(d.events)) % len(d.events)
+		result[i] = d.events[idx]
+		d.events[idx] = IOSRuntimeDiagnosticEvent{}
 	}
 	if d.count > 0 {
-		clear(d.events[:])
 		d.next, d.count = 0, 0
 	}
 	return result
@@ -112,6 +119,28 @@ func (s iosRuntimeSpan) finish(outcome string, status int) {
 }
 
 func IOSRecordRuntimeDiagnostic(stage, source, outcome string, status, attempt int, requestBytes, responseBytes, durationMS int64) {
+	IOSRecordRuntimeTrace(stage, source, outcome, status, attempt, requestBytes, responseBytes, durationMS, 0, "", "", "", -1, -1)
+}
+
+func IOSRecordRuntimeTrace(stage, source, outcome string, status, attempt int, requestBytes, responseBytes, durationMS int64, traceID uint64, method, endpoint, failurePoint string, durationUS, sentBytes int64) {
+	if iosRuntimeDiagnostics.generation.Load()&1 == 0 {
+		return
+	}
+	switch method {
+	case "", "POST", "GET", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "OTHER":
+	default:
+		return
+	}
+	switch endpoint {
+	case "", "chat_completions", "responses", "messages", "models", "other":
+	default:
+		return
+	}
+	switch failurePoint {
+	case "", "loader_init", "loader_call", "loader_response", "request_build", "transport", "response_read", "decode", "timeout", "cancelled", "limit", "auth", "url", "proxy", "provider", "dns", "tls", "connect", "request_write", "response_headers", "response_decode", "bridge", "loader_missing", "loader_exception", "invalid_response", "empty_response", "other":
+	default:
+		return
+	}
 	if stage != "provider_fetch" && stage != "provider_transport" {
 		return
 	}
@@ -119,7 +148,7 @@ func IOSRecordRuntimeDiagnostic(stage, source, outcome string, status, attempt i
 		return
 	}
 	switch outcome {
-	case "completed", "http_status", "empty_response", "empty_rejected", "timeout", "cancelled", "dns_failure", "tls_failure", "network_failure", "invalid_response", "response_failure":
+	case "completed", "http_status", "empty_response", "empty_rejected", "timeout", "cancelled", "dns_failure", "tls_failure", "network_failure", "invalid_response", "response_failure", "loader_failure", "request_failure":
 	default:
 		return
 	}
@@ -140,7 +169,14 @@ func IOSRecordRuntimeDiagnostic(stage, source, outcome string, status, attempt i
 	d.events[d.next] = IOSRuntimeDiagnosticEvent{
 		Time: now.UnixMilli(), Stage: stage, Source: source, Outcome: outcome, Status: status,
 		Duration: durationMS, Attempt: &attempt,
+		TraceID: traceID, Method: method, Endpoint: endpoint, FailurePoint: failurePoint,
 		RequestBytes: &requestBytes, ResponseBytes: &responseBytes,
+	}
+	if durationUS >= 0 {
+		d.events[d.next].DurationUS = &durationUS
+	}
+	if sentBytes >= 0 {
+		d.events[d.next].SentBytes = &sentBytes
 	}
 	d.next = (d.next + 1) % len(d.events)
 	d.count = min(d.count+1, len(d.events))

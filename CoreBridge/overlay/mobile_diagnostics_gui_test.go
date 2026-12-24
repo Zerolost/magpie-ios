@@ -16,17 +16,17 @@ func TestIOSRuntimeDiagnosticsGenerationAndCapacity(t *testing.T) {
 	if events := IOSDrainRuntimeDiagnostics(); len(events) != 0 {
 		t.Fatalf("late event survived diagnostics restart: %v", events)
 	}
-	for index := range 350 {
+	for index := range 3050 {
 		span := iosBeginDiagnostic("model_directory")
 		span.finish("completed", 100+index%500)
 	}
 	events := IOSDrainRuntimeDiagnostics()
-	if len(events) != 300 {
-		t.Fatalf("retained %d events, want 300", len(events))
+	if len(events) != 3000 {
+		t.Fatalf("retained %d events, want 3000", len(events))
 	}
 	for index, event := range events {
-		if event.Status != 150+index {
-			t.Fatalf("event %d out of ring overwrite order: status=%d want=%d", index, event.Status, 150+index)
+		if event.Status != 100+(50+index)%500 {
+			t.Fatalf("event %d out of ring overwrite order: status=%d want=%d", index, event.Status, 100+(50+index)%500)
 		}
 	}
 	if remaining := IOSDrainRuntimeDiagnostics(); len(remaining) != 0 {

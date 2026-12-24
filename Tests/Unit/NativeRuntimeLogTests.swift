@@ -205,6 +205,34 @@ final class NativeRuntimeLogTests: XCTestCase {
     XCTAssertEqual(log.overwrittenEventCount, 0)
   }
 
+  func testRequestTraceRetainsCountsAndRejectsUnknownFields() throws {
+    let log: NativeRuntimeLog = NativeRuntimeLog()
+    XCTAssertEqual(log.maximumCount, 3000)
+    log.setEnabled(true)
+    defer { log.setEnabled(false) }
+    let row: [String: Any] = ["stage": "provider_fetch", "source": "plugin_loader", "outcome": "loader_failure", "time": 1001, "attempt": 1, "request_bytes": 98, "response_bytes": 0, "trace_id": 42, "method": "POST", "endpoint": "chat_completions", "failure_point": "loader_call", "duration_us": 185, "duration_ms": 0, "body": "NEVER_EXPORT"]
+    let transport: [String: Any] = ["stage": "provider_transport", "source": "upstream_transport", "outcome": "completed", "time": 1000, "request_bytes": 110, "sent_bytes": 110, "response_bytes": 130, "trace_id": 42, "method": "POST", "endpoint": "chat_completions", "status": 200]
+    log.ingestCoreEvents(try JSONSerialization.data(withJSONObject: [transport, row]))
+    let event: NativeRuntimeLog.Event = try XCTUnwrap(log.events.last)
+    XCTAssertTrue(event.copyText.contains("185 µs"))
+    XCTAssertEqual(log.filteredEvents(log.events, query: "#42 POST").count, 2)
+    XCTAssertEqual(log.filteredEvents(log.events, query: "#4").count, 0)
+    let rows: [[String: Any]] = try exportedRows(log)
+    XCTAssertEqual(rows.count, 2)
+    XCTAssertEqual(rows.first?["sent_bytes"] as? Int, 110)
+    XCTAssertNil(rows.last?["sent_bytes"])
+    XCTAssertEqual(rows.last?["trace_id"] as? Int, 42)
+    XCTAssertEqual(rows.last?["duration_us"] as? Int, 185)
+    XCTAssertEqual(rows.last?["failure_point"] as? String, "loader_call")
+    for name in ["method", "endpoint", "failure_point"] {
+      var unsafe: [String: Any] = row
+      unsafe[name] = "NEVER_EXPORT"
+      log.ingestCoreEvents(try JSONSerialization.data(withJSONObject: [unsafe]))
+    }
+    XCTAssertEqual(log.events.count, 2)
+    XCTAssertFalse(log.export().contains("NEVER_EXPORT"))
+  }
+
   func testProviderFetchDiagnosticsDecodeAndExportByteCounts() throws {
     let log: NativeRuntimeLog = NativeRuntimeLog(capacity: 4)
     log.setEnabled(true)

@@ -29,7 +29,7 @@ var runtimeStarted bool
 var runtimeLog *safeLog
 
 func init() {
-	plugin.SetMobileFetchDiagnosticHook(gui.IOSRecordRuntimeDiagnostic)
+	plugin.SetMobileFetchTraceHook(gui.IOSRecordRuntimeTrace)
 	provider.SetIOSNotAPIReplyDiagnosticHook(gui.IOSRecordNotAPIReplyDiagnostic)
 }
 

@@ -31,7 +31,15 @@ curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_FINGERPRINT_TGZ" https://raw
 curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_FINGERPRINT_ORIGINAL_TGZ" https://github.com/KaranocaVe/magpie-fingerprint/releases/download/v0.2.0/magpie-fingerprint-0.2.0.tgz
 export MAGPIE_TEST_FINGERPRINT_08_TGZ="$RUNNER_TEMP/magpie-community-page-fingerprint-0.2.8.tgz"
 curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_FINGERPRINT_08_TGZ" https://raw.githubusercontent.com/magpie-community/plugins/dist/tgz/magpie-community-page-fingerprint-0.2.8.tgz
-for fixture in "$MAGPIE_TEST_FINGERPRINT_ORIGINAL_TGZ" "$MAGPIE_TEST_FINGERPRINT_TGZ" "$MAGPIE_TEST_FINGERPRINT_08_TGZ"; do
+export MAGPIE_TEST_RACCOON_TGZ="$RUNNER_TEMP/magpie-community-opencode-raccoon-auth-0.1.46.tgz"
+curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_RACCOON_TGZ" "https://raw.githubusercontent.com/magpie-community/plugins/dist/tgz/${MAGPIE_TEST_RACCOON_TGZ##*/}"
+export MAGPIE_TEST_FINGERPRINT_09_TGZ="$RUNNER_TEMP/magpie-community-page-fingerprint-0.2.9.tgz"
+export MAGPIE_TEST_FINGERPRINT_10_TGZ="$RUNNER_TEMP/magpie-community-page-fingerprint-0.2.10.tgz"
+export MAGPIE_TEST_MODEL_QUOTA_TGZ="$RUNNER_TEMP/magpie-community-page-model-quota-0.1.2.tgz"
+for fixture in "$MAGPIE_TEST_FINGERPRINT_09_TGZ" "$MAGPIE_TEST_FINGERPRINT_10_TGZ" "$MAGPIE_TEST_MODEL_QUOTA_TGZ"; do
+  curl -fsSL --retry 3 --max-time 90 -o "$fixture" "https://raw.githubusercontent.com/magpie-community/plugins/dist/tgz/${fixture##*/}"
+done
+for fixture in "$MAGPIE_TEST_FINGERPRINT_ORIGINAL_TGZ" "$MAGPIE_TEST_FINGERPRINT_TGZ" "$MAGPIE_TEST_FINGERPRINT_08_TGZ" "$MAGPIE_TEST_FINGERPRINT_09_TGZ" "$MAGPIE_TEST_FINGERPRINT_10_TGZ" "$MAGPIE_TEST_MODEL_QUOTA_TGZ"; do
   if [[ ! -f "$fixture" || ! -s "$fixture" ]]; then
     echo "Missing or empty Fingerprint fixture: $fixture" >&2
     exit 1
@@ -148,6 +156,15 @@ required: set[str] = {
   'TestIOSGitHubRealArchive',
   'TestIOSNPMNodeFSBundle',
   'TestIOSNPMZenFreeDiscovery',
+  'TestIOSNPMRaccoonChatTransport',
+  'TestMobileProviderHTTPModules',
+  'TestMobileProviderHTTP2AndDNS',
+  'TestIOSNode22ReadlineDifferential',
+  'TestIOSNode22ExtraBuiltinsDifferential',
+  'TestMobileProviderTracePairsRetryAndChildRequests',
+  'TestMobileProviderTraceLoaderFailuresBeforeTransport',
+  'TestMobileProviderTraceBuildAndCancellation',
+  'TestMobileProviderTracePartialWritesAndReadErrors',
   'TestMobileZlibFormats',
   'TestMobileZlibLimits',
   'TestMobileZlibRuntime',

@@ -23,17 +23,20 @@ import (
 	"github.com/yetone/magpie/internal/lastgood"
 	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/settings"
+	"golang.org/x/net/http/httpguts"
 )
 
 const mobileProviderPackageLimit = 30 << 20
 
 type mobileFetchInput struct {
-	Method     string            `json:"method"`
-	Headers    map[string]string `json:"headers"`
-	Body       string            `json:"body"`
-	BodyBase64 string            `json:"bodyBase64"`
-	Proxy      string            `json:"proxy"`
-	TimeoutMS  int64             `json:"timeoutMs"`
+	HTTP2          bool              `json:"http2"`
+	ManualRedirect bool              `json:"manualRedirect"`
+	Method         string            `json:"method"`
+	Headers        map[string]string `json:"headers"`
+	Body           string            `json:"body"`
+	BodyBase64     string            `json:"bodyBase64"`
+	Proxy          string            `json:"proxy"`
+	TimeoutMS      int64             `json:"timeoutMs"`
 }
 
 func mobileProviderExport(raw json.RawMessage) string {
@@ -879,57 +882,14 @@ func mobileString(value any) string {
 	return text
 }
 
+var mobileH2Client = sync.OnceValue(func() *http.Client {
+	var protocols http.Protocols
+	protocols.SetHTTP2(true)
+	return &http.Client{Transport: netproxy.Dispatch(&http.Transport{Proxy: netproxy.Func, Protocols: &protocols, ForceAttemptHTTP2: true})}
+})
+
 var mobileProviderClient = &http.Client{
 	Transport: netproxy.Dispatch(&http.Transport{Proxy: netproxy.Func}),
-}
-
-type MobileFetchDiagnostic struct {
-	Stage         string
-	Source        string
-	Outcome       string
-	Status        int
-	Attempt       int
-	RequestBytes  int64
-	ResponseBytes int64
-	DurationMS    int64
-}
-
-var mobileFetchDiagnosticHook struct {
-	sync.RWMutex
-	fn func(string, string, string, int, int, int64, int64, int64)
-}
-
-func SetMobileFetchDiagnosticHook(fn func(string, string, string, int, int, int64, int64, int64)) {
-	mobileFetchDiagnosticHook.Lock()
-	mobileFetchDiagnosticHook.fn = fn
-	mobileFetchDiagnosticHook.Unlock()
-}
-
-func reportMobileFetchDiagnostic(event MobileFetchDiagnostic) {
-	mobileFetchDiagnosticHook.RLock()
-	fn := mobileFetchDiagnosticHook.fn
-	mobileFetchDiagnosticHook.RUnlock()
-	if fn != nil {
-		fn(event.Stage, event.Source, event.Outcome, event.Status, event.Attempt, event.RequestBytes, event.ResponseBytes, event.DurationMS)
-	}
-}
-
-func mobileFetchFailureOutcome(err error) string {
-	switch {
-	case errors.Is(err, context.Canceled):
-		return "cancelled"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "timeout"
-	default:
-		return "network_failure"
-	}
-}
-
-func mobileFetchResponseOutcome(status int) string {
-	if status < http.StatusOK || status >= http.StatusMultipleChoices {
-		return "http_status"
-	}
-	return "completed"
 }
 
 type mobileReplayBody struct {
@@ -959,282 +919,11 @@ func (b *mobileReplayBody) Close() error {
 	return b.body.Close()
 }
 
-func mobileFetchRetryEligible(method, path string, status int) bool {
-	if !strings.EqualFold(method, http.MethodPost) || status < http.StatusOK || status >= http.StatusMultipleChoices || status == http.StatusNoContent || status == http.StatusResetContent {
+func (a *mobileFetchAttempt) retryEligible(status int) bool {
+	if a.Method != http.MethodPost || status < http.StatusOK || status >= http.StatusMultipleChoices || status == http.StatusNoContent || status == http.StatusResetContent {
 		return false
 	}
-	return strings.HasSuffix(path, "/chat/completions") || strings.HasSuffix(path, "/responses")
-}
-
-func mobileFetchRetryEmptySuccess(ctx context.Context, method, path, source string, requestBytes int64, fetch func() (*http.Response, error)) (*http.Response, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	started := time.Now()
-	response, err := fetch()
-	if err != nil {
-		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-			Stage: "provider_fetch", Source: source, Outcome: mobileFetchFailureOutcome(err), Attempt: 1,
-			RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
-		})
-		return nil, err
-	}
-	if response == nil {
-		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-			Stage: "provider_fetch", Source: source, Outcome: "invalid_response", Attempt: 1,
-			RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
-		})
-		return nil, errors.New("iOS bundled provider fetch returned no response")
-	}
-	if !mobileFetchRetryEligible(method, path, response.StatusCode) {
-		return mobileFetchAttachDiagnostic(response, started, source, 1, requestBytes), nil
-	}
-	response, empty := mobileFetchProbeEmpty(response, started, source, 1, requestBytes)
-	if !empty {
-		return response, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	response, err = fetch()
-	if err != nil {
-		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-			Stage: "provider_fetch", Source: source, Outcome: mobileFetchFailureOutcome(err), Attempt: 2,
-			RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
-		})
-		return nil, err
-	}
-	if response == nil {
-		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-			Stage: "provider_fetch", Source: source, Outcome: "invalid_response", Attempt: 2,
-			RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
-		})
-		return nil, errors.New("iOS bundled provider fetch returned no response")
-	}
-	if mobileFetchRetryEligible(method, path, response.StatusCode) {
-		response, empty = mobileFetchProbeEmpty(response, started, source, 2, requestBytes)
-		if empty {
-			return response, nil
-		}
-		return response, nil
-	}
-	return mobileFetchAttachDiagnostic(response, started, source, 2, requestBytes), nil
-}
-
-func mobileFetch(ctx context.Context, r FetchRequest) (*http.Response, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := netproxy.Held(ctx); err != nil {
-		return nil, err
-	}
-	if r.Provider == "" {
-		return nil, errors.New("iOS bundled provider fetch requires a provider id")
-	}
-	if len(r.Body) > mobileProviderPackageLimit {
-		return nil, errors.New("iOS bundled provider fetch request exceeds 30 MiB")
-	}
-	host, entry, err := mobileProviderFor(ctx, r.Provider)
-	if err != nil {
-		return nil, err
-	}
-	account := r.Account
-	if account == "" {
-		account, _ = mobileProviderAuth(r.Provider, "")
-	}
-	ctx = netproxy.IOSWithOwner(ctx, r.Provider, "account:"+account)
-	choice := r.Proxy
-	if choice == "" {
-		choice = netproxy.Choice(ctx)
-	}
-	host.mu.Lock()
-	release := sync.OnceFunc(host.mu.Unlock)
-	defer release()
-	payload := mobileProviderPayload(entry, map[string]any{"proxy": choice, "fetchPair": true}, r.Provider, account)
-	if r.Account != "" && mobileString(payload["authAccount"]) == "" {
-		return nil, errors.New("所选插件账户已不可用，请重新选择")
-	}
-	method := strings.TrimSpace(r.Method)
-	if method == "" {
-		method = http.MethodPost
-	}
-	headers := map[string]string{}
-	var options Options
-	if err := host.vm.call(ctx, "providerLoad", payload, &options); err != nil {
-		return nil, err
-	}
-	if options.APIKey != "" {
-		if r.NPM == "@ai-sdk/anthropic" || r.NPM == "@ai-sdk/google-vertex/anthropic" {
-			headers["x-api-key"] = options.APIKey
-		} else if r.NPM == "@ai-sdk/google" {
-			headers["x-goog-api-key"] = options.APIKey
-		} else {
-			headers["Authorization"] = "Bearer " + options.APIKey
-		}
-	}
-	target := strings.TrimSpace(r.URL)
-	if target == "" {
-		target = strings.TrimSpace(options.BaseURL)
-	}
-	parsed, err := url.ParseRequestURI(target)
-	if err != nil || parsed.Host == "" || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.User != nil {
-		return nil, errors.New("iOS bundled provider fetch URL is invalid")
-	}
-	for key, value := range options.Headers {
-		headers[key] = value
-	}
-	for key, value := range r.Headers {
-		if !strings.HasPrefix(strings.ToLower(key), "x-magpie-") {
-			headers[key] = value
-		}
-	}
-	requestContext := netproxy.With(ctx, choice)
-	request, err := http.NewRequestWithContext(requestContext, method, parsed.String(), bytes.NewReader(r.Body))
-	if err != nil {
-		return nil, err
-	}
-	for key, value := range headers {
-		request.Header.Set(key, value)
-	}
-	if options.Fetch {
-		fetchPayload := mobileProviderPayload(entry, map[string]any{"proxy": choice}, r.Provider, account)
-		if account != "" && mobileString(fetchPayload["authAccount"]) != account {
-			return nil, errors.New("所选插件账户已退出，请重新登录")
-		}
-		requestData := map[string]any{"url": parsed.String(), "method": method, "headers": headers}
-		if utf8.Valid(r.Body) {
-			requestData["body"] = string(r.Body)
-		} else {
-			requestData["bodyBase64"] = base64.StdEncoding.EncodeToString(r.Body)
-		}
-		fetchPayload["fetchRequest"] = requestData
-		fetch := func() (*http.Response, error) {
-			var loaded struct {
-				Options
-				Response *mobileFetchResponse `json:"response"`
-			}
-			if err := host.vm.call(ctx, "providerFetch", fetchPayload, &loaded); err != nil {
-				return nil, err
-			}
-			if loaded.Response == nil {
-				return nil, errors.New("iOS bundled provider loader fetch returned no response")
-			}
-			return loaded.Response.httpResponse(request)
-		}
-		return mobileFetchRetryEmptySuccess(ctx, method, parsed.Path, "plugin_loader", int64(len(r.Body)), fetch)
-	}
-	release()
-	fetch := func() (*http.Response, error) {
-		attempt, err := http.NewRequestWithContext(requestContext, method, parsed.String(), bytes.NewReader(r.Body))
-		if err != nil {
-			return nil, err
-		}
-		attempt.Header = request.Header.Clone()
-		return mobileProviderClient.Do(attempt)
-	}
-	response, err := mobileFetchRetryEmptySuccess(requestContext, method, parsed.Path, "upstream_transport", int64(len(r.Body)), fetch)
-	if err != nil {
-		return nil, mobileNetworkFailure(err)
-	}
-	return response, nil
-}
-
-type mobileDiagnosticBody struct {
-	body          io.ReadCloser
-	started       time.Time
-	stage         string
-	source        string
-	outcome       string
-	status        int
-	attempt       int
-	requestBytes  int64
-	responseBytes int64
-	once          sync.Once
-}
-
-func (b *mobileDiagnosticBody) Read(buffer []byte) (int, error) {
-	n, err := b.body.Read(buffer)
-	b.responseBytes += int64(n)
-	if err != nil {
-		b.finish(err)
-	}
-	return n, err
-}
-
-func (b *mobileDiagnosticBody) Close() error {
-	err := b.body.Close()
-	b.finish(err)
-	return err
-}
-
-func (b *mobileDiagnosticBody) finish(readErr error) {
-	b.once.Do(func() {
-		outcome := b.outcome
-		if readErr != nil && !errors.Is(readErr, io.EOF) && outcome == "completed" {
-			outcome = "response_failure"
-		}
-		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-			Stage: b.stage, Source: b.source, Outcome: outcome, Status: b.status, Attempt: b.attempt,
-			RequestBytes: b.requestBytes, ResponseBytes: b.responseBytes,
-			DurationMS: time.Since(b.started).Milliseconds(),
-		})
-	})
-}
-
-func mobileFetchAttachDiagnostic(response *http.Response, started time.Time, source string, attempt int, requestBytes int64) *http.Response {
-	if response == nil {
-		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-			Stage: "provider_fetch", Source: source, Outcome: "invalid_response", Attempt: attempt, RequestBytes: requestBytes,
-			DurationMS: time.Since(started).Milliseconds(),
-		})
-		return nil
-	}
-	if response.Body == nil {
-		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-			Stage: "provider_fetch", Source: source, Outcome: mobileFetchResponseOutcome(response.StatusCode), Status: response.StatusCode,
-			Attempt: attempt, RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
-		})
-		return response
-	}
-	response.Body = &mobileDiagnosticBody{
-		body: response.Body, started: started, stage: "provider_fetch", source: source, outcome: mobileFetchResponseOutcome(response.StatusCode),
-		status: response.StatusCode, attempt: attempt, requestBytes: requestBytes,
-	}
-	return response
-}
-
-func mobileFetchProbeEmpty(response *http.Response, started time.Time, source string, attempt int, requestBytes int64) (*http.Response, bool) {
-	if response == nil {
-		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-			Stage: "provider_fetch", Source: source, Outcome: "invalid_response", Attempt: attempt, RequestBytes: requestBytes,
-			DurationMS: time.Since(started).Milliseconds(),
-		})
-		return nil, false
-	}
-	if response.Body == nil {
-		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-			Stage: "provider_fetch", Source: source, Outcome: "empty_response", Status: response.StatusCode,
-			Attempt: attempt, RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
-		})
-		return response, true
-	}
-	first := make([]byte, 1)
-	n, readErr := io.ReadFull(response.Body, first)
-	if n == 0 && readErr == io.EOF {
-		_ = response.Body.Close()
-		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-			Stage: "provider_fetch", Source: source, Outcome: "empty_response", Status: response.StatusCode,
-			Attempt: attempt, RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
-		})
-		response.Body = io.NopCloser(bytes.NewReader(nil))
-		return response, true
-	}
-	response.Body = &mobileDiagnosticBody{
-		body: &mobileReplayBody{body: response.Body, prefix: first[:n], pending: readErr}, started: started,
-		stage: "provider_fetch", source: source, outcome: mobileFetchResponseOutcome(response.StatusCode), status: response.StatusCode,
-		attempt: attempt, requestBytes: requestBytes, responseBytes: int64(n),
-	}
-	return response, false
+	return a.Endpoint == "chat_completions" || a.Endpoint == "responses"
 }
 
 type mobileFetchResponse struct {
@@ -1263,11 +952,8 @@ func (r *mobileFetchResponse) httpResponse(request *http.Request) (*http.Respons
 	}
 	header := make(http.Header, len(r.Headers))
 	for key, value := range r.Headers {
-		if strings.ContainsAny(key, "\r\n") {
-			return nil, fmt.Errorf("iOS bundled provider loader returned an invalid response header name: %q", key)
-		}
-		if strings.ContainsAny(value, "\r\n") {
-			return nil, fmt.Errorf("iOS bundled provider loader returned an invalid response header value for %q", key)
+		if !httpguts.ValidHeaderFieldName(key) || !httpguts.ValidHeaderFieldValue(value) {
+			return nil, errors.New("iOS bundled provider loader returned an invalid response header")
 		}
 		header.Set(key, value)
 	}
@@ -1294,28 +980,226 @@ func (r *mobileFetchResponse) httpResponse(request *http.Request) (*http.Respons
 	}, nil
 }
 
-func mobileProviderFetchRequest(ctx context.Context, target string, request mobileFetchInput) (map[string]any, error) {
-	started := time.Now()
-	method := request.Method
-	if method == "" {
-		method = http.MethodGet
+func mobileFetchRetryEmptySuccess(ctx context.Context, method, path, source string, requestBytes int64, fetch func() (*http.Response, error)) (*http.Response, error) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
+	a := newMobileFetchAttempt(ctx, "provider_fetch", source, method, path, requestBytes)
+	return a.run(ctx, func(_ context.Context, attempt *mobileFetchAttempt) (*http.Response, error) {
+		attempt.FailurePoint = "transport"
+		if source == "plugin_loader" {
+			attempt.FailurePoint = "loader_call"
+		}
+		return fetch()
+	})
+}
+
+func (a *mobileFetchAttempt) run(ctx context.Context, fetch func(context.Context, *mobileFetchAttempt) (*http.Response, error)) (*http.Response, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			a.fail(err)
+			return nil, err
+		}
+		response, err := fetch(context.WithValue(ctx, mobileFetchTraceKey{}, a), a)
+		if err != nil {
+			a.fail(err)
+			return nil, err
+		}
+		if response == nil {
+			a.report("invalid_response", "invalid_response", nil)
+			return nil, errors.New("iOS bundled provider fetch returned no response")
+		}
+		empty := a.observe(response, a.retryEligible(response.StatusCode))
+		if !empty || a.Attempt >= 2 {
+			return response, nil
+		}
+		a = &mobileFetchAttempt{started: time.Now(), MobileFetchDiagnostic: MobileFetchDiagnostic{
+			Stage: a.Stage, Source: a.Source, TraceID: a.TraceID, Method: a.Method,
+			Endpoint: a.Endpoint, Attempt: a.Attempt + 1, RequestBytes: a.RequestBytes,
+		}}
+	}
+}
+
+func mobileFetch(ctx context.Context, r FetchRequest) (*http.Response, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	method := strings.TrimSpace(r.Method)
+	if method == "" {
+		method = http.MethodPost
+	}
+	target := strings.TrimSpace(r.URL)
+	var path string
+	if parsed, err := url.ParseRequestURI(target); err == nil {
+		path = parsed.Path
+	}
+	a := newMobileFetchAttempt(ctx, "provider_fetch", "plugin_loader", method, path, int64(len(r.Body)))
+	var host *mobileProviderRuntime
+	var entry Entry
+	var options Options
+	account, choice := r.Account, r.Proxy
+	if choice == "" {
+		choice = netproxy.Choice(ctx)
+	}
+	return a.run(ctx, func(ctx context.Context, attempt *mobileFetchAttempt) (*http.Response, error) {
+		if attempt.Attempt == 1 {
+			if err := netproxy.Held(ctx); err != nil {
+				attempt.FailurePoint = "proxy"
+				return nil, err
+			}
+			attempt.FailurePoint = "provider"
+			if r.Provider == "" {
+				return nil, errors.New("iOS bundled provider fetch requires a provider id")
+			}
+			if len(r.Body) > mobileProviderPackageLimit {
+				attempt.FailurePoint = "limit"
+				return nil, errors.New("iOS bundled provider fetch request exceeds 30 MiB")
+			}
+			var err error
+			host, entry, err = mobileProviderFor(ctx, r.Provider)
+			if err != nil {
+				return nil, err
+			}
+			if account == "" {
+				account, _ = mobileProviderAuth(r.Provider, "")
+			}
+		}
+		ctx = netproxy.IOSWithOwner(ctx, r.Provider, "account:"+account)
+		if attempt.Attempt == 1 || options.Fetch {
+			host.mu.Lock()
+			release := sync.OnceFunc(host.mu.Unlock)
+			defer release()
+			payload := mobileProviderPayload(entry, map[string]any{"proxy": choice, "fetchPair": true}, r.Provider, account)
+			if account != "" && mobileString(payload["authAccount"]) != account {
+				attempt.FailurePoint = "auth"
+				return nil, errors.New("所选插件账户已不可用，请重新选择")
+			}
+			attempt.FailurePoint = "loader_init"
+			options = Options{}
+			if err := host.vm.call(ctx, "providerLoad", payload, &options); err != nil {
+				return nil, err
+			}
+			if !options.Fetch {
+				if attempt.Attempt > 1 {
+					attempt.FailurePoint = "loader_missing"
+					return nil, errors.New("iOS bundled provider loader fetch is unavailable")
+				}
+				release()
+			}
+		}
+		if !options.Fetch {
+			attempt.Source = "upstream_transport"
+		}
+		address := target
+		if address == "" {
+			address = strings.TrimSpace(options.BaseURL)
+		}
+		headers := mobileFetchHeaders(options, r)
+		request, err := attempt.request(netproxy.With(ctx, choice), address, method, headers, r.Body)
+		if err != nil {
+			return nil, err
+		}
+		if !options.Fetch {
+			return attempt.send(request)
+		}
+		fetchPayload := mobileProviderPayload(entry, map[string]any{"proxy": choice}, r.Provider, account)
+		if account != "" && mobileString(fetchPayload["authAccount"]) != account {
+			attempt.FailurePoint = "auth"
+			return nil, errors.New("所选插件账户已退出，请重新登录")
+		}
+		requestData := map[string]any{"url": request.URL.String(), "method": method, "headers": headers}
+		if utf8.Valid(r.Body) {
+			requestData["body"] = string(r.Body)
+		} else {
+			requestData["bodyBase64"] = base64.StdEncoding.EncodeToString(r.Body)
+		}
+		fetchPayload["fetchRequest"] = requestData
+		var loaded struct {
+			Response *mobileFetchResponse `json:"response"`
+		}
+		attempt.FailurePoint = "loader_call"
+		if err := host.vm.call(ctx, "providerFetch", fetchPayload, &loaded); err != nil {
+			return nil, err
+		}
+		if loaded.Response == nil {
+			attempt.FailurePoint = "loader_missing"
+			return nil, errors.New("iOS bundled provider loader fetch returned no response")
+		}
+		attempt.FailurePoint = "loader_response"
+		return loaded.Response.httpResponse(request)
+	})
+}
+
+func mobileFetchHeaders(options Options, r FetchRequest) map[string]string {
+	headers := map[string]string{}
+	if options.APIKey != "" {
+		switch r.NPM {
+		case "@ai-sdk/anthropic", "@ai-sdk/google-vertex/anthropic":
+			headers["X-Api-Key"] = options.APIKey
+		case "@ai-sdk/google":
+			headers["X-Goog-Api-Key"] = options.APIKey
+		default:
+			headers["Authorization"] = "Bearer " + options.APIKey
+		}
+	}
+	for key, value := range options.Headers {
+		headers[http.CanonicalHeaderKey(key)] = value
+	}
+	for key, value := range r.Headers {
+		if !strings.HasPrefix(strings.ToLower(key), "x-magpie-") {
+			headers[http.CanonicalHeaderKey(key)] = value
+		}
+	}
+	return headers
+}
+
+func (a *mobileFetchAttempt) request(ctx context.Context, target, method string, headers map[string]string, body []byte) (*http.Request, error) {
+	a.FailurePoint = "url"
 	parsed, err := url.ParseRequestURI(target)
 	if err != nil || parsed.Host == "" || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.User != nil {
 		return nil, errors.New("iOS bundled fetch URL is invalid")
 	}
+	a.Endpoint = mobileFetchEndpoint(parsed.Path)
+	a.FailurePoint = "request_build"
+	req, err := http.NewRequestWithContext(ctx, method, parsed.String(), bytes.NewReader(body))
+	if err != nil {
+		return nil, errors.New("插件网络请求参数无效")
+	}
+	for key, value := range headers {
+		if !httpguts.ValidHeaderFieldName(key) || !httpguts.ValidHeaderFieldValue(value) {
+			return nil, errors.New("插件网络请求头无效")
+		}
+		req.Header.Set(key, value)
+	}
+	return req, nil
+}
+
+func mobileProviderFetchRequest(ctx context.Context, target string, request mobileFetchInput) (map[string]any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	method := request.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	a := newMobileFetchAttempt(ctx, "provider_transport", "upstream_transport", method, "", int64(len(request.Body)))
 	body := []byte(request.Body)
 	if request.BodyBase64 != "" {
-		decoded, decodeErr := base64.StdEncoding.DecodeString(request.BodyBase64)
-		if decodeErr != nil {
+		decoded, err := base64.StdEncoding.DecodeString(request.BodyBase64)
+		if err != nil {
+			if parsed, err := url.ParseRequestURI(target); err == nil {
+				a.Endpoint = mobileFetchEndpoint(parsed.Path)
+			}
+			a.report("request_failure", "decode", nil)
 			return nil, errors.New("iOS bundled fetch request body is invalid")
 		}
 		body = decoded
 	}
+	a.RequestBytes = int64(len(body))
 	if len(body) > mobileProviderPackageLimit {
+		a.report("request_failure", "limit", nil)
 		return nil, errors.New("iOS bundled fetch request exceeds 30 MiB")
 	}
-	requestBytes := int64(len(body))
 	if request.TimeoutMS > 0 && request.TimeoutMS <= 2147483647 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(request.TimeoutMS)*time.Millisecond)
@@ -1324,55 +1208,54 @@ func mobileProviderFetchRequest(ctx context.Context, target string, request mobi
 	if request.Proxy == "" {
 		request.Proxy = netproxy.Choice(ctx)
 	}
-	requestContext := netproxy.With(ctx, request.Proxy)
-	req, err := http.NewRequestWithContext(requestContext, method, parsed.String(), bytes.NewReader(body))
+	req, err := a.request(netproxy.With(ctx, request.Proxy), target, method, request.Headers, body)
 	if err != nil {
-		return nil, errors.New("插件网络请求参数无效")
+		a.fail(err)
+		return nil, err
 	}
-	for key, value := range request.Headers {
-		req.Header.Set(key, value)
+	client := mobileProviderClient
+	if request.HTTP2 {
+		if req.URL.Scheme != "https" || !request.ManualRedirect {
+			return nil, errMobile
+		}
+		client = mobileH2Client()
 	}
-	response, err := mobileProviderClient.Do(req)
+	response, err := a.sendWithRedirectPolicy(req, request.ManualRedirect, client)
 	if err != nil {
-		failure := mobileNetworkFailure(err)
-		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-			Stage: "provider_transport", Source: "upstream_transport", Outcome: mobileFetchFailureOutcome(failure),
-			RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
-		})
-		return map[string]any{"error": failure.Error(), "timeout": errors.Is(failure, context.DeadlineExceeded)}, nil
+		a.fail(err)
+		return map[string]any{"error": err.Error(), "timeout": errors.Is(err, context.DeadlineExceeded)}, nil
 	}
 	defer response.Body.Close()
+	a.Status = response.StatusCode
 	body, err = io.ReadAll(io.LimitReader(response.Body, mobileProviderPackageLimit+1))
+	a.ResponseBytes = int64(len(body))
 	if err != nil {
 		failure := mobileNetworkFailure(err)
-		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-			Stage: "provider_transport", Source: "upstream_transport", Outcome: mobileFetchFailureOutcome(failure), Status: response.StatusCode,
-			RequestBytes: requestBytes, ResponseBytes: int64(len(body)), DurationMS: time.Since(started).Milliseconds(),
-		})
+		a.complete(failure)
 		return map[string]any{"error": failure.Error(), "timeout": errors.Is(failure, context.DeadlineExceeded)}, nil
 	}
 	if len(body) > mobileProviderPackageLimit {
-		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-			Stage: "provider_transport", Source: "upstream_transport", Outcome: "response_failure", Status: response.StatusCode,
-			RequestBytes: requestBytes, ResponseBytes: int64(len(body)), DurationMS: time.Since(started).Milliseconds(),
-		})
+		a.report("response_failure", "limit", nil)
 		return map[string]any{"error": "iOS bundled fetch response exceeds 30 MiB"}, nil
 	}
-	reportMobileFetchDiagnostic(MobileFetchDiagnostic{
-		Stage: "provider_transport", Source: "upstream_transport", Outcome: mobileFetchResponseOutcome(response.StatusCode), Status: response.StatusCode,
-		RequestBytes: requestBytes, ResponseBytes: int64(len(body)), DurationMS: time.Since(started).Milliseconds(),
-	})
+	a.complete(nil)
+	var rawHeaders []string
 	headers := map[string]string{}
-	for key := range response.Header {
+	for key, values := range response.Header {
+		if request.ManualRedirect {
+			for _, value := range values {
+				rawHeaders = append(rawHeaders, key, value)
+			}
+		}
 		headers[key] = response.Header.Get(key)
 	}
-	responseURL := parsed.String()
+	responseURL := req.URL.String()
 	if response.Request != nil && response.Request.URL != nil {
 		responseURL = response.Request.URL.String()
 	}
 	return map[string]any{
 		"status": response.StatusCode, "statusText": http.StatusText(response.StatusCode),
-		"url": responseURL, "headers": headers, "body": string(body),
+		"url": responseURL, "headers": headers, "rawHeaders": rawHeaders, "proto": response.Proto, "body": string(body),
 		"bodyBase64": base64.StdEncoding.EncodeToString(body),
 	}, nil
 }

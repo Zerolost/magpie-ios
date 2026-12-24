@@ -234,7 +234,7 @@ private struct NativeDiagnosticsDashboard: View {
           Label("分享脱敏报告", systemImage: "square.and.arrow.up")
         }
         .accessibilityIdentifier("magpie.diagnostics.export")
-        .sheet(item: $report) { report in NativeActivitySheet(items: [report.text]) }
+        .magpieSheet(item: $report) { report in NativeActivitySheet(items: [report.text]) }
         .alert("报告生成失败", isPresented: $exportFailed) { Button("好", role: .cancel) { } }
       } footer: {
         Text("JSON 文本只包含采样选项、累计统计和最近两分钟的性能与系统状态。无设备标识、绝对时间、请求或日志。")

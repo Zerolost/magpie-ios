@@ -83,8 +83,7 @@ struct NativeWebScreen: View {
   @State private var showingContinuation: Bool = false
   @State private var showingUsage: Bool = false
   @State private var openDetailedUsage: Bool = false
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @AppStorage(NativeInterfacePreferences.motionKey) private var motion: NativeMotionStyle = .balanced
+  @Environment(\.nativeMotion) private var motion
   @AppStorage(NativeInterfacePreferences.appearanceKey) private var appearance: NativeInterfaceAppearance = .system
 
   private var selection: NativePageCommand? {
@@ -93,10 +92,6 @@ struct NativeWebScreen: View {
 
   private var pageTitle: String {
     (hasPageFailure ? nil : pageControls.activePlugin?.title) ?? selection?.title ?? (requestedView == "plugins" ? "插件" : "Magpie")
-  }
-
-  private var navigationAnimation: Animation? {
-    motion.animation(reducedMotion: reduceMotion)
   }
 
   var body: some View {
@@ -146,7 +141,7 @@ struct NativeWebScreen: View {
           .accessibilityIdentifier("magpie.web")
         }
       }
-      .animation(navigationAnimation, value: session.pluginDestination.mode)
+      .magpieMotion(value: session.pluginDestination.mode)
       .ignoresSafeArea(.keyboard, edges: .bottom)
       .navigationTitle(session.showsWeb ? pageTitle : "插件")
       .navigationBarTitleDisplayMode(.inline)
@@ -164,7 +159,7 @@ struct NativeWebScreen: View {
       .overlay(alignment: .topTrailing) {
         if immersive {
           Button {
-            withAnimation(navigationAnimation) { immersive = false }
+            motion.perform { immersive = false }
           } label: {
             Image(systemName: "arrow.down.right.and.arrow.up.left")
               .frame(width: 44, height: 44)
@@ -177,7 +172,7 @@ struct NativeWebScreen: View {
           .transition(.scale.combined(with: .opacity))
         }
       }
-      .sheet(isPresented: $showingContinuation) {
+      .magpieSheet(isPresented: $showingContinuation) {
         NavigationStack {
           Form {
             Toggle("后台继续处理", isOn: $model.backgroundGraceEnabled)
@@ -186,9 +181,11 @@ struct NativeWebScreen: View {
           .magpiePage()
           .navigationTitle("锁屏处理")
           .navigationBarTitleDisplayMode(.inline)
+          .magpieToolbarTitle("锁屏处理", page: .sheet)
           .toolbar {
             ToolbarItem(placement: .confirmationAction) {
               Button("完成") { showingContinuation = false }
+                .magpieToolbarEntrance(pair: .trailingConfirm, page: .sheet)
             }
           }
         }
@@ -196,13 +193,13 @@ struct NativeWebScreen: View {
         .presentationDragIndicator(.visible)
         .presentationDetents([.medium, .large])
       }
-      .sheet(isPresented: $showingBrowser) {
+      .magpieSheet(isPresented: $showingBrowser) {
         NativeBrowserStartScreen()
           .magpieSheet()
           .presentationDetents([.large])
           .presentationDragIndicator(.visible)
       }
-      .sheet(isPresented: $showingUsage, onDismiss: {
+      .magpieSheet(isPresented: $showingUsage, onDismiss: {
         if openDetailedUsage {
           openDetailedUsage = false
           pageControls.perform(.usage, model: model)
@@ -244,8 +241,8 @@ struct NativeWebScreen: View {
         .lineLimit(1)
         .minimumScaleFactor(0.8)
         .contentTransition(.opacity)
-        .animation(navigationAnimation, value: pageStatusSummary)
-        .animation(navigationAnimation, value: session.currentPageStatus)
+        .magpieMotion(value: pageStatusSummary)
+        .magpieMotion(value: session.currentPageStatus)
       }
       .magpieToolbarEntrance(pair: .principalTitle, page: toolbarPage)
       .accessibilityElement(children: .contain)
@@ -264,7 +261,7 @@ struct NativeWebScreen: View {
             Image(systemName: "arrow.clockwise").transition(.scale.combined(with: .opacity))
           }
         }
-        .animation(navigationAnimation, value: session.pageIsLoading)
+        .magpieMotion(value: session.pageIsLoading)
         .magpieToolbarEntrance(pair: .trailingReload, page: toolbarPage)
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
@@ -362,7 +359,7 @@ struct NativeWebScreen: View {
           }
           .accessibilityIdentifier("magpie.web.pages")
           Button {
-            withAnimation(navigationAnimation) { immersive = true }
+            motion.perform { immersive = true }
           } label: {
             Label("全屏浏览", systemImage: "arrow.up.left.and.arrow.down.right")
           }
@@ -422,7 +419,7 @@ struct NativeWebScreen: View {
             ZStack {
               if session.pageIsRemote { instanceLabel } else { Image(systemName: "ellipsis") }
             }
-            .animation(navigationAnimation, value: session.pageDataStoreIdentifier)
+            .magpieMotion(value: session.pageDataStoreIdentifier)
             .magpieToolbarEntrance(pair: .leadingInstance, page: toolbarPage)
           }
             .overlay(alignment: .topTrailing) {
@@ -912,7 +909,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
       }
       alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(nil) })
       alert.addAction(UIAlertAction(title: "知道了", style: .default) { _ in completionHandler(alert.textFields?.first?.text) })
-      topViewController()?.present(alert, animated: true)
+      topViewController()?.present(alert, animated: NativeMotionPolicy.current.enabled)
     }
 
     @available(iOS 15.0, *)
@@ -938,7 +935,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
           decisionHandler(granted ? .grant : .deny)
         }
       })
-      topViewController()?.present(alert, animated: true)
+      topViewController()?.present(alert, animated: NativeMotionPolicy.current.enabled)
     }
 
     @available(iOS 18.4, *)
@@ -951,7 +948,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
       let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
       picker.allowsMultipleSelection = parameters.allowsMultipleSelection
       picker.delegate = self
-      topViewController()?.present(picker, animated: true)
+      topViewController()?.present(picker, animated: NativeMotionPolicy.current.enabled)
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
@@ -1027,7 +1024,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
       for (index, item) in buttons.enumerated() {
         alert.addAction(UIAlertAction(title: item.0, style: item.1) { _ in completion(index) })
       }
-      topViewController()?.present(alert, animated: true)
+      topViewController()?.present(alert, animated: NativeMotionPolicy.current.enabled)
     }
 
     private func requestCapturePermission(type: WKMediaCaptureType, completion: @escaping (Bool) -> Void) {

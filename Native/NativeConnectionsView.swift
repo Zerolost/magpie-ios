@@ -48,13 +48,13 @@ struct NativeConnectionsScreen: View {
         .listRowBackground(NativePalette.card)
       }
       .magpiePage()
+      .magpieMotion(value: model.remoteConnections.map(\.id))
+      .magpieMotion(value: model.localState)
       .navigationTitle("连接")
       .navigationBarTitleDisplayMode(.inline)
+      .magpieToolbarTitle("连接", page: .connections)
       .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "名称或地址")
       .toolbar {
-        ToolbarItem(placement: .principal) {
-          Text("连接").font(.headline).accessibilityAddTraits(.isHeader).magpieToolbarEntrance(pair: .principalTitle, page: .connections)
-        }
         ToolbarItem(placement: .topBarTrailing) {
           Button {
             showingEditor = true
@@ -64,7 +64,7 @@ struct NativeConnectionsScreen: View {
           .disabled(model.isUITest)
         }
       }
-      .sheet(isPresented: $showingEditor) {
+      .magpieSheet(isPresented: $showingEditor) {
         NativeConnectionEditor(model: model)
           .magpieSheet()
           .presentationDetents([.medium, .large])
@@ -111,6 +111,8 @@ struct NativeConnectionsScreen: View {
           .font(.caption)
           .foregroundStyle(statusColor(for: model.remoteStatuses[connection.id] ?? .idle))
           .multilineTextAlignment(.trailing)
+          .contentTransition(.opacity)
+          .magpieMotion(value: model.remoteStatuses[connection.id])
       }
       HStack {
         Button {
@@ -230,12 +232,15 @@ private struct NativeConnectionEditor: View {
       .magpiePage()
       .navigationTitle("添加远程实例")
       .navigationBarTitleDisplayMode(.inline)
+      .magpieToolbarTitle("添加远程实例", page: .sheet)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("取消") { dismiss() }
+            .magpieToolbarEntrance(pair: .leadingCancel, page: .sheet)
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("保存") { save() }
+            .magpieToolbarEntrance(pair: .trailingConfirm, page: .sheet)
             .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || endpoint.isEmpty || model.isUITest)
         }
       }

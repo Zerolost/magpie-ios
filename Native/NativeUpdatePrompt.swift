@@ -70,7 +70,7 @@ private struct NativeUpdatePromptModifier: ViewModifier {
         }
       }
       .task(id: waitingID) { await presentWhenAvailable() }
-      .sheet(item: selection) { item in
+      .magpieSheet(item: selection) { item in
         NavigationStack {
           NativeUpdateDetail(release: item.release) { choice in
             center.dismiss(item, choice: choice)
@@ -79,6 +79,7 @@ private struct NativeUpdatePromptModifier: ViewModifier {
             ToolbarItem(placement: .cancellationAction) {
               Button("关闭") { center.dismiss(item) }
                 .accessibilityIdentifier("magpie.updates.dismiss")
+                .magpieToolbarEntrance(pair: .leadingCancel, page: .sheet)
             }
           }
         }

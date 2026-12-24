@@ -12,7 +12,7 @@ test -d "$ROOT/build/core/source"
 action_sha="${GITHUB_SHA:-$(git rev-parse HEAD)}"
 test -n "$action_sha"
 
-TEST_REGEX='^(TestIOSNode22(Exports|CoreModule|BuiltinInventory|LowCost|Diagnostics|FSPromises|ProcessNextTick|Package)|TestIOSNPMNode22|TestIOSNPMFSPromises|TestIOSProcessNextTick|TestIOSWorkerPathWin32|TestIOSNPMNodePath|TestMobileProvider)'
+TEST_REGEX='^(TestIOSNode22|TestIOSNPMNode22|TestIOSNPMFSPromises|TestIOSProcessNextTick|TestIOSWorkerPathWin32|TestIOSNPMNodePath|TestMobileProvider)'
 
 printf 'Running module acceptance selector: %s\n' "$TEST_REGEX"
 printf 'Generated source: %s\n' "$ROOT/build/core/source"
@@ -42,6 +42,10 @@ action_sha = sys.argv[3]
 selector = sys.argv[4]
 
 required = [
+    "TestMobileProviderHTTPModules",
+    "TestMobileProviderHTTP2AndDNS",
+    "TestIOSNode22ReadlineDifferential",
+    "TestIOSNode22ExtraBuiltinsDifferential",
     "TestIOSNode22ExportsDifferential",
     "TestIOSNode22CoreModuleDifferential",
     "TestIOSNode22BuiltinInventoryMainWorkerDifferential",

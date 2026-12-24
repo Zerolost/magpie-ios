@@ -145,6 +145,7 @@ type mobileVM struct {
 	providerIDs     map[string]struct{}
 	authScope       map[string]string
 	failure         string
+	fetchPoint      string
 	outcome         string
 	count           uint64
 }
@@ -330,12 +331,14 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		default:
 			return moejs.Undefined(), errMobile
 		}
+	case "lookupHost":
+		return moejs.String(vm.lookupHost(stringAt(1), stringAt(2), stringAt(3))), nil
 	case "processInfo":
 		executable, err := os.Executable()
 		if err != nil || !filepath.IsAbs(executable) {
 			return moejs.Undefined(), errMobile
 		}
-		info, err := json.Marshal(map[string]string{"execPath": executable, "arch": runtime.GOARCH})
+		info, err := json.Marshal(map[string]string{"execPath": executable, "arch": runtime.GOARCH, "release": iosRuntimeOSRelease()})
 		if err != nil {
 			return moejs.Undefined(), errMobile
 		}
@@ -516,6 +519,10 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		}
 		return moejs.Undefined(), nil
 	case "failure":
+		switch point := stringAt(2); point {
+		case "loader_response", "response_decode", "loader_missing", "loader_exception":
+			vm.fetchPoint = point
+		}
 		vm.failure = stringAt(1)
 		if len(vm.failure) > 2048 {
 			vm.failure = vm.failure[:2048]
@@ -531,22 +538,27 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 			return moejs.Undefined(), errMobile
 		}
 		if _, ok := vm.providerIDs[provider]; !ok || vm.authScope[provider] != account {
+			vm.fetchPoint = "auth"
 			return moejs.Undefined(), errors.New("插件只能更新当前服务商已选账户的认证")
 		}
 		if err := mobileStoreAuth(vm.ctx, provider, account, auth, true); err != nil {
+			vm.fetchPoint = "auth"
 			return moejs.Undefined(), err
 		}
 		return moejs.Bool(true), nil
 	case "fetch":
 		if vm.validationOnly {
+			vm.fetchPoint = "bridge"
 			return moejs.Undefined(), errMobile
 		}
 		if _, bundled := mobileProviderEntry(vm.file); !bundled {
+			vm.fetchPoint = "bridge"
 			return moejs.Undefined(), errMobile
 		}
 		var request mobileFetchInput
 		target, raw := stringAt(1), stringAt(2)
-		if target == "" || json.Unmarshal([]byte(raw), &request) != nil {
+		if json.Unmarshal([]byte(raw), &request) != nil {
+			vm.fetchPoint = "decode"
 			return moejs.Undefined(), errMobile
 		}
 		if request.Proxy == "" {
@@ -558,6 +570,7 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		}
 		value, err := vm.rt.FromGo(response)
 		if err != nil {
+			vm.fetchPoint = "bridge"
 			return moejs.Undefined(), errMobile
 		}
 		return value, nil
@@ -627,21 +640,33 @@ func (vm *mobileVM) arm(ctx context.Context) func() {
 	}
 }
 
-func (vm *mobileVM) call(ctx context.Context, op string, input, output any) error {
+func (vm *mobileVM) call(ctx context.Context, op string, input, output any) (callErr error) {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	stop := vm.arm(ctx)
 	defer stop()
-	vm.failure = ""
+	vm.failure, vm.fetchPoint = "", ""
 	vm.bindAuth(op, input)
-	defer func() { vm.authScope, vm.failure = nil, "" }()
+	defer func() {
+		if callErr != nil && vm.fetchPoint != "" && (op == "providerLoad" || op == "providerFetch") {
+			if attempt, _ := ctx.Value(mobileFetchTraceKey{}).(*mobileFetchAttempt); attempt != nil {
+				attempt.FailurePoint = vm.fetchPoint
+			}
+		}
+		vm.authScope, vm.failure, vm.fetchPoint = nil, "", ""
+	}()
 	data, err := json.Marshal(input)
 	if err != nil || len(data) > 8<<20 {
+		vm.fetchPoint = "bridge"
+		if len(data) > 8<<20 {
+			vm.fetchPoint = "limit"
+		}
 		return errors.New("插件输入格式无效或超过 8 MiB 限制")
 	}
 	payload, err := vm.rt.ParseJSON(data)
 	if err != nil {
+		vm.fetchPoint = "decode"
 		return mobileFailure(op, "invalid response")
 	}
 	if !vm.validationOnly && vm.worker == nil {
@@ -677,9 +702,11 @@ func (vm *mobileVM) call(ctx context.Context, op string, input, output any) erro
 	}
 	raw, err := vm.rt.AppendJSON(nil, value)
 	if len(raw) > 8<<20 {
+		vm.fetchPoint = "limit"
 		return errors.New("插件返回结果超过 8 MiB 限制")
 	}
 	if err != nil || json.Unmarshal(raw, output) != nil {
+		vm.fetchPoint = "response_decode"
 		return mobileFailure(op, "invalid response")
 	}
 	return ctx.Err()

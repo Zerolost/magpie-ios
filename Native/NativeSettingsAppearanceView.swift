@@ -7,98 +7,98 @@ struct NativeSettingsAppearanceView: View {
   private var accentRawValue: String = NativeAccentChoice.indigo.rawValue
   @AppStorage(NativeInterfacePreferences.motionKey)
   private var motionRawValue: String = NativeMotionStyle.balanced.rawValue
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
+  @Environment(\.nativeMotion) private var motion
   @State private var previewShifted: Bool = false
 
   private var accent: NativeAccentChoice {
     NativeAccentChoice(rawValue: accentRawValue) ?? .indigo
   }
 
-  private var motion: NativeMotionStyle {
-    NativeMotionStyle(rawValue: motionRawValue) ?? .balanced
-  }
-
   private var previewDisabled: Bool {
-    reduceMotion || motion == .off
+    !motion.enabled
   }
 
   var body: some View {
     Form {
-      Section {
-        Picker("界面外观", selection: $appearance) {
-          ForEach(NativeInterfaceAppearance.allCases) { option in
-            Text(option.title).tag(option)
+      Group {
+        Section {
+          Picker("界面外观", selection: $appearance) {
+            ForEach(NativeInterfaceAppearance.allCases) { option in
+              Text(option.title).tag(option)
+            }
           }
+          .accessibilityIdentifier("magpie.appearance.scheme")
+        } footer: {
+          Text("选择应用界面的浅色或深色样式；跟随系统会自动适配设备外观。")
         }
-        .accessibilityIdentifier("magpie.appearance.scheme")
-      } footer: {
-        Text("选择应用界面的浅色或深色样式；跟随系统会自动适配设备外观。")
-      }
 
-      Section {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 12)], spacing: 12) {
-          ForEach(NativeAccentChoice.allCases) { option in
-            accentButton(option)
+        Section {
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 12)], spacing: 12) {
+            ForEach(NativeAccentChoice.allCases) { option in
+              accentButton(option)
+            }
           }
+          .padding(.vertical, 4)
+          .accessibilityIdentifier("magpie.appearance.accentOptions")
+        } header: {
+          Text("强调色")
+        } footer: {
+          Text("强调色会应用到按钮、选中状态和系统控件。")
         }
-        .padding(.vertical, 4)
-        .accessibilityIdentifier("magpie.appearance.accentOptions")
-      } header: {
-        Text("强调色")
-      } footer: {
-        Text("强调色会应用到按钮、选中状态和系统控件。")
-      }
 
-      Section {
-        Picker("动画风格", selection: $motionRawValue) {
-          ForEach(NativeMotionStyle.allCases) { option in
-            Text(option.title).tag(option.rawValue)
+        Section {
+          Picker("动画风格", selection: $motionRawValue) {
+            ForEach(NativeMotionStyle.allCases) { option in
+              Text(option.title).tag(option.rawValue)
+            }
           }
+          .accessibilityIdentifier("magpie.appearance.motion")
+          Text(motion.style.detail)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        } header: {
+          Text("动画")
+        } footer: {
+          Text("系统开启“减少动态效果”时，应用会自动停用动画，以遵循辅助功能偏好。")
         }
-        .accessibilityIdentifier("magpie.appearance.motion")
-        Text(motion.detail)
-          .font(.footnote)
-          .foregroundStyle(.secondary)
-      } header: {
-        Text("动画")
-      } footer: {
-        Text("系统开启“减少动态效果”时，应用会自动停用动画，以遵循辅助功能偏好。")
-      }
 
-      Section("预览") {
-        HStack(spacing: 14) {
-          ZStack(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-              .fill(accent.color.opacity(0.12))
-              .frame(width: 44, height: 44)
-            Image(systemName: "sparkles")
-              .font(.title2.weight(.semibold))
-              .foregroundStyle(accent.color)
-              .frame(width: 44, height: 44)
-              .offset(x: previewShifted ? 6 : 0)
-              .accessibilityHidden(true)
+        Section("预览") {
+          HStack(spacing: 14) {
+            ZStack(alignment: .leading) {
+              RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(accent.color.opacity(0.12))
+                .frame(width: 44, height: 44)
+              Image(systemName: "sparkles")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(accent.color)
+                .frame(width: 44, height: 44)
+                .offset(x: previewShifted ? 6 : 0)
+                .accessibilityHidden(true)
+            }
+            .frame(width: 50, height: 44)
+            VStack(alignment: .leading, spacing: 3) {
+              Text("界面预览")
+                .font(.body.weight(.medium))
+              Text("外观、强调色与动画设置即时生效")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
           }
-          .frame(width: 50, height: 44)
-          VStack(alignment: .leading, spacing: 3) {
-            Text("界面预览")
-              .font(.body.weight(.medium))
-            Text("外观、强调色与动画设置即时生效")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .fixedSize(horizontal: false, vertical: true)
+          .frame(minHeight: 52)
+          Button(previewDisabled ? "动画预览已停用" : "播放动画预览") {
+            motion.perform {
+              previewShifted.toggle()
+            }
           }
-          Spacer(minLength: 0)
+          .disabled(previewDisabled)
+          .accessibilityIdentifier("magpie.appearance.preview")
         }
-        .frame(minHeight: 52)
-        Button(previewDisabled ? "动画预览已停用" : "播放动画预览") {
-          withAnimation(motion.animation(reducedMotion: reduceMotion)) {
-            previewShifted.toggle()
-          }
-        }
-        .disabled(previewDisabled)
-        .accessibilityIdentifier("magpie.appearance.preview")
       }
+      .listRowBackground(NativePalette.card)
     }
+    .magpieMotion(value: accentRawValue)
     .tint(accent.color)
     .magpiePage()
     .navigationTitle("外观与动画")

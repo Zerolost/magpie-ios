@@ -102,13 +102,14 @@ struct NativePluginsScreen: View {
   @State private var showingLocalPluginImporter: Bool = false
   @State private var pickedPlugin: Result<[URL], Error>?
   @State private var showingHelp: Bool = false
+  @Environment(\.nativeMotion) private var motion
   @State private var browserDestination: NativeBrowserDestination?
   @State private var shareItem: NativeShareItem?
 
   private var tools: NativePluginTools {
-    let mode: Binding<PluginMode> = Binding(get: { session.pluginDestination.mode }, set: { choice in
+    let mode: Binding<PluginMode> = Binding(get: { session.pluginDestination.mode }, set: { choice, transaction in
       guard session.pluginDestination.mode != choice else { return }
-      session.selectPluginMode(choice)
+      motion.perform(in: transaction) { session.selectPluginMode(choice) }
     })
     return NativePluginTools(model: model, mode: mode, showHelp: { showingHelp = true }, openImporter: {
       model.pluginFilePickerIsVisible = true
@@ -118,7 +119,7 @@ struct NativePluginsScreen: View {
 
   var body: some View {
     NativeWebScreen(model: model, session: session, pageControls: session.controls, requestedView: "plugins", pluginTools: tools, toolbarPage: .plugins)
-    .sheet(isPresented: $showingHelp) {
+    .magpieSheet(isPresented: $showingHelp) {
       NavigationStack {
         ScrollView {
           VStack(alignment: .leading, spacing: 16) {
@@ -137,9 +138,11 @@ struct NativePluginsScreen: View {
         .magpiePage()
         .navigationTitle("插件使用说明")
         .navigationBarTitleDisplayMode(.inline)
+        .magpieToolbarTitle("插件使用说明", page: .sheet)
         .toolbar {
           ToolbarItem(placement: .confirmationAction) {
             Button("完成") { showingHelp = false }
+              .magpieToolbarEntrance(pair: .trailingConfirm, page: .sheet)
               .accessibilityIdentifier("magpie.plugins.help.dismiss")
           }
         }
@@ -148,7 +151,7 @@ struct NativePluginsScreen: View {
       .presentationDetents([.medium, .large])
       .presentationDragIndicator(.visible)
     }
-    .sheet(isPresented: $showingLocalPluginImporter, onDismiss: {
+    .magpieSheet(isPresented: $showingLocalPluginImporter, onDismiss: {
       model.pluginFilePickerIsVisible = false
       defer { model.advanceIncomingItems() }
       guard let result = pickedPlugin else { return }
@@ -173,12 +176,12 @@ struct NativePluginsScreen: View {
     .magpieOnChange(of: model.selectedDocumentURL) { _, url in
       if let url, model.pluginScreenIsVisible { shareItem = NativeShareItem(url: url) }
     }
-    .sheet(item: $shareItem) { item in
+    .magpieSheet(item: $shareItem) { item in
       NativeActivitySheet(items: [item.url])
         .magpieSheet()
         .presentationDetents([.medium, .large])
     }
-    .sheet(item: $browserDestination) { item in
+    .magpieSheet(item: $browserDestination) { item in
       NativeBrowserScreen(url: item.url).ignoresSafeArea()
     }
     .modifier(NativeRootAlertsModifier(model: model, browserDestination: $browserDestination, inPluginsScreen: true, noticeSuppressed: showingHelp))
@@ -342,13 +345,16 @@ struct NativePluginTools: ToolbarContent {
       }
       ToolbarItem(placement: .topBarTrailing) {
         Button(action: openImporter) {
-          Group {
+          ZStack {
             if model.isImportingLocalPlugin {
-              ProgressView()
+              ProgressView().transition(.scale.combined(with: .opacity))
             } else {
-              Label("导入插件", systemImage: "square.and.arrow.down").labelStyle(.iconOnly)
+              Label("导入插件", systemImage: "square.and.arrow.down")
+                .labelStyle(.iconOnly)
+                .transition(.scale.combined(with: .opacity))
             }
           }
+          .magpieMotion(value: model.isImportingLocalPlugin)
           .magpieToolbarEntrance(pair: .trailingPluginImport, page: toolbarPage)
         }
         .disabled(model.localState != .running || model.isImportingLocalPlugin)

@@ -89,10 +89,14 @@ struct NativeStorageView: View {
     }
     .listStyle(.insetGrouped)
     .magpiePage()
+    .magpieMotion(value: busy)
     .navigationTitle("缓存与插件数据")
     .toolbar {
       ToolbarItem(placement: .navigationBarTrailing) {
-        Button { Task { await update() } } label: { Label("刷新用量", systemImage: "arrow.clockwise") }
+        Button { Task { await update() } } label: {
+          Label("刷新用量", systemImage: "arrow.clockwise")
+            .magpieToolbarEntrance(pair: .trailingReload, page: .detail(.storage))
+        }
           .disabled(!available || busy)
       }
     }

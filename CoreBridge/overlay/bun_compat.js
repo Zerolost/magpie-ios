@@ -1511,7 +1511,7 @@ const mobileHostInfo = JSON.parse(mobileIO('processInfo'))
 const mobileSystemUnsupported = () => { throw Object.assign(new Error('iOS host information is unavailable'), {code:'ENOTSUP'}) }
 const mobileSystem = Object.freeze({
   homedir:()=>'/data', tmpdir:mobileSystemUnsupported, platform:()=> 'ios', arch:()=>mobileHostInfo.arch, EOL:'\n',
-  hostname:mobileSystemUnsupported, type:()=> 'Darwin', release:mobileSystemUnsupported, version:mobileSystemUnsupported,
+  hostname:mobileSystemUnsupported, type:()=> 'Darwin', release:()=>mobileHostInfo.release, version:mobileSystemUnsupported,
   machine:()=>mobileHostInfo.arch, endianness:()=> 'LE', cpus:mobileSystemUnsupported, totalmem:mobileSystemUnsupported,
   freemem:mobileSystemUnsupported, uptime:mobileSystemUnsupported, networkInterfaces:mobileSystemUnsupported,
   userInfo:mobileSystemUnsupported,
@@ -3789,9 +3789,515 @@ const mobileAssert = (() => {
   }))
 })()
 
+const mobileHttpClient = protocol => {
+  const invalid = (code,message) => Object.assign(new TypeError(message),{code})
+  const validateHeaderName = key => {
+    if (typeof key!=='string' || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(key)) throw invalid('ERR_INVALID_HTTP_TOKEN','Invalid HTTP name')
+  }
+  const validateHeaderValue = (key,value) => {
+    if (value===undefined) throw invalid('ERR_HTTP_INVALID_HEADER_VALUE','Missing HTTP header')
+    if (/[^\t\x20-\x7e\x80-\xff]/.test(String(value))) throw invalid('ERR_INVALID_CHAR','Invalid HTTP value')
+  }
+  class ClientRequest extends mobileEvents {
+    constructor(input,options,callback) {
+      super()
+      if (typeof options==='function') {callback=options;options={}}
+      const uri = typeof input==='string' || input instanceof URL ? new URL(String(input)) : null
+      const opts = {...(uri ? {} : input),...options}
+      if ((opts.protocol||uri?.protocol||protocol)!==protocol || (uri && uri.protocol!==protocol)) throw invalid('ERR_INVALID_PROTOCOL','Unexpected protocol')
+      if (opts.socketPath || opts.createConnection || opts.rejectUnauthorized===false || opts.agent || opts.key || opts.cert || opts.ca || opts.lookup) throw invalid('ENOTSUP','Custom networking requires a remote instance')
+      const hostname = opts.hostname || opts.host || uri?.hostname || 'localhost'
+      const port = opts.port ?? uri?.port
+      this.host = hostname
+      this.protocol = protocol
+      this.path = opts.path || (uri ? uri.pathname + uri.search : '/')
+      if (!this.path.startsWith('/') || /[\r\n ]/.test(this.path) || /[\s@/?#\\]/.test(hostname) || (port && !/^\d+$/.test(String(port)))) throw invalid('ERR_INVALID_URL','Invalid HTTP destination')
+      const host = hostname.includes(':') && !hostname.startsWith('[') ? '['+hostname+']' : hostname
+      this.target = protocol+'//'+host+(port ? ':'+port : '')+this.path
+      if (uri && /^\w+:\/\/[^/]*@/.test(uri.href)) throw invalid('ERR_INVALID_URL','Credentials in URLs are unsupported')
+      this.method = String(opts.method||'GET').toUpperCase()
+      validateHeaderName(this.method)
+      this.chunks=[]
+      this.size=0
+      this.headers=Object.create(null)
+      this.names=Object.create(null)
+      this.timeout=Number(opts.timeout || 0)
+      this.destroyed=this.aborted=this.finished=this.headersSent=this.writableEnded=false
+      for (const [k,v] of Object.entries(opts.headers||{})) this.setHeader(k,v)
+      if (opts.auth && !this.hasHeader('authorization')) this.setHeader('Authorization','Basic '+Buffer.from(opts.auth).toString('base64'))
+      if (callback) this.once('response',callback)
+      this.signal=opts.signal
+      this.cancel=()=>this.destroy(Object.assign(mobileAbortError(),{cause:opts.signal?.reason}))
+      if (this.signal?.aborted) Promise.resolve().then(this.cancel)
+      else this.signal?.addEventListener?.('abort',this.cancel,{once:true})
+    }
+    setHeader(k,v) {
+      if(this.headersSent) throw invalid('ERR_HTTP_HEADERS_SENT','Headers already sent')
+      validateHeaderName(k)
+      validateHeaderValue(k,v)
+      this.names[k.toLowerCase()]=k
+      this.headers[k.toLowerCase()]=v
+      return this
+    }
+    getHeader(k) {return this.headers[k.toLowerCase()]}
+    getHeaderNames() {return Object.keys(this.headers)}
+    getRawHeaderNames() {return Object.values(this.names)}
+    hasHeader(k) {return this.getHeader(k)!==undefined}
+    getHeaders() {return Object.assign(Object.create(null),this.headers)}
+    removeHeader(k) {
+      if(this.headersSent) throw invalid('ERR_HTTP_HEADERS_SENT','Headers already sent')
+      delete this.names[k.toLowerCase()]
+      delete this.headers[k.toLowerCase()]
+    }
+    setTimeout(ms,fn) {
+      if(!Number.isFinite(ms)||ms<0) throw new RangeError('Invalid timeout')
+      this.timeout=ms
+      if(fn)this.once('timeout',fn)
+      return this
+    }
+    abort() {
+      if(this.destroyed)return
+      this.aborted=true
+      Promise.resolve().then(()=>this.emit('abort'))
+      this.destroy()
+    }
+    destroy(error) {
+      if(this.destroyed)return this
+      this.destroyed=true
+      this.chunks=[]
+      this.signal?.removeEventListener?.('abort',this.cancel)
+      Promise.resolve().then(()=>{if(error)this.emit('error',error);this.emit('close')})
+      return this
+    }
+    write(data,encoding,callback) {
+      if(this.finished || this.destroyed) throw invalid('ERR_STREAM_WRITE_AFTER_END','Request ended')
+      if(typeof encoding==='function'){callback=encoding;encoding=undefined}
+      const bytes=Buffer.from(data,encoding)
+      if(this.size+bytes.length>mobileBufferLimit) throw new RangeError('Request exceeds byte limit')
+      this.headersSent=true
+      this.size+=bytes.length
+      if(bytes.length)this.chunks.push(bytes)
+      if(callback)Promise.resolve().then(()=>callback())
+      return true
+    }
+    end(data,encoding,callback) {
+      if(typeof data==='function'){callback=data;data=undefined}
+      if(typeof encoding==='function'){callback=encoding;encoding=undefined}
+      if(callback)this.once('finish',callback)
+      if(this.finished || this.destroyed)return this
+      if(data!=null)this.write(data,encoding)
+      this.finished=this.writableEnded=this.headersSent=true
+      Promise.resolve().then(()=>this.send()).catch(e=>this.destroy(e))
+      return this
+    }
+    async send() {
+      if(this.destroyed)return
+      const headers=Object.create(null)
+      for (const [k,v] of Object.entries(this.headers)) headers[k]=Array.isArray(v)?v.join(k==='cookie'?'; ':', '):String(v)
+      const options={headers,method:this.method,manualRedirect:true,http2:!!this.h2,proxy:mobileFetchProxy,timeoutMs:Math.ceil(this.timeout)}
+      if(this.chunks.length) options.bodyBase64=Buffer.concat(this.chunks).toString('base64')
+      this.chunks=[]
+      this.emit('finish')
+      if(this.destroyed)return
+      const raw=await mobileIO('fetch',this.target,JSON.stringify(options))
+      if(this.destroyed)return
+      if(raw?.timeout){this.emit('timeout');throw mobileTimeoutError()}
+      if(raw?.error)throw new Error(raw.error)
+      const bytes=Buffer.from(raw.bodyBase64||'','base64')
+      const chunks=function*(){
+        for(let start=0;start<bytes.length;start+=16384) yield bytes.subarray(start,Math.min(start+16384,bytes.length))
+        res.complete=true
+      }
+      const res=mobileNodeStream.Readable.from(chunks(),{objectMode:false})
+      res.statusCode=raw.status
+      res.statusMessage=raw.statusText
+      res.httpVersion=String(raw.proto||'').replace(/^HTTP\//,'')
+      res.headers=Object.create(null)
+      res.rawHeaders=Array.from(raw.rawHeaders||[])
+      res.complete=false
+      res.req=this
+      for(let i=0;i<res.rawHeaders.length;i+=2){
+        const key=res.rawHeaders[i].toLowerCase(), value=res.rawHeaders[i+1]
+        if(key==='set-cookie') (res.headers[key]??=[]).push(value)
+        else if(key in res.headers) res.headers[key]+=(key==='cookie'?'; ':', ')+value
+        else res.headers[key]=value
+      }
+      res.once('close',()=>this.destroy())
+      if(this.h2){
+        if(res.httpVersion!=='2.0')throw new Error('HTTP/2 unavailable')
+        this.pause=()=>{res.pause();return this}
+        this.resume=()=>{res.resume();return this}
+        this.emit('response',{...res.headers,':status':res.statusCode})
+        if(this.destroyed)return
+        res.on('error',e=>this.destroy(e)).on('end',()=>this.emit('end')).on('data',data=>{if(!this.destroyed)this.emit('data',data)})
+      }else if(!this.emit('response',res))res.resume()
+    }
+  }
+  const request=(...args)=>new ClientRequest(...args)
+  const get=(...args)=>request(...args).end()
+  return Object.freeze({request,get,ClientRequest,validateHeaderName,validateHeaderValue})
+}
+const mobileHttpModule=Object.freeze({...http,...mobileHttpClient('http:')})
+const mobileHttpsModule=mobileHttpClient('https:')
+
+const mobileDNS=(()=>{
+  const error=(code,hostname)=>Object.assign(new Error('getaddrinfo '+code),{code,syscall:'getaddrinfo',hostname})
+  const lookup=async(hostname,options={})=>{
+    if(typeof options==='number')options={family:options}
+    if(!options || typeof options!=='object')throw error('ERR_INVALID_ARG_TYPE',hostname)
+    const family=options.family==='IPv4'?4:options.family==='IPv6'?6:options.family??0
+    if(![0,4,6].includes(family))throw error('ERR_INVALID_ARG_VALUE',hostname)
+    if(typeof hostname!=='string')throw error('ERR_INVALID_ARG_TYPE',hostname)
+    if(!hostname)return options.all?[]:{address:null,family:family||4}
+    const order=options.order??(options.verbatim===false?'ipv4first':'verbatim')
+    if(!['ipv4first','ipv6first','verbatim'].includes(order))throw error('ERR_INVALID_ARG_VALUE',hostname)
+    const net=require('node:net')
+    if(net.isIP(hostname)){
+      const result={address:hostname,family:net.isIP(hostname)}
+      return options.all?[result]:result
+    }
+    const raw=mobileIO('lookupHost',hostname,family?'ip'+family:'ip',mobileFetchProxy)
+    if(!raw.startsWith('['))throw error(raw,hostname)
+    const list=JSON.parse(raw).map(address=>({address,family:net.isIP(address)}))
+    if(order!=='verbatim')list.sort((a,b)=>order==='ipv4first'?a.family-b.family:b.family-a.family)
+    return options.all?list:list[0]
+  }
+  return Object.freeze({promises:Object.freeze({lookup}),lookup(host,opts,cb){
+    if(typeof opts==='function'){cb=opts;opts={}}
+    if(typeof cb!=='function')throw error('ERR_INVALID_ARG_TYPE',host)
+    lookup(host,opts).then(r=>Array.isArray(r)?cb(null,r):cb(null,r.address,r.family),e=>cb(e))
+  }})
+})()
+const mobileHTTP2=(()=>{
+  const constants=Object.freeze({HTTP2_HEADER_STATUS:':status',HTTP2_HEADER_METHOD:':method',HTTP2_HEADER_PATH:':path',HTTP2_HEADER_SCHEME:':scheme',HTTP2_HEADER_AUTHORITY:':authority',HTTP2_METHOD_GET:'GET',HTTP2_METHOD_POST:'POST',NGHTTP2_NO_ERROR:0,NGHTTP2_CANCEL:8,NGHTTP2_INTERNAL_ERROR:2})
+  const error=code=>Object.assign(new Error(code),{code})
+  function connect(origin,options={},listener){
+    if(typeof options==='function'){listener=options;options={}}
+    const url=new URL(String(origin))
+    if(url.protocol!=='https:' || options.createConnection || options.rejectUnauthorized===false || options.cert || options.ca || options.key || options.servername || listener)throw error('ERR_HTTP2_UNSUPPORTED_PROTOCOL')
+    const session=new mobileEvents(), pending=new Set()
+    session.closed=session.destroyed=false
+    const close=()=>{if(session.closed && !pending.size && !session.destroyed){session.destroyed=true;session.emit('close')}}
+    session.close=fn=>{if(fn)session.once('close',fn);session.closed=true;close()}
+    session.destroy=e=>{session.closed=true;for(const item of pending)item.destroy(e);close()}
+    session.request=(h={},opts={})=>{
+      if(session.closed)throw error('ERR_HTTP2_INVALID_SESSION')
+      if(pending.size>=16)throw error('ERR_HTTP2_OUT_OF_STREAMS')
+      const headers=Object.create(null)
+      for(const [key,value] of Object.entries(h)){
+        if(!key.startsWith(':'))headers[key]=value
+        else if(![':method',':path',':scheme',':authority'].includes(key))throw error('ERR_HTTP2_INVALID_PSEUDOHEADER')
+      }
+      if((h[':scheme'] && h[':scheme']!=='https') || (h[':authority'] && h[':authority']!==url.host))throw error('ERR_HTTP2_INVALID_ORIGIN')
+      const method=h[':method']||'GET'
+      const req=mobileHttpsModule.request(url,{headers,method,path:h[':path']||'/',signal:opts.signal})
+      req.h2=true
+      pending.add(req)
+      req.close=(code=0,fn)=>{if(fn)req.once('close',fn);req.rstCode=code;req.destroy()}
+      req.once('close',()=>{pending.delete(req);close()})
+      req.once('finish',()=>{if(req.openTimer)clearTimeout(req.openTimer)})
+      if(opts.endStream??['GET','HEAD','DELETE'].includes(method))req.end()
+      else {
+        req.openTimer=setTimeout(()=>{if(!req.writableEnded)req.destroy(error('ERR_HTTP2_UNSUPPORTED_STREAM'))},50)
+        req.once('close',()=>clearTimeout(req.openTimer))
+      }
+      return req
+    }
+    return session
+  }
+  return Object.freeze({connect,constants})
+})()
+
+const mobileReadline=(()=>{
+  class Interface extends mobileEvents {
+    constructor(options,output){
+      super()
+      if(options?.on)options={input:options,output}
+      if(!options?.input?.on)throw new TypeError('Expected readable input')
+      if(options.terminal===true)throw Object.assign(new Error('Interactive terminals unavailable'),{code:'ENOTSUP'})
+      this.input=options.input
+      this.output=options.output
+      this.terminal=false
+      this.closed=false
+      this.line=''
+      this._prompt=options.prompt??'> '
+      this._decoder=new MobileStringDecoder('utf8')
+      this._pending=null
+      this._cr=false
+      this._line=value=>{
+        if(this._pending){const fn=this._pending.answer;this._pending.clear();fn(value)}
+        else this.emit('line',value)
+      }
+      this._consume=chunk=>{
+        if(this.closed)return
+        const text=typeof chunk==='string'?chunk:this._decoder.write(chunk)
+        if(!text.length)return
+        let start=this._cr&&text[0]==='\n'?1:0
+        this._cr=false
+        for(let i=start;i<text.length&&!this.closed;i++){
+          if(text[i]!=='\r'&&text[i]!=='\n')continue
+          const value=this.line+text.slice(start,i)
+          this.line=''
+          if(text[i]==='\r'){
+            if(text[i+1]==='\n')i++
+            else if(i+1===text.length)this._cr=true
+          }
+          start=i+1
+          this._line(value)
+        }
+        this.line+=text.slice(start)
+        if(this.line.length>1048576)this._error(new RangeError('Input line exceeds limit'))
+      }
+      this._end=()=>{
+        this.line+=this._decoder.end()
+        if(this.line)this._line(this.line)
+        this.line=''
+        this.close()
+      }
+      this._error=e=>{try{this.emit('error',e)}finally{this.close()}}
+      this.input.once('end',this._end).on('error',this._error).on('data',this._consume)
+    }
+    setPrompt(value){this._prompt=String(value)}
+    getPrompt(){return this._prompt}
+    prompt(){this.output?.write(this._prompt);this.input.resume()}
+    pause(){this.input.pause();this.emit('pause');return this}
+    resume(){this.input.resume();this.emit('resume');return this}
+    question(query,opts,answer){
+      if(typeof opts==='function'){answer=opts;opts={}}
+      if(this.closed||this._pending)throw Object.assign(new Error('Question unavailable'),{code:'ERR_USE_AFTER_CLOSE'})
+      if(typeof answer!=='function')throw new TypeError('Missing callback')
+      if(opts?.signal?.aborted)return
+      const clear=()=>{this._pending=null;opts?.signal?.removeEventListener('abort',clear)}
+      this._pending={clear,answer}
+      opts?.signal?.addEventListener('abort',clear,{once:true})
+      this.output?.write(query)
+      this.input.resume()
+    }
+    close(){
+      if(this.closed)return
+      this.closed=true
+      this._pending?.clear()
+      this.input.removeListener('data',this._consume).removeListener('end',this._end).removeListener('error',this._error)
+      this.input.pause()
+      this.emit('close')
+    }
+    [Symbol.asyncIterator](){
+      const queue=[],waiters=[]
+      let done=this.closed,failure=null
+      const line=value=>{if(waiters.length)waiters.shift().resolve({value,done:false});else queue.push(value);if(queue.length>=512)this.input.pause()}
+      const end=()=>{done=true;for(const w of waiters.splice(0))failure?w.reject(failure):w.resolve({done:true});this.off('line',line).off('error',error).off('close',end)}
+      const error=e=>{failure=e;end()}
+      if(!done)this.on('line',line).on('error',error).on('close',end)
+      return {
+        [Symbol.asyncIterator](){return this},
+        next:async()=>{
+          if(queue.length){const value=queue.shift();if(queue.length===128&&!done)this.input.resume();return {value,done:false}}
+          if(failure)throw failure
+          if(done)return {done:true}
+          return new Promise((resolve,reject)=>waiters.push({resolve,reject}))
+        },
+        return:async()=>{this.close();return {done:true}}
+      }
+    }
+  }
+  class PromiseInterface extends Interface {
+    question(query,options={}){
+      return new Promise((resolve,reject)=>{
+        const cleanup=()=>{this.off('close',abort);options.signal?.removeEventListener('abort',abort)}
+        const abort=()=>{cleanup();reject(mobileAbortError())}
+        if(options.signal?.aborted)return abort()
+        this.once('close',abort)
+        options.signal?.addEventListener('abort',abort,{once:true})
+        try{super.question(query,options,v=>{cleanup();resolve(v)})}catch(e){cleanup();reject(e)}
+      })
+    }
+  }
+  const promises=Object.freeze({Interface:PromiseInterface,createInterface:opts=>new PromiseInterface(opts)})
+  return Object.freeze({Interface,createInterface:(...args)=>new Interface(...args),promises})
+})()
+
+const mobileExtraBuiltins = (() => {
+  const stores = new Map()
+  const localStorageState = new WeakMap()
+  const resources = new WeakMap()
+  const activeHooks = new Set()
+  const rootResource = Object.freeze({})
+  let currentResource = rootResource
+  let nextAsyncId = 0
+  const invokeHooks = (name, ...args) => {
+    for (const hook of Array.from(activeHooks)) {
+      const callback = hook.callbacks[name]
+      if (typeof callback === 'function') Reflect.apply(callback, undefined, args)
+    }
+  }
+  const restoreStores = snapshot => {
+    stores.clear()
+    for (const [storage, value] of snapshot) stores.set(storage, value)
+  }
+  const runWithStores = (snapshot, fn, thisArg, args) => {
+    const previous = new Map(stores)
+    restoreStores(snapshot)
+    try { return Reflect.apply(fn, thisArg, args) }
+    finally { restoreStores(previous) }
+  }
+  const captureStores = () => new Map(stores)
+  const requireFunction = (value, name) => {
+    if (typeof value !== 'function') throw Object.assign(new TypeError(`The "${name}" argument must be a function`), {code:'ERR_INVALID_ARG_TYPE'})
+    return value
+  }
+  class AsyncLocalStorage {
+    constructor() { localStorageState.set(this, {disabled:false}) }
+    getStore() {
+      const state = localStorageState.get(this)
+      return state && !state.disabled && stores.has(this) ? stores.get(this) : undefined
+    }
+    run(store, callback, ...args) {
+      requireFunction(callback, 'callback')
+      const state = localStorageState.get(this)
+      if (!state) throw new TypeError('Illegal invocation')
+      const had = stores.has(this)
+      const previous = stores.get(this)
+      state.disabled = false
+      stores.set(this, store)
+      try { return Reflect.apply(callback, undefined, args) }
+      finally {
+        if (had) stores.set(this, previous)
+        else stores.delete(this)
+      }
+    }
+    exit(callback, ...args) {
+      requireFunction(callback, 'callback')
+      const state = localStorageState.get(this)
+      if (!state) throw new TypeError('Illegal invocation')
+      const had = stores.has(this)
+      const previous = stores.get(this)
+      stores.delete(this)
+      try { return Reflect.apply(callback, undefined, args) }
+      finally { if (had) stores.set(this, previous) }
+    }
+    enterWith(store) {
+      const state = localStorageState.get(this)
+      if (!state) throw new TypeError('Illegal invocation')
+      state.disabled = false
+      stores.set(this, store)
+    }
+    disable() {
+      const state = localStorageState.get(this)
+      if (!state) throw new TypeError('Illegal invocation')
+      state.disabled = true
+      stores.delete(this)
+    }
+    static bind(callback) { return AsyncResource.bind(callback) }
+    static snapshot() {
+      const resource = new AsyncResource('AsyncLocalStorage.snapshot')
+      return (callback, ...args) => {
+        requireFunction(callback, 'callback')
+        return resource.runInAsyncScope(callback, undefined, ...args)
+      }
+    }
+  }
+  class AsyncResource {
+    constructor(type, options = {}) {
+      if (typeof type !== 'string') throw Object.assign(new TypeError('The "type" argument must be a string'), {code:'ERR_INVALID_ARG_TYPE'})
+      if (options === null || typeof options !== 'object') throw Object.assign(new TypeError('The "options" argument must be an object'), {code:'ERR_INVALID_ARG_TYPE'})
+      const trigger = options.triggerAsyncId === undefined ? executionAsyncId() : options.triggerAsyncId
+      if (!Number.isSafeInteger(trigger) || trigger < 0) throw Object.assign(new RangeError('The "triggerAsyncId" argument must be a non-negative safe integer'), {code:'ERR_OUT_OF_RANGE'})
+      const state = {id:++nextAsyncId, trigger, type, stores:captureStores(), destroyed:false}
+      resources.set(this, state)
+      invokeHooks('init', state.id, type, trigger, this)
+    }
+    runInAsyncScope(callback, thisArg, ...args) {
+      requireFunction(callback, 'fn')
+      const state = resources.get(this)
+      if (!state) throw new TypeError('Illegal invocation')
+      return runWithStores(state.stores, () => {
+        const previous = currentResource
+        currentResource = this
+        try {
+          invokeHooks('before', state.id)
+          return Reflect.apply(callback, thisArg, args)
+        } finally {
+          try { invokeHooks('after', state.id) }
+          finally { currentResource = previous }
+        }
+      }, undefined, [])
+    }
+    emitDestroy() {
+      const state = resources.get(this)
+      if (!state) throw new TypeError('Illegal invocation')
+      if (!state.destroyed) {
+        state.destroyed = true
+        invokeHooks('destroy', state.id)
+      }
+      return this
+    }
+    asyncId() {
+      const state = resources.get(this)
+      if (!state) throw new TypeError('Illegal invocation')
+      return state.id
+    }
+    triggerAsyncId() {
+      const state = resources.get(this)
+      if (!state) throw new TypeError('Illegal invocation')
+      return state.trigger
+    }
+    bind(callback, thisArg) {
+      requireFunction(callback, 'fn')
+      const resource = this
+      const bound = function(...args) {
+        return resource.runInAsyncScope(callback, thisArg === undefined ? this : thisArg, ...args)
+      }
+      Object.defineProperty(bound, 'asyncResource', {value:resource})
+      return bound
+    }
+    static bind(callback, type = 'bound-anonymous-fn', thisArg) {
+      requireFunction(callback, 'fn')
+      const resource = new AsyncResource(type)
+      const bound = function(...args) {
+        return resource.runInAsyncScope(callback, thisArg === undefined ? this : thisArg, ...args)
+      }
+      Object.defineProperty(bound, 'asyncResource', {value:resource})
+      return bound
+    }
+  }
+  const createHook = callbacks => {
+    if (callbacks === null || typeof callbacks !== 'object') throw Object.assign(new TypeError('The "callbacks" argument must be an object'), {code:'ERR_INVALID_ARG_TYPE'})
+    const state = {callbacks, enabled:false}
+    const hook = {
+      enable() {
+        if (!state.enabled) {
+          state.enabled = true
+          activeHooks.add(state)
+        }
+        return hook
+      },
+      disable() {
+        state.enabled = false
+        activeHooks.delete(state)
+        return hook
+      },
+      get enabled() { return state.enabled }
+    }
+    state.callbacks = callbacks
+    return hook
+  }
+  const executionAsyncId = () => {
+    const state = resources.get(currentResource)
+    return state ? state.id : 0
+  }
+  const triggerAsyncId = () => {
+    const state = resources.get(currentResource)
+    return state ? state.trigger : 0
+  }
+  const executionAsyncResource = () => currentResource
+  return Object.freeze({
+    async_hooks:Object.freeze({AsyncLocalStorage, AsyncResource, createHook, executionAsyncId, executionAsyncResource, triggerAsyncId})
+  })
+})()
+
 const require = (() => {
   const builtins = Object.assign(Object.create(null), {
-    crypto, http, fs:mobileFS, 'fs/promises':mobileFSPromises, os:mobileSystem,
+    ...mobileExtraBuiltins, readline:mobileReadline, 'readline/promises':mobileReadline.promises, tty:Object.freeze({isatty:()=>false}), crypto, http:mobileHttpModule, https:mobileHttpsModule, http2:mobileHTTP2, dns:mobileDNS, 'dns/promises':mobileDNS.promises, fs:mobileFS, 'fs/promises':mobileFSPromises, os:mobileSystem,
     path:mobilePath, 'path/posix':mobilePathPosix, 'path/win32':mobilePathWin32, url:mobileURLModule,
     buffer:Object.freeze({Buffer, SlowBuffer:function SlowBuffer(size) { return Buffer.alloc(size) }, constants:Object.freeze({MAX_LENGTH:mobileBufferLimit, MAX_STRING_LENGTH:536870888})}),
     console, constants:mobileNodeConstants,
@@ -4073,16 +4579,21 @@ async function providerFetch(payload = {}) {
   const requestHeaders = new MobileHeaders(result.headers)
   for (const [key, value] of Object.entries(input.headers || {})) requestHeaders.set(key, value)
   const method = String(input.method || 'POST')
-  const init = {method, headers:requestHeaders, signal}
+  const init = {method, headers:requestHeaders, signal:new MobileAbortSignal(Infinity,[signal])}
   if (method !== 'GET' && method !== 'HEAD') {
     if (input.bodyBase64) init.body = Buffer.from(mobileIO('base64Decode', input.bodyBase64, 'base64'), 'hex')
     else if (input.body) init.body = String(input.body)
   }
   const response = await result.fetch(String(input.url || result.baseURL || provider.api || ''), init)
-  if (!response || typeof response.status !== 'number' || !response.headers || typeof response.arrayBuffer !== 'function') throw new Error('provider loader fetch returned an invalid response')
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  const bodyBase64 = mobileIO('base64Encode', mobileHex(bytes), 'base64')
-  return {response:{status:response.status,statusText:String(response.statusText || ''),url:String(response.url || input.url || ''),headers:mobileHeaderEntries(response.headers),bodyBase64}}
+  try {
+    if (!response || typeof response.status !== 'number' || !response.headers || typeof response.arrayBuffer !== 'function') throw new Error('provider loader fetch returned an invalid response')
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    const bodyBase64 = mobileIO('base64Encode', mobileHex(bytes), 'base64')
+    return {response:{status:response.status,statusText:String(response.statusText || ''),url:String(response.url || input.url || ''),headers:mobileHeaderEntries(response.headers),bodyBase64}}
+  } catch (error) {
+    mobileIO('failure','invalid loader response','loader_response')
+    throw error
+  }
 }
 const providerSessions = new Map()
 const providerApplies = (prompt, inputs) => {

@@ -20,6 +20,7 @@ struct NativeSettingsScreen: View {
       .navigationDestination(for: NativeSettingsPage.self) { page in
         destination(for: page)
           .navigationBarTitleDisplayMode(.inline)
+          .magpieToolbarTitle(page.rawValue, page: .detail(page))
       }
     }
     .onAppear {
@@ -104,11 +105,9 @@ private struct NativeSettingsList: View {
     .scrollDismissesKeyboard(.interactively)
     .navigationTitle("设置")
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      ToolbarItem(placement: .principal) {
-        Text("设置").font(.headline).accessibilityAddTraits(.isHeader).magpieToolbarEntrance(pair: .principalTitle, page: .settings)
-      }
-    }
+    .magpieToolbarTitle("设置", page: .settings)
+    .magpieMotion(value: filtering)
+    .magpieMotion(value: groups.isEmpty)
     .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索设置")
   }
 
