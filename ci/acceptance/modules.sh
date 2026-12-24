@@ -12,7 +12,7 @@ test -d "$ROOT/build/core/source"
 action_sha="${GITHUB_SHA:-$(git rev-parse HEAD)}"
 test -n "$action_sha"
 
-TEST_REGEX='^(TestIOSNode22|TestIOSNPMNode22|TestIOSNPMFSPromises|TestIOSProcessNextTick|TestIOSWorkerPathWin32|TestIOSNPMNodePath|TestMobileProvider)'
+TEST_REGEX='^(TestIOSNode22|TestIOSNPMNode22|TestIOSNPMFS|TestIOSProcessNextTick|TestIOSWorkerPathWin32|TestIOSNPMNodePath|TestMobileProvider)'
 
 printf 'Running module acceptance selector: %s\n' "$TEST_REGEX"
 printf 'Generated source: %s\n' "$ROOT/build/core/source"

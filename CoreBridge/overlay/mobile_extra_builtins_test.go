@@ -84,12 +84,14 @@ storage.disable()
 const disabled=storage.getStore()===undefined
 const events=[]
 const hook=createHook({init(id,type,trigger){events.push(['init',type,trigger>0||trigger===0])},before(){events.push(['before'])},after(){events.push(['after'])}})
-hook.enable()
+const enableReturnsSelf=hook.enable()===hook
+const enabledState=hook.enabled===true
 const hooked=new AsyncResource('hook-fixture',{triggerAsyncId:0})
 hooked.runInAsyncScope(()=>true)
-hook.disable()
+const disableReturnsSelf=hook.disable()===hook
+const disabledState=hook.enabled===false
 hooked.emitDestroy()
-return {run,restored,caught,restoredAfterThrow,scoped,resourceTrigger:resource.triggerAsyncId(),resourceBound,bound,snapshotValue,exited,restoredAfterExit,disabled,events,hookEnabled:hook.enabled,destroyReturnsSelf:resource.emitDestroy()===resource}`,
+return {run,restored,caught,restoredAfterThrow,scoped,resourceTrigger:resource.triggerAsyncId(),resourceBound,bound,snapshotValue,exited,restoredAfterExit,disabled,events,enabledState,disabledState,enableReturnsSelf,disableReturnsSelf,destroyReturnsSelf:resource.emitDestroy()===resource}`,
 		"module-and-string-decoder": `const mod=require('node:module')
 const local=mod.createRequire(new URL('file:///package/src/entry.cjs'))
 const decoder=require('node:string_decoder')

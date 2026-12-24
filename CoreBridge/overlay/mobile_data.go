@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"unicode/utf8"
@@ -22,10 +23,11 @@ const mobileDataFileLimit = 16 << 20
 const mobileFingerprintHistoryLimit = 201
 
 type mobileDataEntry struct {
-	File      bool  `json:"file"`
-	Directory bool  `json:"directory"`
-	Size      int64 `json:"size"`
-	Mtime     int64 `json:"mtimeMs"`
+	Mode      uint32 `json:"mode,omitempty"`
+	File      bool   `json:"file"`
+	Directory bool   `json:"directory"`
+	Size      int64  `json:"size"`
+	Mtime     int64  `json:"mtimeMs"`
 	info      os.FileInfo
 }
 
@@ -443,7 +445,35 @@ func (tree *mobileDataTree) run(op, name string, arg func(int) string) (string, 
 	}
 	switch op {
 	case "dataStat":
+		if entry.info != nil {
+			entry.Mode = uint32(entry.info.Mode().Perm())
+		}
 		return mobileDataJSON(entry)
+	case "dataSync", "dataChmod":
+		var mode uint64
+		if op == "dataChmod" {
+			var err error
+			mode, err = strconv.ParseUint(arg(2), 10, 9)
+			if err != nil {
+				return "", syscall.EINVAL
+			}
+		}
+		if tree.root == nil {
+			return "", nil
+		}
+		f, err := tree.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || entry.info == nil || !os.SameFile(info, entry.info) {
+			return "", syscall.EACCES
+		}
+		if op == "dataChmod" {
+			return "", f.Chmod(os.FileMode(mode))
+		}
+		return "", f.Sync()
 	case "dataReadHex":
 		data, err := tree.read(name)
 		return hex.EncodeToString(data), err

@@ -1543,13 +1543,13 @@ const mobileFSStat = value => {
   const f = mobileFSPath(value)
   if (f.dir) return {isFile:()=>false,isDirectory:()=>true,isSymbolicLink:()=>false,size:0,mtimeMs:0,mtime:new Date(0)}
   const info = JSON.parse(mobileFSCheck(f.resource ? mobileIO('packageStat', f.resource) : mobileIO('dataStat', f.dataRel)))
-  return {isFile:()=>!!info.file,isDirectory:()=>!!info.directory,isSymbolicLink:()=>false,size:Number(info.size||0),mtimeMs:Number(info.mtimeMs||0),mtime:new Date(Number(info.mtimeMs||0))}
+  return {isFile:()=>!!info.file,isDirectory:()=>!!info.directory,isSymbolicLink:()=>false,size:Number(info.size||0),mode:(info.directory?0o40000:0o100000)|(info.mode??(info.directory?0o700:0o600)),mtimeMs:Number(info.mtimeMs||0),mtime:new Date(Number(info.mtimeMs||0))}
 }
 const mobileFSDirents = (list, withFileTypes) => withFileTypes
   ? list.map(e => ({name:e.name, isFile:()=>!!e.file, isDirectory:()=>!!e.dir, isSymbolicLink:()=>false}))
   : list.map(e => e.name)
 const mobileFSEncoding = opts => String(typeof opts === 'string' ? opts : opts?.encoding || '').toLowerCase().replace('-','')
-const mobileFSConstants = Object.freeze({F_OK:0, R_OK:4, W_OK:2, X_OK:1})
+const mobileFSConstants = Object.freeze({F_OK:0, R_OK:4, W_OK:2, X_OK:1, O_RDONLY:0, O_WRONLY:1, O_RDWR:2, O_CREAT:64, O_EXCL:128, O_NOFOLLOW:256, O_TRUNC:512, O_APPEND:1024, O_DSYNC:4096, O_DIRECT:16384, O_DIRECTORY:65536, O_SYNC:1052672, COPYFILE_EXCL:1})
 const mobileNodeConstants = Object.freeze(Object.assign({}, mobileSystem.constants.errno, mobileSystem.constants.signals, mobileFSConstants))
 const mobilePunycode = (() => {
   const maxInt = 0x7fffffff
@@ -1708,6 +1708,371 @@ const mobilePunycode = (() => {
   return Object.freeze({version:'2.1.0', ucs2, decode, encode, toASCII, toUnicode})
 })()
 
+const mobileFSHandles = new Map()
+let mobileFSNextFD = 100
+const mobileFSInvalidFD = () => mobilePathError('EBADF')
+const mobileFSGetHandle = fd => {
+  if (!Number.isInteger(fd) || !mobileFSHandles.has(fd)) throw mobileFSInvalidFD()
+  return mobileFSHandles.get(fd)
+}
+const mobileFSOpenFlags = value => {
+  if (value === undefined) value = 'r'
+  if (typeof value === 'number') {
+    if (!Number.isInteger(value) || value < 0) throw mobilePathError('EINVAL')
+    const access = value & 3
+    if (access > 2) throw mobilePathError('EINVAL')
+    const append = !!(value & mobileFSConstants.O_APPEND)
+    const create = !!(value & mobileFSConstants.O_CREAT)
+    const exclusive = !!(value & mobileFSConstants.O_EXCL)
+    const truncate = !!(value & mobileFSConstants.O_TRUNC)
+    const read = access === mobileFSConstants.O_RDONLY || access === mobileFSConstants.O_RDWR
+    const write = access === mobileFSConstants.O_WRONLY || access === mobileFSConstants.O_RDWR || append || truncate
+    if ((truncate || append) && !write) throw mobilePathError('EINVAL')
+    return {read, write, append, create, exclusive, truncate, raw:value}
+  }
+  if (typeof value !== 'string' || !/^(?:r|rs|r\+|rs\+|w|wx|w\+|wx\+|a|ax|as|a\+|ax\+|as\+)$/.test(value)) throw mobilePathError('EINVAL')
+  return {
+    read:value[0] === 'r' || value.endsWith('+'), write:value[0] !== 'r', append:value[0] === 'a',
+    create:value[0] === 'w' || value[0] === 'a', exclusive:value.includes('x'), truncate:value[0] === 'w', raw:value
+  }
+}
+const mobileFSBytes = (value, opts) => {
+  const encoding = mobileFSEncoding(opts)
+  if (typeof value === 'string') {
+    if (encoding && !Buffer.isEncoding(encoding)) throw mobilePathError('EINVAL')
+    return Buffer.from(value, encoding || 'utf8')
+  }
+  if (value instanceof ArrayBuffer) return Buffer.from(new Uint8Array(value))
+  if (ArrayBuffer.isView(value)) return Buffer.from(new Uint8Array(value.buffer, value.byteOffset, value.byteLength))
+  throw mobilePathError('EINVAL')
+}
+const mobileFSView = value => {
+  if (value instanceof ArrayBuffer) return new Uint8Array(value)
+  if (ArrayBuffer.isView(value) && !(value instanceof DataView)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  throw mobilePathError('EINVAL')
+}
+const mobileFSRange = (value, fallback, limit) => {
+  const result = value === undefined ? fallback : value
+  if (!Number.isSafeInteger(result) || result < 0 || result > limit) throw mobilePathError('EINVAL')
+  return result
+}
+const mobileFSOpenSync = (value, flags = 'r', mode = 0) => {
+  const spec = mobileFSOpenFlags(flags)
+  const f = mobileFSPath(value)
+  if (spec.write && (!f.dataRel || f.dataRel === '.')) throw mobilePathError('EROFS')
+  let info
+  let existed = true
+  try {
+    info = mobileFSStat(value)
+  } catch (error) {
+    if (error.code !== 'ENOENT' || !spec.create) throw error
+    existed = false
+    mobileFS.writeFileSync(value, Buffer.alloc(0), {flag:'wx'})
+    info = mobileFSStat(value)
+  }
+  if (existed && spec.exclusive) throw mobilePathError('EEXIST')
+  if (info.isDirectory() && spec.write) throw mobilePathError('EISDIR')
+  if (spec.truncate) mobileFS.writeFileSync(value, Buffer.alloc(0))
+  let fd = mobileFSNextFD++
+  while (mobileFSHandles.has(fd)) fd = mobileFSNextFD++
+  mobileFSHandles.set(fd, {fd, path:f.path, read:spec.read, write:spec.write, append:spec.append, position:0, directory:info.isDirectory(), flags:spec.raw})
+  return fd
+}
+const mobileFSCloseSync = fd => {
+  mobileFSGetHandle(fd)
+  mobileFSHandles.delete(fd)
+}
+const mobileFSHandleReadSync = (fd, buffer, offset, length, position) => {
+  const state = mobileFSGetHandle(fd)
+  if (!state.read) throw mobilePathError('EBADF')
+  const target = mobileFSView(buffer)
+  const off = mobileFSRange(offset, 0, target.byteLength)
+  const len = mobileFSRange(length, target.byteLength - off, target.byteLength - off)
+  const pos = position === undefined || position === null ? state.position : mobileFSRange(position, 0, Number.MAX_SAFE_INTEGER)
+  const source = mobileFS.readFileSync(state.path)
+  const count = Math.min(len, Math.max(0, source.byteLength - pos))
+  if (count) target.set(source.subarray(pos, pos + count), off)
+  if (position === undefined || position === null) state.position = pos + count
+  return {bytesRead:count, buffer}
+}
+const mobileFSHandleWriteSync = (fd, value, offset, length, position, opts, forceAppend = false) => {
+  const state = mobileFSGetHandle(fd)
+  if (!state.write) throw mobilePathError('EBADF')
+  if (state.directory) throw mobilePathError('EISDIR')
+  const source = typeof value === 'string' ? mobileFSBytes(value, opts) : mobileFSView(value)
+  const off = typeof value === 'string' ? 0 : mobileFSRange(offset, 0, source.byteLength)
+  const len = typeof value === 'string' ? source.byteLength : mobileFSRange(length, source.byteLength - off, source.byteLength - off)
+  const bytes = source.subarray(off, off + len)
+  if (forceAppend || state.append) {
+    mobileFS.appendFileSync(state.path, bytes)
+    state.position = mobileFS.statSync(state.path).size
+    return {bytesWritten:bytes.byteLength, buffer:value}
+  }
+  const pos = position === undefined || position === null ? state.position : mobileFSRange(position, 0, Number.MAX_SAFE_INTEGER)
+  const current = mobileFS.readFileSync(state.path)
+  const end = pos + bytes.byteLength
+  if (!Number.isSafeInteger(end) || end > (1 << 20)) throw mobilePathError('EFBIG')
+  const output = Buffer.alloc(Math.max(current.byteLength, end))
+  output.set(current)
+  if (bytes.byteLength) output.set(bytes, pos)
+  mobileFS.writeFileSync(state.path, output)
+  if (position === undefined || position === null) state.position = end
+  return {bytesWritten:bytes.byteLength, buffer:value}
+}
+const mobileFSTruncatePathSync = (value, length = 0) => {
+  const size = mobileFSRange(length, 0, 1 << 20)
+  const f = mobileFSPath(value)
+  if (!f.dataRel || f.dataRel === '.') throw mobilePathError('EROFS')
+  const info = mobileFSStat(value)
+  if (!info.isFile()) throw mobilePathError('EISDIR')
+  const current = mobileFS.readFileSync(value)
+  const output = Buffer.alloc(size)
+  output.set(current.subarray(0, size))
+  mobileFS.writeFileSync(value, output)
+}
+const mobileFSHandleReadFileSync = (fd, opts) => {
+  const state = mobileFSGetHandle(fd)
+  if (!state.read) throw mobilePathError('EBADF')
+  const encoding = mobileFSEncoding(opts)
+  if (encoding && !Buffer.isEncoding(encoding)) throw mobilePathError('EINVAL')
+  const source = mobileFS.readFileSync(state.path)
+  const output = Buffer.from(source.subarray(state.position))
+  state.position = source.byteLength
+  return encoding ? output.toString(encoding) : output
+}
+const mobileFSReadFileValue = (value, opts) => Number.isInteger(value) ? mobileFSHandleReadFileSync(value, opts) : mobileFS.readFileSync(value, opts)
+const mobileFSWriteFileValue = (value, data, opts) => {
+  if (!Number.isInteger(value)) return mobileFS.writeFileSync(value, data, opts)
+  const bytes = mobileFSBytes(data, opts)
+  mobileFSHandleWriteSync(value, bytes, 0, bytes.byteLength, null)
+}
+const mobileFSAppendFileValue = (value, data, opts) => {
+  if (!Number.isInteger(value)) return mobileFS.appendFileSync(value, data, opts)
+  const bytes = mobileFSBytes(data, opts)
+  mobileFSHandleWriteSync(value, bytes, 0, bytes.byteLength, null, undefined, true)
+}
+const mobileFSCallback = (callback, operation) => {
+  if (typeof callback !== 'function') throw new TypeError('Expected a callback')
+  Promise.resolve().then(operation).then(value => callback(null, value), error => callback(error))
+}
+const mobileFSCallbackIO = (callback, operation) => {
+  if (typeof callback !== 'function') throw new TypeError('Expected a callback')
+  Promise.resolve().then(operation).then(result => callback(null, result.bytesRead ?? result.bytesWritten, result.buffer), error => callback(error))
+}
+const mobileFSCallbackVector = (callback, operation) => {
+  if (typeof callback !== 'function') throw new TypeError('Expected a callback')
+  Promise.resolve().then(operation).then(result => callback(null, result.bytesRead ?? result.bytesWritten, result.buffers), error => callback(error))
+}
+const mobileFSReadArgs = (buffer, offset, length, position) => {
+  if (buffer && typeof buffer === 'object' && !ArrayBuffer.isView(buffer) && !(buffer instanceof ArrayBuffer)) {
+    return {buffer:buffer.buffer, offset:buffer.offset, length:buffer.length, position:buffer.position}
+  }
+  return {buffer, offset, length, position}
+}
+const mobileFSWriteArgs = (value, offset, length, position) => {
+  if (value && typeof value === 'object' && !ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer)) {
+    return {value:value.buffer, offset:value.offset, length:value.length, position:value.position, opts:value}
+  }
+  return {value, offset, length, position}
+}
+class FileHandle {
+  constructor(fd) { this.fd = fd }
+  get [Symbol.toStringTag]() { return 'FileHandle' }
+  _state() { return mobileFSGetHandle(this.fd) }
+  async close() {
+    if (this.fd === -1) return
+    const fd = this.fd
+    this.fd = -1
+    if (mobileFSHandles.has(fd)) mobileFSCloseSync(fd)
+  }
+  async stat(opts) { return mobileFSStat(this._state().path) }
+  async read(buffer, offset, length, position) {
+    const args = mobileFSReadArgs(buffer, offset, length, position)
+    return mobileFSHandleReadSync(this.fd, args.buffer, args.offset, args.length, args.position)
+  }
+  async readv(buffers, position) {
+    if (!Array.isArray(buffers)) throw mobilePathError('EINVAL')
+    let bytesRead = 0
+    for (const buffer of buffers) {
+      const result = mobileFSHandleReadSync(this.fd, buffer, 0, undefined, position === undefined || position === null ? null : position + bytesRead)
+      bytesRead += result.bytesRead
+      if (result.bytesRead < mobileFSView(buffer).byteLength) break
+    }
+    return {bytesRead, buffers}
+  }
+  async write(value, offset, length, position) {
+    if (typeof value === 'string') {
+      let pos = offset
+      let opts
+      if (offset && typeof offset === 'object') { pos = offset.position; opts = offset }
+      else if (typeof length === 'string') opts = {encoding:length}
+      return mobileFSHandleWriteSync(this.fd, value, 0, undefined, pos, opts)
+    }
+    const args = mobileFSWriteArgs(value, offset, length, position)
+    return mobileFSHandleWriteSync(this.fd, args.value, args.offset, args.length, args.position, args.opts)
+  }
+  async writev(buffers, position) {
+    if (!Array.isArray(buffers)) throw mobilePathError('EINVAL')
+    let bytesWritten = 0
+    for (const buffer of buffers) {
+      const result = mobileFSHandleWriteSync(this.fd, buffer, 0, undefined, position === undefined || position === null ? null : position + bytesWritten)
+      bytesWritten += result.bytesWritten
+    }
+    return {bytesWritten, buffers}
+  }
+  async readFile(opts) { return mobileFSHandleReadFileSync(this.fd, opts) }
+  async writeFile(data, opts) {
+    const bytes = mobileFSBytes(data, opts)
+    mobileFSHandleWriteSync(this.fd, bytes, 0, bytes.byteLength, null)
+  }
+  async appendFile(data, opts) {
+    const bytes = mobileFSBytes(data, opts)
+    mobileFSHandleWriteSync(this.fd, bytes, 0, bytes.byteLength, null, undefined, true)
+  }
+  async truncate(length = 0) { const state = this._state(); if (!state.write) throw mobilePathError('EBADF'); mobileFSTruncatePathSync(state.path, length) }
+  async sync() { mobileFS.fsyncSync(this.fd) }
+  async chmod(mode) { mobileFS.chmodSync(this._state().path,mode) }
+  async datasync() { mobileFS.fdatasyncSync(this.fd) }
+  createReadStream(opts = {}) { this._state(); return mobileFSCreateReadStream(undefined, {...opts, fd:this}) }
+  createWriteStream(opts = {}) { this._state(); return mobileFSCreateWriteStream(undefined, {...opts, fd:this}) }
+}
+
+const mobileFSStreamOptions = value => {
+  if (value === undefined || value === null) return {}
+  if (typeof value !== 'object' || Array.isArray(value)) throw mobilePathError('EINVAL')
+  return value
+}
+const mobileFSStreamRange = (value, fallback) => {
+  const result = value === undefined ? fallback : value
+  if (!Number.isSafeInteger(result) || result < 0) throw mobilePathError('EINVAL')
+  return result
+}
+const mobileFSStreamHandle = (fd, value, flags) => {
+  if (fd !== undefined && fd !== null) return {fd:typeof fd === 'number' ? fd : fd.fd, own:false}
+  return {fd:mobileFSOpenSync(value, flags), own:true}
+}
+const mobileFSCreateReadStream = (value, rawOptions = {}) => {
+  const options = mobileFSStreamOptions(rawOptions)
+  const start = mobileFSStreamRange(options.start, 0)
+  const end = options.end === undefined ? null : mobileFSStreamRange(options.end, start)
+  if (end !== null && end < start) throw mobilePathError('EINVAL')
+  const autoClose = options.autoClose !== false
+  let handle
+  let offset = start
+  let done = false
+  const fd = options.fd
+  const stream = new mobileNodeStream.Readable({
+    highWaterMark:options.highWaterMark === undefined ? 64 * 1024 : options.highWaterMark,
+    read(size) {
+      if (done) return
+      try {
+        if (!handle) {
+          handle = mobileFSStreamHandle(fd, value, options.flags === undefined ? 'r' : options.flags)
+          stream.fd = handle.fd
+          stream.emit('open', handle.fd)
+          stream.emit('ready')
+        }
+        const state = mobileFSGetHandle(handle.fd)
+        const source = mobileFS.readFileSync(state.path)
+        const limit = end === null ? source.byteLength : Math.min(source.byteLength, end + 1)
+        if (offset >= limit) {
+          done = true
+          stream.push(null)
+          if (autoClose) { mobileFSCloseSync(handle.fd); handle = null }
+          return
+        }
+        const count = Math.min(Math.max(1, Number(size) || stream.readableHighWaterMark), limit - offset)
+        const chunk = source.subarray(offset, offset + count)
+        offset += chunk.byteLength
+        stream.bytesRead += chunk.byteLength
+        stream.push(chunk)
+      } catch (error) {
+        done = true
+        stream.destroy(error)
+      }
+    },
+    destroy(error, callback) {
+      if (autoClose && handle) {
+        try { mobileFSCloseSync(handle.fd) } catch (closeError) { if (!error) error = closeError }
+      }
+      callback(error)
+    }
+  })
+  stream.path = typeof value === 'string' ? value : value instanceof URL ? value : undefined
+  stream.fd = null
+  stream.bytesRead = 0
+  stream.close = callback => {
+    if (handle && autoClose) {
+      try { mobileFSCloseSync(handle.fd); handle = null } catch (error) { if (typeof callback === 'function') return mobileFSCallback(callback, () => { throw error }) }
+    }
+    if (typeof callback === 'function') Promise.resolve().then(() => callback())
+    return stream
+  }
+  if (options.encoding !== undefined) stream.setEncoding(options.encoding)
+  if (options.signal) mobileNodeStream.addAbortSignal(options.signal, stream)
+  return stream
+}
+const mobileFSCreateWriteStream = (value, rawOptions = {}) => {
+  const options = mobileFSStreamOptions(rawOptions)
+  const flags = options.flags === undefined ? 'w' : options.flags
+  const autoClose = options.autoClose !== false
+  const start = options.start === undefined ? null : mobileFSStreamRange(options.start, 0)
+  let handle
+  let initial = true
+  const ensure = () => {
+    if (handle) return
+    handle = mobileFSStreamHandle(options.fd, value, flags)
+    stream.fd = handle.fd
+    const state = mobileFSGetHandle(handle.fd)
+    if (start !== null && !state.append) state.position = start
+    stream.emit('open', handle.fd)
+    stream.emit('ready')
+  }
+  const stream = new mobileNodeStream.Writable({
+    highWaterMark:options.highWaterMark === undefined ? 16 * 1024 : options.highWaterMark,
+    write(chunk, encoding, callback) {
+      try {
+        ensure()
+        const state = mobileFSGetHandle(handle.fd)
+        const result = mobileFSHandleWriteSync(handle.fd, chunk, 0, undefined, null)
+        stream.bytesWritten += result.bytesWritten
+        initial = false
+        callback()
+      } catch (error) {
+        callback(error)
+      }
+    },
+    final(callback) {
+      try {
+        ensure()
+        if (autoClose) { mobileFSCloseSync(handle.fd); handle = null }
+        callback()
+      } catch (error) {
+        callback(error)
+      }
+    },
+    destroy(error, callback) {
+      if (autoClose && handle) {
+        try { mobileFSCloseSync(handle.fd) } catch (closeError) { if (!error) error = closeError }
+      }
+      callback(error)
+    }
+  })
+  stream.path = typeof value === 'string' ? value : value instanceof URL ? value : undefined
+  stream.fd = null
+  stream.bytesWritten = 0
+  stream.close = callback => {
+    if (handle && autoClose) {
+      try { mobileFSCloseSync(handle.fd); handle = null } catch (error) { if (typeof callback === 'function') return mobileFSCallback(callback, () => { throw error }) }
+    }
+    if (typeof callback === 'function') Promise.resolve().then(() => callback())
+    return stream
+  }
+  if (options.encoding !== undefined) stream.setDefaultEncoding(options.encoding)
+  if (options.signal) mobileNodeStream.addAbortSignal(options.signal, stream)
+  return stream
+}
+
 const mobileFS = Object.freeze({
   constants: mobileFSConstants,
   existsSync(value) { try { mobileFSStat(value); return true } catch { return false } },
@@ -1716,10 +2081,11 @@ const mobileFS = Object.freeze({
     mobileFSStat(value)
     if ((mode & 2) && !f.dataRel) throw mobilePathError('EROFS')
   },
-  statSync(value,opts) { try { return mobileFSStat(value) } catch (e) { if (opts?.throwIfNoEntry === false && e.code === 'ENOENT') return undefined; throw e } },
+  statSync(value,opts) { if (Number.isInteger(value)) return mobileFSStat(mobileFSGetHandle(value).path); try { return mobileFSStat(value) } catch (e) { if (opts?.throwIfNoEntry === false && e.code === 'ENOENT') return undefined; throw e } },
   lstatSync(value,opts) { return mobileFS.statSync(value,opts) },
   realpathSync(value) { mobileFSStat(value); return mobileFSPath(value).path },
   readFileSync(value,opts) {
+    if (Number.isInteger(value)) return mobileFSReadFileValue(value,opts)
     const f = mobileFSPath(value), enc = mobileFSEncoding(opts)
     if (f.dir) throw mobilePathError('EISDIR')
     if (enc && !['utf8','hex','base64','base64url','latin1','binary','ascii','utf16le','ucs2'].includes(enc)) throw mobilePathError('EINVAL')
@@ -1732,6 +2098,7 @@ const mobileFS = Object.freeze({
     return enc ? buf.toString(enc) : buf
   },
   writeFileSync(value,data,opts) {
+    if (Number.isInteger(value)) return mobileFSWriteFileValue(value,data,opts)
     const f = mobileFSPath(value), enc = mobileFSEncoding(opts)
     if (!f.dataRel || f.dataRel === '.') throw mobilePathError('EROFS')
     if (enc && !Buffer.isEncoding(enc)) throw mobilePathError('EINVAL')
@@ -1748,8 +2115,30 @@ const mobileFS = Object.freeze({
     else mobileFSCheck(mobileIO(flag === 'a' ? 'dataAppendHex' : 'dataWriteHex', f.dataRel, hex))
   },
   appendFileSync(value,data,opts) {
+    if (Number.isInteger(value)) return mobileFSAppendFileValue(value,data,opts)
     const options = typeof opts === 'string' ? {encoding: opts, flag: 'a'} : {...(opts || {}), flag: 'a'}
     mobileFS.writeFileSync(value, data, options)
+  },
+  chmodSync(value,mode) {
+    const f = mobileFSPath(value)
+    if (!f.dataRel) throw mobilePathError('EROFS')
+    if (typeof mode === 'string' && /^[0-7]{1,4}$/.test(mode)) mode = parseInt(mode,8)
+    if (!Number.isInteger(mode) || mode < 0 || mode > 0o777) throw mobilePathError('EINVAL')
+    mobileFSCheck(mobileIO('dataChmod', f.dataRel, String(mode)))
+  },
+  chmod(value,mode,cb) { return mobileFSCallback(cb,()=>mobileFS.chmodSync(value,mode)) },
+  mkdtempSync(prefix,opts) {
+    if (typeof prefix !== 'string') throw new TypeError('Expected directory prefix')
+    for (let i=0;i<12;i++) {
+      const dir = prefix + mobileIO('randomHex','3')
+      try { mobileFS.mkdirSync(dir) } catch (error) { if (error.code === 'EEXIST') continue; throw error }
+      return mobileFSEncoding(opts)==='buffer'?Buffer.from(dir):dir
+    }
+    throw mobilePathError('EEXIST')
+  },
+  mkdtemp(prefix,opts,cb) {
+    if (typeof opts === 'function') { cb = opts; opts = undefined }
+    return mobileFSCallback(cb,()=>mobileFS.mkdtempSync(prefix,opts))
   },
   mkdirSync(value,opts) {
     const f = mobileFSPath(value)
@@ -1796,10 +2185,155 @@ const mobileFS = Object.freeze({
     if (!f1.dataRel || f1.dataRel === '.' || !f2.dataRel || f2.dataRel === '.') throw mobilePathError('EROFS')
     mobileFSCheck(mobileIO('dataRename', f1.dataRel, f2.dataRel))
   },
-  copyFileSync(src,dest) {
+  copyFileSync(src,dest,mode=0) {
     const buf = mobileFS.readFileSync(src)
-    mobileFS.writeFileSync(dest, buf)
+    mobileFS.writeFileSync(dest, buf, mode & mobileFSConstants.COPYFILE_EXCL ? {flag:'wx'} : undefined)
   },
+  openSync(value, flags = 'r', mode = 0) { return mobileFSOpenSync(value, flags, mode) },
+  closeSync(fd) { return mobileFSCloseSync(fd) },
+  fstatSync(fd, opts) { return mobileFSStat(mobileFSGetHandle(fd).path) },
+  readSync(fd, buffer, offset, length, position) {
+    return mobileFSHandleReadSync(fd, buffer, offset, length, position).bytesRead
+  },
+  writeSync(fd, value, offset, length, position) {
+    if (typeof value === 'string') {
+      const pos = typeof offset === 'number' || offset === null || offset === undefined ? offset : null
+      const encoding = typeof length === 'string' ? {encoding:length} : undefined
+      return mobileFSHandleWriteSync(fd, value, 0, undefined, pos, encoding).bytesWritten
+    }
+    const args = mobileFSWriteArgs(value, offset, length, position)
+    return mobileFSHandleWriteSync(fd, args.value, args.offset, args.length, args.position, args.opts).bytesWritten
+  },
+  readvSync(fd, buffers, position) {
+    if (!Array.isArray(buffers)) throw mobilePathError('EINVAL')
+    let bytesRead = 0
+    for (const buffer of buffers) {
+      const result = mobileFSHandleReadSync(fd, buffer, 0, undefined, position === undefined || position === null ? null : position + bytesRead)
+      bytesRead += result.bytesRead
+      if (result.bytesRead < mobileFSView(buffer).byteLength) break
+    }
+    return {bytesRead, buffers}
+  },
+  writevSync(fd, buffers, position) {
+    if (!Array.isArray(buffers)) throw mobilePathError('EINVAL')
+    let bytesWritten = 0
+    for (const buffer of buffers) {
+      const result = mobileFSHandleWriteSync(fd, buffer, 0, undefined, position === undefined || position === null ? null : position + bytesWritten)
+      bytesWritten += result.bytesWritten
+    }
+    return {bytesWritten, buffers}
+  },
+  ftruncateSync(fd, length = 0) {
+    const state = mobileFSGetHandle(fd)
+    if (!state.write) throw mobilePathError('EBADF')
+    return mobileFSTruncatePathSync(state.path, length)
+  },
+  truncateSync(value, length = 0) { return mobileFSTruncatePathSync(value, length) },
+  fsyncSync(fd) {
+    const file = mobileFSPath(mobileFSGetHandle(fd).path)
+    if (!file.dataRel) throw mobilePathError('EROFS')
+    mobileFSCheck(mobileIO('dataSync',file.dataRel))
+  },
+  fdatasyncSync(fd) { mobileFS.fsyncSync(fd) },
+  exists(value, callback) {
+    if (typeof callback !== 'function') throw new TypeError('Expected a callback')
+    Promise.resolve().then(() => mobileFS.existsSync(value)).then(callback)
+  },
+  access(value, mode, callback) {
+    if (typeof mode === 'function') { callback = mode; mode = 0 }
+    return mobileFSCallback(callback, () => mobileFS.accessSync(value, mode))
+  },
+  readFile(value, opts, callback) {
+    if (typeof opts === 'function') { callback = opts; opts = undefined }
+    return mobileFSCallback(callback, () => mobileFSReadFileValue(value, opts))
+  },
+  writeFile(value, data, opts, callback) {
+    if (typeof opts === 'function') { callback = opts; opts = undefined }
+    return mobileFSCallback(callback, () => mobileFSWriteFileValue(value, data, opts))
+  },
+  appendFile(value, data, opts, callback) {
+    if (typeof opts === 'function') { callback = opts; opts = undefined }
+    return mobileFSCallback(callback, () => mobileFSAppendFileValue(value, data, opts))
+  },
+  stat(value, opts, callback) {
+    if (typeof opts === 'function') { callback = opts; opts = undefined }
+    return mobileFSCallback(callback, () => mobileFS.statSync(value, opts))
+  },
+  lstat(value, opts, callback) {
+    if (typeof opts === 'function') { callback = opts; opts = undefined }
+    return mobileFSCallback(callback, () => mobileFS.lstatSync(value, opts))
+  },
+  fstat(fd, opts, callback) {
+    if (typeof opts === 'function') { callback = opts; opts = undefined }
+    return mobileFSCallback(callback, () => mobileFS.fstatSync(fd, opts))
+  },
+  realpath(value, opts, callback) {
+    if (typeof opts === 'function') { callback = opts; opts = undefined }
+    return mobileFSCallback(callback, () => mobileFS.realpathSync(value, opts))
+  },
+  mkdir(value, opts, callback) {
+    if (typeof opts === 'function') { callback = opts; opts = undefined }
+    return mobileFSCallback(callback, () => mobileFS.mkdirSync(value, opts))
+  },
+  readdir(value, opts, callback) {
+    if (typeof opts === 'function') { callback = opts; opts = undefined }
+    return mobileFSCallback(callback, () => mobileFS.readdirSync(value, opts))
+  },
+  unlink(value, callback) { return mobileFSCallback(callback, () => mobileFS.unlinkSync(value)) },
+  rm(value, opts, callback) {
+    if (typeof opts === 'function') { callback = opts; opts = undefined }
+    return mobileFSCallback(callback, () => mobileFS.rmSync(value, opts))
+  },
+  rmdir(value, opts, callback) {
+    if (typeof opts === 'function') { callback = opts; opts = undefined }
+    return mobileFSCallback(callback, () => mobileFS.rmdirSync(value, opts))
+  },
+  rename(oldPath, newPath, callback) { return mobileFSCallback(callback, () => mobileFS.renameSync(oldPath, newPath)) },
+  copyFile(src, dest, mode, callback) {
+    if (typeof mode === 'function') { callback = mode; mode = 0 }
+    return mobileFSCallback(callback, () => mobileFS.copyFileSync(src, dest, mode))
+  },
+  truncate(value, length, callback) {
+    if (typeof length === 'function') { callback = length; length = 0 }
+    return mobileFSCallback(callback, () => mobileFS.truncateSync(value, length))
+  },
+  ftruncate(fd, length, callback) {
+    if (typeof length === 'function') { callback = length; length = 0 }
+    return mobileFSCallback(callback, () => mobileFS.ftruncateSync(fd, length))
+  },
+  fsync(fd, callback) { return mobileFSCallback(callback, () => mobileFS.fsyncSync(fd)) },
+  fdatasync(fd, callback) { return mobileFSCallback(callback, () => mobileFS.fdatasyncSync(fd)) },
+  open(value, flags, mode, callback) {
+    if (typeof flags === 'function') { callback = flags; flags = 'r'; mode = 0 }
+    else if (typeof mode === 'function') { callback = mode; mode = 0 }
+    return mobileFSCallback(callback, () => mobileFSOpenSync(value, flags, mode))
+  },
+  close(fd, callback) { return mobileFSCallback(callback, () => mobileFSCloseSync(fd)) },
+  read(fd, buffer, offset, length, position, callback) {
+    if (typeof position === 'function') { callback = position; position = null }
+    const args = mobileFSReadArgs(buffer, offset, length, position)
+    return mobileFSCallbackIO(callback, () => mobileFSHandleReadSync(fd, args.buffer, args.offset, args.length, args.position))
+  },
+  write(fd, value, offset, length, position, callback) {
+    if (typeof position === 'function') { callback = position; position = null }
+    if (typeof value === 'string') {
+      const pos = typeof offset === 'number' || offset === null || offset === undefined ? offset : null
+      const encoding = typeof length === 'string' ? {encoding:length} : undefined
+      return mobileFSCallback(callback, () => mobileFSHandleWriteSync(fd, value, 0, undefined, pos, encoding))
+    }
+    const args = mobileFSWriteArgs(value, offset, length, position)
+    return mobileFSCallbackIO(callback, () => mobileFSHandleWriteSync(fd, args.value, args.offset, args.length, args.position, args.opts))
+  },
+  readv(fd, buffers, position, callback) {
+    if (typeof position === 'function') { callback = position; position = null }
+    return mobileFSCallbackVector(callback, () => mobileFS.readvSync(fd, buffers, position))
+  },
+  writev(fd, buffers, position, callback) {
+    if (typeof position === 'function') { callback = position; position = null }
+    return mobileFSCallbackVector(callback, () => mobileFS.writevSync(fd, buffers, position))
+  },
+  createReadStream(value, opts) { return mobileFSCreateReadStream(value, opts) },
+  createWriteStream(value, opts) { return mobileFSCreateWriteStream(value, opts) },
   get promises() { return mobileFSPromises }
 })
 const mobileFSPromises = Object.freeze({
@@ -1811,13 +2345,16 @@ const mobileFSPromises = Object.freeze({
   stat:async (...args)=>mobileFS.statSync(...args),
   lstat:async (...args)=>mobileFS.lstatSync(...args),
   realpath:async (...args)=>mobileFS.realpathSync(...args),
+  chmod:async (...args)=>mobileFS.chmodSync(...args),
+  mkdtemp:async (...args)=>mobileFS.mkdtempSync(...args),
   mkdir:async (...args)=>mobileFS.mkdirSync(...args),
   readdir:async (...args)=>mobileFS.readdirSync(...args),
   unlink:async (...args)=>mobileFS.unlinkSync(...args),
   rm:async (...args)=>mobileFS.rmSync(...args),
   rmdir:async (...args)=>mobileFS.rmdirSync(...args),
   rename:async (...args)=>mobileFS.renameSync(...args),
-  copyFile:async (...args)=>mobileFS.copyFileSync(...args)
+  copyFile:async (...args)=>mobileFS.copyFileSync(...args),
+  open:async(value, flags = 'r', mode = 0) => new FileHandle(mobileFSOpenSync(value, flags, mode)),
 })
 const mobileProcessReceived = value => {
   if (value === null) return 'null'
@@ -1983,8 +2520,11 @@ class MobileStringDecoder {
     const data = this.pending ? Buffer.concat([this.pending, view]) : view
     let cut = data.length
     if (this.encoding === 'utf16le') {
-      cut -= cut % 2
-      if (cut && (data[cut - 1] & 0xfc) === 0xd8) cut -= 2
+      const pendingSize = this.pending?.length || 0
+      const needed = pendingSize > 1 ? 4 : pendingSize ? 2 : 0
+      if (cut < needed) cut = 0
+      else if (cut % 2) cut--
+      else if (cut > needed && (data[cut - 1] & 0xfc) === 0xd8) cut -= 2
     } else if (this.encoding === 'base64' || this.encoding === 'base64url') cut -= cut % 3
     this.pending = cut < data.length ? Buffer.from(data.subarray(cut)) : null
     return data.toString(this.encoding, 0, cut)
@@ -4122,8 +4662,9 @@ const mobileExtraBuiltins = (() => {
   const resources = new WeakMap()
   const activeHooks = new Set()
   const rootResource = Object.freeze({})
+  resources.set(rootResource, {id:1, trigger:0})
   let currentResource = rootResource
-  let nextAsyncId = 0
+  let nextAsyncId = 1
   const invokeHooks = (name, ...args) => {
     for (const hook of Array.from(activeHooks)) {
       const callback = hook.callbacks[name]
@@ -4132,7 +4673,7 @@ const mobileExtraBuiltins = (() => {
   }
   const restoreStores = snapshot => {
     stores.clear()
-    for (const [storage, value] of snapshot) stores.set(storage, value)
+    for (const [storage, value] of snapshot) if (!localStorageState.get(storage)?.disabled) stores.set(storage, value)
   }
   const runWithStores = (snapshot, fn, thisArg, args) => {
     const previous = new Map(stores)
@@ -4161,7 +4702,8 @@ const mobileExtraBuiltins = (() => {
       stores.set(this, store)
       try { return Reflect.apply(callback, undefined, args) }
       finally {
-        if (had) stores.set(this, previous)
+        if (state.disabled) stores.delete(this)
+        else if (had) stores.set(this, previous)
         else stores.delete(this)
       }
     }
@@ -4173,7 +4715,10 @@ const mobileExtraBuiltins = (() => {
       const previous = stores.get(this)
       stores.delete(this)
       try { return Reflect.apply(callback, undefined, args) }
-      finally { if (had) stores.set(this, previous) }
+      finally {
+        if (state.disabled) stores.delete(this)
+        else if (had) stores.set(this, previous)
+      }
     }
     enterWith(store) {
       const state = localStorageState.get(this)
@@ -4275,10 +4820,8 @@ const mobileExtraBuiltins = (() => {
         state.enabled = false
         activeHooks.delete(state)
         return hook
-      },
-      get enabled() { return state.enabled }
+      }
     }
-    state.callbacks = callbacks
     return hook
   }
   const executionAsyncId = () => {

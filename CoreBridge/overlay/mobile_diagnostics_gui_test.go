@@ -123,3 +123,25 @@ func TestIOSRuntimeDiagnosticsNotAPIReplyClassificationsAreSafe(t *testing.T) {
 		t.Fatalf("parser diagnostics escaped privacy boundary: %s", data)
 	}
 }
+
+func TestIOSRuntimeDiagnosticsTraceWhitelist(t *testing.T) {
+	IOSSetRuntimeDiagnostics(true)
+	defer IOSSetRuntimeDiagnostics(false)
+	for _, point := range []string{"loader_call", "https://invalid.example", "authorization: FICTIONAL_NATIVE_PRIVACY_"} {
+		IOSRecordRuntimeTrace("provider_fetch", "plugin_loader", "loader_failure", 0, 1, 113, 0, 0, 42, "POST", "chat_completions", point, 327, -1)
+	}
+	IOSRecordRuntimeTrace("provider_transport", "upstream_transport", "completed", 200, 1, 115, 20, 3, 42, "POST", "chat_completions", "", 3701, 115)
+	events := IOSDrainRuntimeDiagnostics()
+	if len(events) != 2 || events[0].SentBytes != nil || events[1].SentBytes == nil || *events[1].SentBytes != 115 || events[0].TraceID != events[1].TraceID {
+		t.Fatalf("inconsistent trace: %+v", events)
+	}
+	raw, err := json.Marshal(events[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{`"trace_id":42`, `"duration_us":327`, `"response_bytes":0`, `"request_bytes":113`, `"failure_point":"loader_call"`} {
+		if !strings.Contains(string(raw), token) {
+			t.Fatal(token, string(raw))
+		}
+	}
+}

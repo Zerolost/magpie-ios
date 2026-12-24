@@ -276,7 +276,7 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 	switch op {
 	case "hmac", "cipher", "pbkdf2", "scrypt", "timingSafeEqual":
 		return vm.mobileCryptoIO(op, stringAt)
-	case "dataStat", "dataReadHex", "dataWriteHex", "dataAppendHex", "dataMkdir", "dataReaddir", "dataRm", "dataRename", "dataUnlink", "packageReaddir":
+	case "dataSync", "dataChmod", "dataStat", "dataReadHex", "dataWriteHex", "dataAppendHex", "dataMkdir", "dataReaddir", "dataRm", "dataRename", "dataUnlink", "packageReaddir":
 		if op == "dataWriteHex" || op == "dataAppendHex" {
 			if !moejs.Arg(args, 2).IsString() || len(args) > 3 && (op != "dataWriteHex" || stringAt(3) != "wx") {
 				return moejs.String("!FS:EINVAL"), nil

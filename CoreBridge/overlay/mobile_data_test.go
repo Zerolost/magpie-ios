@@ -320,3 +320,21 @@ func TestIOSNPMPageDataPersistenceAndIsolation(t *testing.T) {
 		t.Fatalf("storage count mismatch: %+v", row.IOSStorageSize)
 	}
 }
+
+func TestIOSNPMFSMetadataAndTemporaryDirectories(t *testing.T) {
+	vm, dir := iosDataFixture(t)
+	iosDataWant(t, vm, "", "dataWriteHex", "saved", "deadbeef")
+	iosDataWant(t, vm, "", "dataSync", "saved")
+	iosDataWant(t, vm, "", "dataChmod", "saved", "256")
+	info, err := os.Stat(filepath.Join(dir, "saved"))
+	if err != nil || info.Mode().Perm() != 0400 {
+		t.Fatal("file permission mismatch", err)
+	}
+	iosDataWant(t, vm, "!FS:EINVAL", "dataChmod", "saved", "512")
+	iosDataWant(t, vm, "!FS:EACCES", "dataChmod", "../saved", "0")
+	iosDataWant(t, vm, "!FS:ENOENT", "dataSync", "absent")
+	got := iosFSPromisesRuntime(t, `module.exports.onRequest=async()=>{const fs=require('fs'),p=fs.promises;const a=fs.mkdtempSync('/data/a-'),b=await p.mkdtemp('/data/a-');return JSON.stringify([a!==b,a.length,b.length,fs.statSync(a).isDirectory(),fs.statSync(b).isDirectory()])}`)
+	if got != `[true,14,14,true,true]` {
+		t.Fatal(got)
+	}
+}
