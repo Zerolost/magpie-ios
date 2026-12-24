@@ -594,10 +594,10 @@ final class NativeSmokeTests: XCTestCase {
   func testSettingsDestinationsAreAccessibleOffline() {
     let app: XCUIApplication = launchProviders("dark")
     app.tabBars.buttons["设置"].tap()
-    let list: XCUIElement = app.tables.firstMatch
     let tabBar: XCUIElement = app.tabBars.firstMatch
-    XCTAssertTrue(list.waitForExistence(timeout: 8))
+    let navigationBar: XCUIElement = app.navigationBars["设置"].firstMatch
     XCTAssertTrue(tabBar.waitForExistence(timeout: 8))
+    XCTAssertTrue(navigationBar.waitForExistence(timeout: 8))
     for (key, title) in [("about", "关于 Magpie"), ("updates", "版本更新")] {
       let link: XCUIElement = app.descendants(matching: .any)["magpie.settings." + key].firstMatch
       let text: XCUIElement = app.staticTexts[title].firstMatch
@@ -613,8 +613,8 @@ final class NativeSmokeTests: XCTestCase {
       }
       for _ in 0..<8 {
         let visibleLabel: CGRect = labelFrame()
-        if !visibleLabel.isEmpty && visibleLabel.minY >= list.frame.minY && visibleLabel.maxY + 4 <= tabBar.frame.minY { break }
-        list.swipeUp()
+        if !visibleLabel.isEmpty && visibleLabel.minY >= navigationBar.frame.maxY && visibleLabel.maxY + 4 <= tabBar.frame.minY { break }
+        app.swipeUp()
       }
       let row: CGRect = link.frame
       let visibleLabel: CGRect = labelFrame()
