@@ -12,13 +12,13 @@ func TestIOSNotAPIReplyDiagnosticsClassifyResponseBoundaries(t *testing.T) {
 		stage, source, outcome string
 		status                 int
 	}
-	SetIOSNotAnAPIReplyDiagnosticHook(func(stage, source, outcome string, status int) {
+	SetIOSNotAPIReplyDiagnosticHook(func(stage, source, outcome string, status int) {
 		events = append(events, struct {
 			stage, source, outcome string
 			status                 int
 		}{stage, source, outcome, status})
 	})
-	t.Cleanup(func() { SetIOSNotAnAPIReplyDiagnosticHook(nil) })
+	t.Cleanup(func() { SetIOSNotAPIReplyDiagnosticHook(nil) })
 	cases := []struct {
 		name, contentType, encoding, body, want string
 		status                                  int

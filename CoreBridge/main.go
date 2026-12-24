@@ -30,7 +30,7 @@ var runtimeLog *safeLog
 
 func init() {
 	plugin.SetMobileFetchDiagnosticHook(gui.IOSRecordRuntimeDiagnostic)
-	provider.SetIOSNotAnAPIReplyDiagnosticHook(gui.IOSRecordNotAPIReplyDiagnostic)
+	provider.SetIOSNotAPIReplyDiagnosticHook(gui.IOSRecordNotAPIReplyDiagnostic)
 }
 
 type startReply struct {
