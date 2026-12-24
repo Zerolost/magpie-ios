@@ -121,3 +121,18 @@ return {moduleIdentity:local('module')===mod,requireIdentity:local('node:async_h
 		})
 	}
 }
+
+func TestIOSNode22UtilityOptionsAndDomains(t *testing.T) {
+	body := `const {parseArgs,stripVTControlCharacters}=require('node:util')
+const url=require('url')
+const result=parseArgs({options:{verbose:{type:'boolean',short:'v'},name:{type:'string',short:'n'},x:{type:'string',multiple:true},fallback:{type:'boolean',default:true}},args:['-vvnhi','--x=yo','--no-verbose','--x','next','--','-a'],allowNegative:true,allowPositionals:true,tokens:true})
+const errors=[['--unknown'],['-n'],['a']].map(args=>{try{parseArgs({args,options:{name:{type:'string',short:'n'}}})}catch(error){return error.code}})
+const ascii=url.domainToASCII('例子.测试')
+return {result,errors,plain:stripVTControlCharacters('\u001b[31mred\u001b[0m'),ascii,unicode:url.domainToUnicode(ascii)}`
+	want := iosExtraBuiltinsNode22(t, `process.stdout.write(JSON.stringify((function(){`+body+`})()))`)
+	for _, got := range []string{iosExtraBuiltinsMain(t, body), iosExtraBuiltinsWorker(t, body)} {
+		if got != want {
+			t.Fatalf("options and domains: %s vs %s", got, want)
+		}
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"golang.org/x/net/idna"
 	"hash"
 	"io"
 	"math/big"
@@ -268,7 +269,7 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 			if w.listener == "" || w.listener != stringAt(1) {
 				return moejs.Undefined(), errMobile
 			}
-		case "packageRead", "packageText", "packageStat", "packageReaddir", "hmac", "cipher", "pbkdf2", "scrypt", "timingSafeEqual", "time", "uuid", "uuid7", "randomHex", "hash", "base64Encode", "base64Decode", "parseURL", "processInfo", "zlib":
+		case "packageRead", "packageText", "packageStat", "packageReaddir", "hmac", "cipher", "pbkdf2", "scrypt", "timingSafeEqual", "time", "uuid", "uuid7", "randomHex", "hash", "base64Encode", "base64Decode", "parseURL", "domainASCII", "domainUnicode", "processInfo", "zlib":
 		default:
 			return moejs.Undefined(), errMobile
 		}
@@ -338,7 +339,7 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		if err != nil || !filepath.IsAbs(executable) {
 			return moejs.Undefined(), errMobile
 		}
-		info, err := json.Marshal(map[string]string{"execPath": executable, "arch": runtime.GOARCH, "release": iosRuntimeOSRelease()})
+		info, err := json.Marshal(map[string]any{"execPath": executable, "arch": runtime.GOARCH, "release": iosRuntimeOSRelease(), "availableParallelism": runtime.GOMAXPROCS(0)})
 		if err != nil {
 			return moejs.Undefined(), errMobile
 		}
@@ -426,6 +427,15 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 	case "rsaForget":
 		mobileRSAForget(stringAt(1))
 		return moejs.Bool(true), nil
+	case "domainASCII", "domainUnicode":
+		domain, err := idna.Lookup.ToASCII(stringAt(1))
+		if err == nil && op == "domainUnicode" {
+			domain, err = idna.Lookup.ToUnicode(domain)
+		}
+		if err != nil {
+			return moejs.String(""), nil
+		}
+		return moejs.String(domain), nil
 	case "parseURL":
 		target, err := url.Parse(stringAt(1))
 		if err != nil {

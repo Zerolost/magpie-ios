@@ -88,6 +88,9 @@ const result={
   traversal:await code(()=>p.open('/data/../package/package.json','r')),
   packageWrite:await code(()=>p.open('/package/package.json','w')),
   readOnlyWrite:await (async()=>{const readOnly=await p.open(file,'r');return code(()=>readOnly.write('x'))})(),
+  readFilePosition:await (async()=>{const positioned=await p.open(file,'r');const one=Buffer.alloc(1);await positioned.read(one,0,1,null);return positioned.readFile('utf8')})(),
+  doubleCloseFd:await (async()=>{const closed=await p.open(file,'r');await closed.close();await closed.close();return closed.fd})(),
+  callbackReadFilePosition:await (async()=>{const descriptor=fs.openSync(file,'r');const one=Buffer.alloc(1);fs.readSync(descriptor,one,0,1,null);const rest=await new Promise((resolve,reject)=>fs.readFile(descriptor,'utf8',(error,value)=>error?reject(error):resolve(value)));fs.closeSync(descriptor);return rest})(),
   closedStat:await (async()=>{const closed=await p.open(file,'r');await closed.close();return code(()=>closed.stat())})(),
   missingReadStream:await new Promise(resolve=>{const stream=fs.createReadStream(base+'/missing');stream.once('error',error=>resolve(error.code||error.name));stream.resume()}),
   sealedWriteStream:await new Promise(resolve=>{const stream=fs.createWriteStream('/package/not-allowed');stream.once('error',error=>resolve(error.code||error.name));stream.end('x')})
@@ -96,7 +99,7 @@ await handle.close();
 return result;
 })())`
 	got := iosFSPromisesRuntime(t, source)
-	want := `{"invalidFlag":"EINVAL","traversal":"EACCES","packageWrite":"EROFS","readOnlyWrite":"EBADF","closedStat":"EBADF","missingReadStream":"ENOENT","sealedWriteStream":"EROFS"}`
+	want := `{"invalidFlag":"EINVAL","traversal":"EACCES","packageWrite":"EROFS","readOnlyWrite":"EBADF","readFilePosition":"bc","doubleCloseFd":-1,"callbackReadFilePosition":"bc","closedStat":"EBADF","missingReadStream":"ENOENT","sealedWriteStream":"EROFS"}`
 	if got != want {
 		t.Fatalf("FileHandle and stream boundary mismatch: want=%s got=%s", want, got)
 	}

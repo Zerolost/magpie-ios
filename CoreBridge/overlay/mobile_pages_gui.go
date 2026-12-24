@@ -78,17 +78,29 @@ func mobilePageService(w http.ResponseWriter, r *http.Request, p *pluginPage, re
 			return true
 		}
 		trusted := plugin.IOSFingerprintVerified(root)
-		options, _ := json.Marshal(map[string]any{"port": port, "reference": trusted})
+		packageFiles, err := mobilePagePackageFiles(root)
+		if err != nil {
+			http.Error(w, "page service unavailable", http.StatusInternalServerError)
+			return true
+		}
+		options, _ := json.Marshal(map[string]any{"port": port, "reference": trusted, "files": packageFiles, "env": map[string]string{"MAGPIE_ADDR": "127.0.0.1:3425"}})
 		h.Set("Content-Type", "text/javascript; charset=utf-8")
 		io.WriteString(w, "(function(options){\n"+mobilePageRuntime+"\nconst ready=start(function(module,exports,require){\n")
 		w.Write(code)
-		io.WriteString(w, "\n}); ready.catch(fail);})("+string(options)+");")
+		io.WriteString(w, "\n}); ready.then(render).catch(fail);})("+string(options)+");")
 		return true
 	}
 	ui := filepath.Join(root, "dist", "ui")
 	if _, ok := plugin.FileIn(root, "dist/ui/index.html"); !ok {
-		ui = p.dir
-	} else if part == "ui" {
+		ui = filepath.Join(root, "ui")
+		if _, ok := plugin.FileIn(root, "ui/index.html"); !ok {
+			ui = filepath.Join(root, "static")
+			if _, ok := plugin.FileIn(root, "static/index.html"); !ok {
+				ui = root
+			}
+		}
+	}
+	if part == "ui" {
 		part = "index.html"
 	}
 	if part == "" || part == "index.html" {
@@ -227,21 +239,26 @@ func mobilePageGateway(w http.ResponseWriter, r *http.Request, root, endpoint st
 }
 
 const mobilePageRuntime = `
-const mod={exports:{}}, nativeFetch=window.fetch.bind(window), base=new URL('./',location.href), servers=new Map(), files=new Map(), process={env:{},platform:'ios'}, enc=new TextEncoder(), dec=new TextDecoder()
+const mod={exports:{}}, nativeFetch=window.fetch.bind(window), base=new URL('./',location.href), servers=new Map(), files=new Map(), process={env:options.env||{},platform:'ios',cwd:()=>'/data',argv:['node']}, enc=new TextEncoder(), dec=new TextDecoder()
 const fail=err=>{const el=document.createElement('p');el.textContent='页面服务不可用: '+err.message;document.documentElement.append(el)}
+const decodeBase64=value=>{const text=String(value).replace(/-/g,'+').replace(/_/g,'/'), padded=text+'='.repeat((4-text.length%4)%4), raw=atob(padded), bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);return bytes}
 class Buffer extends Uint8Array {
- static from(v){return new Buffer(typeof v==='string'?enc.encode(v):v)}
+ static from(v,encoding){if(typeof v==='string'){if(encoding==='hex'){const out=new Buffer(Math.floor(v.length/2));for(let i=0;i<out.length;i++)out[i]=parseInt(v.slice(i*2,i*2+2),16);return out}if(encoding==='base64'||encoding==='base64url')return new Buffer(decodeBase64(v));return new Buffer(enc.encode(v))}if(v instanceof ArrayBuffer)return new Buffer(new Uint8Array(v));return new Buffer(v||0)}
  static alloc(n){return new Buffer(n)}
+ static byteLength(v,encoding){return Buffer.from(v,encoding).length}
+ static isBuffer(v){return v instanceof Buffer}
  static concat(list){const b=new Buffer(list.reduce((n,x)=>n+x.length,0));let p=0;for(const x of list){b.set(x,p);p+=x.length}return b}
- toString(t){return t==='hex'?Array.from(this,x=>x.toString(16).padStart(2,'0')).join(''):t==='base64'?btoa(String.fromCharCode(...this)):dec.decode(this)}
+ toString(t){if(t==='hex')return Array.from(this,x=>x.toString(16).padStart(2,'0')).join('');if(t==='base64'||t==='base64url'){let value='';for(let i=0;i<this.length;i+=32768)value+=String.fromCharCode(...this.subarray(i,i+32768));const out=btoa(value);return t==='base64url'?out.replaceAll('+','-').replaceAll('/','_').replace(/=+$/,''):out}return dec.decode(this)}
  readUInt32LE(p=0){return new DataView(this.buffer,this.byteOffset).getUint32(p,true)}
  writeUInt32LE(n,p=0){new DataView(this.buffer,this.byteOffset).setUint32(p,n,true)}
 }
+const packageFiles=new Map(Object.entries(options.files||{}).map(([name,value])=>['/package/'+name,Buffer.from(value,'base64')]))
 const token=crypto.getRandomValues(new Buffer(32)).toString('hex'), rand=n=>crypto.getRandomValues(new Buffer(n)), query=new URLSearchParams(location.search)
 window.__FINGERPRINT__={token,initialProvider:query.get('provider')||'',theme:query.get('theme')||'',lang:query.get('lang')||''}
-const path={join:(...xs)=>xs.join('/').replace(/\/+/g,'/'),dirname:x=>x.slice(0,x.lastIndexOf('/')),extname:x=>x.slice(x.lastIndexOf('.')),isAbsolute:x=>x.startsWith('/'),relative:(a,b)=>b.slice(a.length+1)}
-path.resolve=path.join
-function read(p){if(!files.has(p))throw Object.assign(Error('Missing file'),{code:'ENOENT'});return files.get(p)}
+const path={join:(...xs)=>{const out=[];for(const part of xs.join('/').split('/')){if(!part||part==='.')continue;if(part==='..')out.pop();else out.push(part)}return (xs.join('/').startsWith('/')?'/':'')+out.join('/')},dirname:x=>{const value=String(x),i=value.lastIndexOf('/');return i<0?'.':value.slice(0,i)||'/'},basename:x=>String(x).slice(String(x).lastIndexOf('/')+1),extname:x=>{const name=String(x).slice(String(x).lastIndexOf('/')+1),i=name.lastIndexOf('.');return i<0?'':name.slice(i)},isAbsolute:x=>String(x).startsWith('/'),relative:(a,b)=>String(b).slice(String(a).length+1),sep:'/'}
+path.resolve=(...xs)=>path.join(...xs)
+const packageRead=p=>{const key=String(p);if(!packageFiles.has(key))throw Object.assign(Error('Missing package file'),{code:'ENOENT'});return packageFiles.get(key)}
+function read(p){if(packageFiles.has(String(p)))return packageRead(p);if(!files.has(p))throw Object.assign(Error('Missing file'),{code:'ENOENT'});return files.get(p)}
 const dataPath=p=>{const value=String(p);if(value==='/data')return '.';if(!value.startsWith('/data/'))throw Error('Plugin data path is outside /data');const name=value.slice(6);if(!name||name.split('/').some(x=>!x||x==='.'||x==='..'||x.includes('\\')||x.includes(':')))throw Error('Plugin data path is invalid');return name}
 const dataReference=p=>options.reference&&String(p)==='/data/reference.bin'
 const dataTemp=p=>options.reference&&/^\/data\/reference(?:-refresh-[a-zA-Z0-9-]+)?\.bin(?:\.tmp-[0-9a-f]{16})?$/.test(String(p))&&!dataReference(p)
@@ -251,38 +268,56 @@ const pageDataCall=async(operation,p,destination,data)=>{const bytes=data==null?
 const pageDataHex=raw=>{const bytes=new Uint8Array(raw.length/2);for(let i=0;i<bytes.length;i++)bytes[i]=parseInt(raw.slice(i*2,i*2+2),16);return new Buffer(bytes)}
 const fs={
  mkdir:async p=>pageDataCall('mkdir',p),
- readdir:async p=>JSON.parse(await pageDataCall('readdir',p)).map(x=>x.name),
- readFile:async(p,t)=>{if(dataReference(p)){const r=await dataRequest('GET');const b=new Buffer(await r.arrayBuffer());return t?dec.decode(b):b}if(dataTemp(p))return t?read(p).toString():read(p);return t?dec.decode(pageDataHex(await pageDataCall('read',p))):pageDataHex(await pageDataCall('read',p))},
+ readdir:async p=>packageFiles.has(String(p))?[]:JSON.parse(await pageDataCall('readdir',p)).map(x=>x.name),
+ readFile:async(p,t)=>{if(packageFiles.has(String(p))){const b=packageRead(p);return typeof t==='string'||t?.encoding?dec.decode(b):b}if(dataReference(p)){const r=await dataRequest('GET');const b=new Buffer(await r.arrayBuffer());return t?dec.decode(b):b}if(dataTemp(p))return t?read(p).toString():read(p);return t?dec.decode(pageDataHex(await pageDataCall('read',p))):pageDataHex(await pageDataCall('read',p))},
  writeFile:async(p,v)=>{const b=Buffer.from(v);if(dataReference(p)){await dataRequest('POST',b);return}if(dataTemp(p)){files.set(p,b);return}await pageDataCall('write',p,'',b)},
  rename:async(a,b)=>{if(dataTemp(a)&&dataReference(b)){await dataRequest('POST',read(a));files.delete(a);return}if(dataReference(a)||dataReference(b))return;if(dataTemp(a)){files.set(b,read(a));files.delete(a);return}await pageDataCall('rename',a,b)},
- access:async p=>{if(dataReference(p)){await dataRequest('HEAD');return}if(dataTemp(p))return read(p);return pageDataCall('access',p)},
- stat:async p=>{if(dataReference(p)){const r=await dataRequest('HEAD');return {size:Number(r.headers.get('content-length')||0),mtimeMs:Number(r.headers.get('x-magpie-modified')||0)}}if(dataTemp(p))return {size:read(p).length,mtimeMs:Date.now()};return JSON.parse(await pageDataCall('stat',p))},
- unlink:async p=>{if(dataReference(p))return;if(dataTemp(p))return files.delete(p);return pageDataCall('unlink',p)},
- rm:async p=>{if(dataReference(p))return;if(dataTemp(p))return files.delete(p);return pageDataCall('rm',p)},
+ access:async p=>{if(packageFiles.has(String(p)))return;if(dataReference(p)){await dataRequest('HEAD');return}if(dataTemp(p))return read(p);return pageDataCall('access',p)},
+ stat:async p=>{if(packageFiles.has(String(p)))return {size:packageRead(p).length,mtimeMs:0};if(dataReference(p)){const r=await dataRequest('HEAD');return {size:Number(r.headers.get('content-length')||0),mtimeMs:Number(r.headers.get('x-magpie-modified')||0)}}if(dataTemp(p))return {size:read(p).length,mtimeMs:Date.now()};return JSON.parse(await pageDataCall('stat',p))},
+ unlink:async p=>{if(packageFiles.has(String(p)))throw Object.assign(Error('Permission denied'),{code:'EACCES'});if(dataReference(p))return;if(dataTemp(p))return files.delete(p);return pageDataCall('unlink',p)},
+ rm:async p=>{if(packageFiles.has(String(p)))throw Object.assign(Error('Permission denied'),{code:'EACCES'});if(dataReference(p))return;if(dataTemp(p))return files.delete(p);return pageDataCall('rm',p)},
  utimes:async p=>{if(dataReference(p))await dataRequest('PATCH')}
 }
+const pageDescriptors=new Map(), pageDescriptorNext={value:10}
+const pagePathValue=p=>String(p instanceof URL?p.pathname:p)
+const pageFSExists=p=>packageFiles.has(pagePathValue(p))||files.has(pagePathValue(p))
+const pageFSReadSync=(p,encoding)=>{const value=read(pagePathValue(p));return encoding?dec.decode(value):value}
+const pageFSStatSync=p=>{const value=pagePathValue(p);if(packageFiles.has(value))return {size:packageRead(value).length,mtimeMs:0,isFile:()=>true,isDirectory:()=>false};if(files.has(value))return {size:files.get(value).length,mtimeMs:Date.now(),isFile:()=>true,isDirectory:()=>false};throw Object.assign(Error('Missing file'),{code:'ENOENT'})}
+const pageFSOpenSync=(p,flags)=>{const value=pagePathValue(p);if(flags==='wx'&&!pageFSExists(value))files.set(value,new Buffer(0));const data=read(value);const fd=pageDescriptorNext.value++;pageDescriptors.set(fd,{data,value,pos:0,writable:flags==='wx'||String(flags).includes('w')});return fd}
+const pageFSReadSyncFD=(fd,target,offset,length,position)=>{const item=pageDescriptors.get(fd);if(!item)throw Object.assign(Error('Bad file descriptor'),{code:'EBADF'});const start=position==null?item.pos:Math.max(0,Number(position));const n=Math.min(Number(length),item.data.length-start);if(n>0)target.set(item.data.subarray(start,start+n),Number(offset));if(position==null)item.pos=start+Math.max(0,n);return Math.max(0,n)}
+const pageFSWriteSyncFD=(fd,source,offset=0,length=source.length,position)=>{const item=pageDescriptors.get(fd);if(!item||!item.writable)throw Object.assign(Error('Bad file descriptor'),{code:'EBADF'});const start=position==null?item.pos:Math.max(0,Number(position)),part=Buffer.from(source).subarray(Number(offset),Number(offset)+Number(length)),next=new Buffer(Math.max(item.data.length,start+part.length));next.set(item.data);next.set(part,start);item.data=next;if(item.value)files.set(item.value,next);if(position==null)item.pos=start+part.length;return part.length}
+const pageFSNode=Object.freeze({promises:fs,existsSync:p=>pageFSExists(p),readFileSync:(p,o)=>pageFSReadSync(p,typeof o==='string'?o:o?.encoding),openSync:pageFSOpenSync,readSync:pageFSReadSyncFD,writeSync:pageFSWriteSyncFD,closeSync:fd=>pageDescriptors.delete(fd),fsyncSync:()=>{},chmodSync:()=>{},mkdirSync:()=>{},linkSync:(a,b)=>{files.set(String(b),Buffer.from(read(a)))},rmSync:p=>{files.delete(String(p))},statSync:pageFSStatSync,lstatSync:pageFSStatSync,constants:{F_OK:0,R_OK:4,W_OK:2,X_OK:1}})
+const pageURLModule=Object.freeze({URL,URLSearchParams,fileURLToPath:value=>{const u=value instanceof URL?value:new URL(String(value));if(u.protocol!=='file:')throw Error('Invalid file URL');return decodeURIComponent(u.pathname)},pathToFileURL:value=>new URL('file://'+String(value).split('/').map(encodeURIComponent).join('/') )})
+const pageOSModule=Object.freeze({homedir:()=>'/data',tmpdir:()=>'/data',platform:()=>process.platform,EOL:'\\n'})
 const sha256=value=>{
  const input=typeof value==='string'?enc.encode(value):new Uint8Array(value), size=((input.length+9+63)>>6)<<6, data=new Uint8Array(size), k=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];let h=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]
  data.set(input);data[input.length]=128;const bits=input.length*8;data[size-8]=Math.floor(bits/0x100000000)>>>24;data[size-7]=Math.floor(bits/0x100000000)>>>16;data[size-6]=Math.floor(bits/0x100000000)>>>8;data[size-5]=Math.floor(bits/0x100000000);data[size-4]=bits>>>24;data[size-3]=bits>>>16;data[size-2]=bits>>>8;data[size-1]=bits
  for(let offset=0;offset<size;offset+=64){const w=new Uint32Array(64);for(let i=0;i<16;i++)w[i]=new DataView(data.buffer,offset).getUint32(i*4);for(let i=16;i<64;i++){const x=w[i-15],y=w[i-2],sx=(x>>>7|x<<25)^(x>>>18|x<<14)^(x>>>3),sy=(y>>>17|y<<15)^(y>>>19|y<<13)^(y>>>10);w[i]=(w[i-16]+sx+w[i-7]+sy)>>>0}let [a,b,c,d,e,f,g,j]=h;for(let i=0;i<64;i++){const s1=(e>>>6|e<<26)^(e>>>11|e<<21)^(e>>>25|e<<7), ch=(e&f)^(~e&g), t1=(j+s1+ch+k[i]+w[i])>>>0, s0=(a>>>2|a<<30)^(a>>>13|a<<19)^(a>>>22|a<<10), maj=(a&b)^(a&c)^(b&c), t2=(s0+maj)>>>0;[j,g,f,e,d,c,b,a]=[g,f,e,(d+t1)>>>0,c,b,a,(t1+t2)>>>0]}h=h.map((x,i)=>(x+[a,b,c,d,e,f,g,j][i])>>>0)}return h.map(x=>x.toString(16).padStart(8,'0')).join('')
 }
-const serviceHash=algorithm=>{if(algorithm!=='sha256')throw Error('Unsupported page service digest');const parts=[];const hash={update:part=>{parts.push(typeof part==='string'?enc.encode(part):new Uint8Array(part));return hash},digest:encoding=>{if(encoding!=='hex')throw Error('Unsupported page service digest encoding');return sha256(Buffer.concat(parts))}};return hash}
+const sha1=value=>{const input=typeof value==='string'?enc.encode(value):new Uint8Array(value),size=((input.length+9+63)>>6)<<6,data=new Uint8Array(size);data.set(input);data[input.length]=128;const bits=input.length*8;data[size-4]=bits>>>24;data[size-3]=bits>>>16;data[size-2]=bits>>>8;data[size-1]=bits;let h=[0x67452301,0xefcdab89,0x98badcfe,0x10325476,0xc3d2e1f0];for(let offset=0;offset<size;offset+=64){const w=new Uint32Array(80);for(let i=0;i<16;i++)w[i]=new DataView(data.buffer,offset).getUint32(i*4);for(let i=16;i<80;i++)w[i]=((w[i-3]^w[i-8]^w[i-14]^w[i-16])<<1|(w[i-3]^w[i-8]^w[i-14]^w[i-16])>>>31)>>>0;let [a,b,c,d,e]=h;for(let i=0;i<80;i++){let f,k;if(i<20){f=(b&c)|(~b&d);k=0x5a827999}else if(i<40){f=b^c^d;k=0x6ed9eba1}else if(i<60){f=(b&c)|(b&d)|(c&d);k=0x8f1bbcdc}else{f=b^c^d;k=0xca62c1d6}const temp=(((a<<5)|(a>>>27))+f+e+k+w[i])>>>0;e=d;d=c;c=((b<<30)|(b>>>2))>>>0;b=a;a=temp}h=[(h[0]+a)>>>0,(h[1]+b)>>>0,(h[2]+c)>>>0,(h[3]+d)>>>0,(h[4]+e)>>>0]}return h.map(x=>x.toString(16).padStart(8,'0')).join('')}
+const serviceHash=algorithm=>{if(algorithm!=='sha256'&&algorithm!=='sha1')throw Error('Unsupported page service digest');const parts=[];const hash={update:part=>{parts.push(typeof part==='string'?enc.encode(part):new Uint8Array(part));return hash},digest:encoding=>{if(encoding!=='hex')throw Error('Unsupported page service digest encoding');return algorithm==='sha1'?sha1(Buffer.concat(parts)):sha256(Buffer.concat(parts))}};return hash}
 const serviceHmac=(algorithm,key)=>{if(algorithm!=='sha256')throw Error('Unsupported page service digest');let secret=typeof key==='string'?enc.encode(key):new Uint8Array(key);const fromHex=value=>{const out=new Uint8Array(value.length/2);for(let i=0;i<out.length;i++)out[i]=parseInt(value.slice(i*2,i*2+2),16);return out};if(secret.length>64)secret=fromHex(sha256(secret));const block=new Uint8Array(64);block.set(secret);const innerPad=new Uint8Array(64),outerPad=new Uint8Array(64);for(let i=0;i<64;i++){innerPad[i]=block[i]^0x36;outerPad[i]=block[i]^0x5c}const parts=[];const hash={update:part=>{parts.push(typeof part==='string'?enc.encode(part):new Uint8Array(part));return hash},digest:encoding=>{const message=Buffer.concat(parts),inner=new Uint8Array(64+message.length);inner.set(innerPad);inner.set(message,64);const innerDigest=fromHex(sha256(inner)),outer=new Uint8Array(96);outer.set(outerPad);outer.set(innerDigest,64);const result=sha256(outer);if(encoding==='hex')return result;if(encoding==='base64')return Buffer.from(fromHex(result)).toString('base64');if(encoding==null)return Buffer.from(fromHex(result));throw Error('Unsupported page service digest encoding')}};return hash}
 
+const pageEvents=()=>{const events=new Map();const on=(name,fn,once)=>{if(typeof fn!=='function')throw TypeError('Listener must be a function');const wrapped=once?(...args)=>{remove(name,wrapped);return fn(...args)}:fn;(events.get(name)||events.set(name,[]).get(name)).push(wrapped);return wrapped};const remove=(name,fn)=>{const list=events.get(name)||[];const i=list.lastIndexOf(fn);if(i>=0)list.splice(i,1);if(!list.length)events.delete(name)};return {on(name,fn){on(name,fn,false);return this},once(name,fn){on(name,fn,true);return this},removeListener(name,fn){remove(name,fn);return this},emit(name,...args){for(const fn of [...(events.get(name)||[])])fn(...args);return this}}}
+const pageHTTP=Object.freeze({STATUS_CODES:{200:'OK',204:'No Content',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',405:'Method Not Allowed',413:'Payload Too Large',500:'Internal Server Error',502:'Bad Gateway',503:'Service Unavailable'},createServer(handler){let port=0,closed=false,server;const events=pageEvents();const dispatch=async req=>{const body=new Buffer(await req.arrayBuffer());const nodeReq={method:req.method,url:new URL(req.url).pathname+new URL(req.url).search,headers:Object.fromEntries(req.headers),on(name,fn){if(name==='data'&&body.length)queueMicrotask(()=>fn(Buffer.from(body)));if(name==='end')queueMicrotask(()=>fn());return this},once(name,fn){return this.on(name,fn)},destroy(){}};let status=200,headers={},chunks=[];let resolveResponse;const done=new Promise(resolve=>{resolveResponse=resolve});const nodeRes={req:nodeReq,get headersSent(){return false},setHeader(name,value){headers[String(name).toLowerCase()]=String(value)},getHeader(name){return headers[String(name).toLowerCase()]},writeHead(code,more){status=Number(code);if(more)for(const [name,value] of Object.entries(more))this.setHeader(name,value);return this},write(value){chunks.push(Buffer.from(value));return true},end(value){if(value!=null)chunks.push(Buffer.from(value));resolveResponse(new Response(Buffer.concat(chunks),{status,headers}));return this}};try{const result=handler(nodeReq,nodeRes);if(result&&typeof result.then==='function')await result}catch(error){if(!headers['content-type'])headers['content-type']='text/plain; charset=utf-8';status=500;resolveResponse(new Response(String(error?.message||error),{status,headers}))}return done};server={...events,get listening(){return !closed&&port>0},listen(value,host){const requested=typeof value==='object'?Number(value?.port||0):Number(value||0);const hostname=typeof value==='object'?value?.host||'127.0.0.1':host||'127.0.0.1';if(hostname!=='127.0.0.1'&&hostname!=='localhost')throw Object.assign(Error('loopback only'),{code:'EACCES'});port=requested||48000+servers.size;if(servers.has(port)){queueMicrotask(()=>events.emit('error',Object.assign(Error('address in use'),{code:'EADDRINUSE'})));return this}servers.set(port,dispatch);queueMicrotask(()=>events.emit('listening'));return this},address(){return port?{address:'127.0.0.1',family:'IPv4',port}:null},close(callback){if(port)servers.delete(port);closed=true;port=0;if(callback)queueMicrotask(callback);return this}};return server}})
 const load=id=>{
  switch(id.replace(/^node:/,'')){
  case 'fs/promises':return fs
- case 'fs':return {promises:fs,readFileSync:read,mkdirSync(){},rmSync(){}}
- case 'os':return {homedir:()=>'/data'}
+ case 'fs':return pageFSNode
+ case 'os':return pageOSModule
  case 'path':return path
+ case 'url':return pageURLModule
  case 'util':return {stripVTControlCharacters:x=>x}
  case 'buffer':return {Buffer}
- case 'crypto':return {createHash:serviceHash,createHmac:serviceHmac,randomBytes:n=>{const b=rand(n);if(n===32&&!servers.size)serviceToken=b.toString('hex');return b},randomUUID:()=>crypto.randomUUID(),timingSafeEqual:(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i])}
+ case 'http':return pageHTTP
+ case 'crypto':return {createHash:serviceHash,createHmac:serviceHmac,randomBytes:n=>rand(n),randomUUID:()=>crypto.randomUUID(),timingSafeEqual:(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i])}
  default:throw Error('不支持的页面模块: '+id)
  }
 }
 let serviceToken=token
-const Bun={sleep:n=>new Promise(r=>setTimeout(r,n)),serve:cfg=>{const port=cfg.port||48000+servers.size;servers.set(port,cfg.fetch);return {port,url:new URL('http://127.0.0.1:'+port),stop:()=>servers.delete(port)}}}
+class PageCryptoHasher {constructor(algorithm){this.hash=serviceHash(algorithm)}update(value){this.hash.update(value);return this}digest(encoding){return this.hash.digest(encoding)}}
+const pageBunFile=p=>{const value=String(p instanceof URL?p.pathname:p),data=packageRead(value),file=new Blob([data],{type:({'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'}[path.extname(value)]||'application/octet-stream')});file.exists=async()=>true;file.bytes=async()=>new Uint8Array(data);file.text=async()=>dec.decode(data);file.json=async()=>JSON.parse(await file.text());return file}
+const Bun={sleep:n=>new Promise(r=>setTimeout(r,n)),file:pageBunFile,CryptoHasher:PageCryptoHasher,env:process.env,serve:cfg=>{const port=cfg.port===0?servicePort:(cfg.port||servicePort||48000+servers.size);servers.set(port,cfg.fetch);return {port,url:new URL('http://127.0.0.1:'+port),stop:()=>servers.delete(port)}}}
 const setInterval=(fn,n)=>{const id=window.setInterval(fn,n);return {unref(){},valueOf:()=>id}}
 const servicePort=Number(options.port)
 async function requestInit(input,init){
@@ -331,7 +366,19 @@ window.fetch=async(input,init={})=>{
  if(!path.startsWith('/api/'))return nativeFetch(input,init)
  await ready
  init=await requestInit(input,init)
- return call(servicePort,path+u.search,{...init,headers:{...Object.fromEntries(new Headers(init.headers)),authorization:'Bearer '+serviceToken}})
+ return call(servicePort,path+u.search,{...init,headers:Object.fromEntries(new Headers(init.headers))})
+}
+async function render(){
+ const target=new URL('http://127.0.0.1:'+servicePort+'/');target.search=location.search
+ const response=await fetch(target,{headers:{'sec-fetch-mode':'navigate'}})
+ if(!response.ok)throw Error('页面服务返回 HTTP '+response.status)
+ const html=await response.text()
+ const fingerprint=html.match(/window[.]__FINGERPRINT__=({[^]*?})<[/]script>/)
+ if(fingerprint){try{window.__FINGERPRINT__=JSON.parse(fingerprint[1])}catch{}}
+ const safeHTML=fingerprint?html.replace(/<script[^>]*>window[.]__FINGERPRINT__=({[^]*?})<[/]script>/,''):html
+ if(typeof document.open==='function'&&typeof document.write==='function'){document.open();document.write(safeHTML);document.close()}
+ else if(document.documentElement&&'innerHTML' in document.documentElement)document.documentElement.innerHTML=safeHTML
+ return html
 }
 async function start(evaluate){
  evaluate(mod,mod.exports,load)

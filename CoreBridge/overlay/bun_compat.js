@@ -1509,15 +1509,29 @@ const mobileFileURL = value => {
 }
 const mobileHostInfo = JSON.parse(mobileIO('processInfo'))
 const mobileSystemUnsupported = () => { throw Object.assign(new Error('iOS host information is unavailable'), {code:'ENOTSUP'}) }
+const mobileSystemTmpdir = () => {
+  if (workerArgs) throw mobilePathError('EACCES')
+  const dir = '/data/.magpie-tmp'
+  mobileFS.mkdirSync(dir, {recursive:true})
+  const stat = mobileFS.statSync(dir)
+  if (!stat.isDirectory()) throw mobilePathError('ENOTDIR')
+  if ((stat.mode & 0o300) !== 0o300) throw mobilePathError('EACCES')
+  return dir
+}
+const mobileSystemParallelism = () => {
+  const count = JSON.parse(mobileIO('processInfo')).availableParallelism
+  if (!Number.isSafeInteger(count) || count < 1) return mobileSystemUnsupported()
+  return count
+}
 const mobileSystem = Object.freeze({
-  homedir:()=>'/data', tmpdir:mobileSystemUnsupported, platform:()=> 'ios', arch:()=>mobileHostInfo.arch, EOL:'\n',
+  homedir:()=>'/data', tmpdir:mobileSystemTmpdir, platform:()=> 'ios', arch:()=>mobileHostInfo.arch, EOL:'\n',
   hostname:mobileSystemUnsupported, type:()=> 'Darwin', release:()=>mobileHostInfo.release, version:mobileSystemUnsupported,
   machine:()=>mobileHostInfo.arch, endianness:()=> 'LE', cpus:mobileSystemUnsupported, totalmem:mobileSystemUnsupported,
   freemem:mobileSystemUnsupported, uptime:mobileSystemUnsupported, networkInterfaces:mobileSystemUnsupported,
-  userInfo:mobileSystemUnsupported,
+  userInfo:mobileSystemUnsupported, availableParallelism:mobileSystemParallelism,
   constants:Object.freeze({signals:Object.freeze({SIGINT:2,SIGTERM:15,SIGKILL:9}), errno:Object.freeze({ENOENT:2,EACCES:13,EEXIST:17,ENOTDIR:20,EISDIR:21,EINVAL:22,EROFS:30,ENOTSUP:45})})
 })
-const mobileURLModule = Object.freeze({URL,URLSearchParams,fileURLToPath:mobileFileURL,pathToFileURL:value=>new URL('file://'+mobilePath.resolve(value).split('/').map(encodeURIComponent).join('/'))})
+const mobileURLModule = Object.freeze({URL,URLSearchParams,domainToASCII:value=>mobileIO('domainASCII',String(value)),domainToUnicode:value=>mobileIO('domainUnicode',String(value)),fileURLToPath:mobileFileURL,pathToFileURL:value=>new URL('file://'+mobilePath.resolve(value).split('/').map(encodeURIComponent).join('/'))})
 const mobilePathError = code => Object.assign(new Error('Plugin filesystem: '+code),{code})
 const mobileFSCheck = raw => {
   if (typeof raw === 'string' && raw.startsWith('!FS:')) throw mobilePathError(raw.slice(4))
@@ -1732,7 +1746,7 @@ const mobileFSOpenFlags = value => {
   }
   if (typeof value !== 'string' || !/^(?:r|rs|r\+|rs\+|w|wx|w\+|wx\+|a|ax|as|a\+|ax\+|as\+)$/.test(value)) throw mobilePathError('EINVAL')
   return {
-    read:value[0] === 'r' || value.endsWith('+'), write:value[0] !== 'r', append:value[0] === 'a',
+    read:value[0] === 'r' || value.endsWith('+'), write:value[0] !== 'r' || value.endsWith('+'), append:value[0] === 'a',
     create:value[0] === 'w' || value[0] === 'a', exclusive:value.includes('x'), truncate:value[0] === 'w', raw:value
   }
 }
@@ -1958,6 +1972,7 @@ const mobileFSCreateReadStream = (value, rawOptions = {}) => {
   if (end !== null && end < start) throw mobilePathError('EINVAL')
   const autoClose = options.autoClose !== false
   let handle
+  let snapshot
   let offset = start
   let done = false
   const fd = options.fd
@@ -1965,6 +1980,8 @@ const mobileFSCreateReadStream = (value, rawOptions = {}) => {
     highWaterMark:options.highWaterMark === undefined ? 64 * 1024 : options.highWaterMark,
     read(size) {
       if (done) return
+      Promise.resolve().then(() => {
+      if (done || stream.destroyed) return
       try {
         if (!handle) {
           handle = mobileFSStreamHandle(fd, value, options.flags === undefined ? 'r' : options.flags)
@@ -1973,7 +1990,12 @@ const mobileFSCreateReadStream = (value, rawOptions = {}) => {
           stream.emit('ready')
         }
         const state = mobileFSGetHandle(handle.fd)
-        const source = mobileFS.readFileSync(state.path)
+        if (!state.read) throw mobilePathError('EBADF')
+        if (!snapshot) {
+          snapshot = mobileFS.readFileSync(state.path)
+          if (options.start === undefined) offset = state.position
+        }
+        const source = snapshot
         const limit = end === null ? source.byteLength : Math.min(source.byteLength, end + 1)
         if (offset >= limit) {
           done = true
@@ -1984,14 +2006,17 @@ const mobileFSCreateReadStream = (value, rawOptions = {}) => {
         const count = Math.min(Math.max(1, Number(size) || stream.readableHighWaterMark), limit - offset)
         const chunk = source.subarray(offset, offset + count)
         offset += chunk.byteLength
+        if (options.start === undefined) state.position = offset
         stream.bytesRead += chunk.byteLength
         stream.push(chunk)
       } catch (error) {
         done = true
         stream.destroy(error)
       }
+      })
     },
     destroy(error, callback) {
+      snapshot = undefined
       if (autoClose && handle) {
         try { mobileFSCloseSync(handle.fd) } catch (closeError) { if (!error) error = closeError }
       }
@@ -3777,7 +3802,62 @@ const mobileUtil = (() => {
     })
     return [first, ...args.slice(i).map(text)].join(' ')
   }
-  return Object.freeze({promisify, inherits, types, format, inspect, isBuffer:Buffer.isBuffer, isDeepStrictEqual:mobileDeepStrictEqual,
+  const stripVTControlCharacters = value => {
+    if (typeof value !== 'string') throw Object.assign(new TypeError('Expected a string'),{code:'ERR_INVALID_ARG_TYPE'})
+    return value.replace(/(?:\x1b\]|\x9d)[^\x07\x1b]*(?:\x07|\x1b\\)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[@-~]/g,'')
+  }
+  const parseArgs = (config={}) => {
+    const invalid = (code, message) => { throw Object.assign(new TypeError(message),{code}) }
+    const {args=process.argv.slice(2),options={},strict=true,allowPositionals=!strict,allowNegative=false,tokens:keep=false}=config
+    if (!Array.isArray(args)||!args.every(x=>typeof x==='string')) invalid('ERR_INVALID_ARG_TYPE','Expected string arguments')
+    const values=Object.create(null), positionals=[], tokens=[], short=new Map()
+    const specs=new Map(Object.entries(options))
+    for(const [name,spec] of specs){
+      if(!['string','boolean'].includes(spec?.type)) invalid('ERR_INVALID_ARG_TYPE','Expected boolean or string option type')
+      if(spec.short!==undefined){
+        if(typeof spec.short!=='string'||spec.short.length!==1)invalid('ERR_INVALID_ARG_VALUE','Expected single short alias')
+        if(!short.has(spec.short))short.set(spec.short,name)
+      }
+    }
+    let stopped=false
+    for(let i=0;i<args.length;i++){
+      const raw=args[i], index=i
+      if(!stopped&&raw==='--'){ stopped=true; if(keep)tokens.push({kind:'option-terminator',index}); continue }
+      if(stopped||raw==='-'||raw[0]!=='-'){
+        if(!allowPositionals)invalid('ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL','Unexpected positional')
+        positionals.push(raw)
+        if(keep)tokens.push({kind:'positional',index,value:raw})
+        continue
+      }
+      const long=raw.startsWith('--'), equal=long?raw.indexOf('='):-1
+      for(let j=1;j<raw.length;j++){
+        const rawName=long?(equal<0?raw:raw.slice(0,equal)):'-'+raw[j]
+        let name=long?rawName.slice(2):short.get(raw[j])||raw[j]
+        const negative=long&&allowNegative&&!specs.has(name)&&name.startsWith('no-')&&specs.get(name.slice(3))?.type==='boolean'
+        if(negative)name=name.slice(3)
+        const spec=specs.get(name)
+        if(strict&&!spec)invalid('ERR_PARSE_ARGS_UNKNOWN_OPTION','Unknown option '+rawName)
+        let value,inlineValue
+        if(equal>=0){value=raw.slice(equal+1);inlineValue=true}
+        else if(spec?.type==='string'){
+          if(!long&&j+1<raw.length){value=raw.slice(j+1);inlineValue=true}
+          else if(i+1<args.length){ value=args[++i];inlineValue=false }
+          if(strict&&(value===undefined||(!inlineValue&&value.length>1&&value[0]==='-')))invalid('ERR_PARSE_ARGS_INVALID_OPTION_VALUE','Expected a string value')
+        }
+        if(strict&&spec?.type==='boolean'&&value!==undefined)invalid('ERR_PARSE_ARGS_INVALID_OPTION_VALUE','Unexpected argument value')
+        if(keep)tokens.push({kind:'option',name,rawName,index,value,inlineValue})
+        if(name!=='__proto__'){
+          const result=value===undefined?!negative:value
+          if(spec?.multiple)(values[name]??=[]).push(result)
+          else values[name]=result
+        }
+        if(long||spec?.type==='string')break
+      }
+    }
+    for(const [name,spec] of specs)if(name!=='__proto__'&&values[name]===undefined&&spec.default!==undefined)values[name]=Array.isArray(spec.default)?spec.default.slice():spec.default
+    return keep?{values,positionals,tokens}:{values,positionals}
+  }
+  return Object.freeze({parseArgs, stripVTControlCharacters, promisify, inherits, types, format, inspect, isBuffer:Buffer.isBuffer, isDeepStrictEqual:mobileDeepStrictEqual,
     TextEncoder:globalThis.TextEncoder, TextDecoder:globalThis.TextDecoder})
 })()
 
