@@ -196,3 +196,27 @@ func TestIOSCatalogProductionManifestBounds(t *testing.T) {
 		resolve(size <= 1<<20)
 	}
 }
+
+func TestIOSCatalogProductionRegistryBufferReuse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "registry.json")
+	reader := iosRegistryReader{}
+	for _, size := range []int{32767, 32768, 32769, 65536} {
+		for _, value := range []string{"first", "other", "other", "first"} {
+			raw := `{"packages":{"name":"` + value + `"}}`
+			raw += strings.Repeat(" ", size-len(raw))
+			if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := reader.read(path)
+			if err != nil || got.Packages["name"] != value {
+				t.Fatalf("read %d: got %v %v", size, got, err)
+			}
+		}
+		if err := os.WriteFile(path, []byte(`{"packages":{}}`+strings.Repeat(" ", size)+"x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reader.read(path); err == nil {
+			t.Fatal("accepted malformed tail")
+		}
+	}
+}

@@ -43,10 +43,25 @@ func readIOSRegistry() (iosNPMRegistryMap, error) {
 
 func (r *iosRegistryReader) read(path string) (iosNPMRegistryMap, error) {
 	var mapping iosNPMRegistryMap
-	raw, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return mapping, nil
 	}
+	if err != nil {
+		return mapping, err
+	}
+	buffer := iosTakeCatalogBuffer()
+	defer buffer.release()
+	n, err := io.ReadFull(file, buffer[:])
+	raw := buffer[:n]
+	if err == nil {
+		var rest []byte
+		rest, err = io.ReadAll(file)
+		raw = append(raw, rest...)
+	} else if err == io.ErrUnexpectedEOF || err == io.EOF {
+		err = nil
+	}
+	file.Close()
 	if err != nil {
 		return mapping, err
 	}
@@ -61,7 +76,7 @@ func (r *iosRegistryReader) read(path string) (iosNPMRegistryMap, error) {
 		return iosNPMRegistryMap{}, errors.New("iOS package registry is corrupt")
 	}
 	if len(raw) <= 2<<20 {
-		r.path, r.raw, r.value = path, raw, mapping
+		r.path, r.raw, r.value = path, append(r.raw[:0], raw...), mapping
 	}
 	return mapping, nil
 }
@@ -216,7 +231,25 @@ func iosPackageManifestAtRoot(base, root string, directory *os.Root) (string, bo
 
 const iosCatalogDirectoryFlags = unix.O_RDONLY | unix.O_CLOEXEC | unix.O_DIRECTORY | unix.O_NOFOLLOW
 
-var iosManifestBuffers = sync.Pool{New: func() any { return new([8193]byte) }}
+type iosCatalogBuffer [32768]byte
+
+var iosCatalogBuffers = make(chan *iosCatalogBuffer, 4)
+
+func iosTakeCatalogBuffer() *iosCatalogBuffer {
+	select {
+	case b := <-iosCatalogBuffers:
+		return b
+	default:
+		return new(iosCatalogBuffer)
+	}
+}
+
+func (b *iosCatalogBuffer) release() {
+	select {
+	case iosCatalogBuffers <- b:
+	default:
+	}
+}
 
 func iosPackageManifestAtRootContext(ctx context.Context, base, root string, directory int) (string, bool, error) {
 	if err := ctx.Err(); err != nil {
@@ -248,8 +281,8 @@ func iosPackageManifestAtRootContext(ctx context.Context, base, root string, dir
 	if unix.Fstat(fd, &stat) != nil || stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Size <= 0 || stat.Size > 1<<20 {
 		return "", false, ctx.Err()
 	}
-	buffer := iosManifestBuffers.Get().(*[8193]byte)
-	defer iosManifestBuffers.Put(buffer)
+	buffer := iosTakeCatalogBuffer()
+	defer buffer.release()
 	data := buffer[:]
 	if stat.Size >= int64(len(data)) {
 		data = make([]byte, int(stat.Size)+1)
@@ -395,7 +428,8 @@ func (r *iosCatalogResolver) resolve(entry Entry) (string, error) {
 		if err := r.ctx.Err(); err != nil {
 			return "", err
 		}
-		r.catalog.mapping, r.catalog.failure = readIOSRegistry()
+		r.base = iosPackageBase()
+		r.catalog.mapping, r.catalog.failure = iosRegistry.read(filepath.Join(r.base, "npm-packages.json"))
 		r.catalog.loaded = true
 		if err := r.ctx.Err(); err != nil {
 			return "", err
@@ -409,7 +443,9 @@ func (r *iosCatalogResolver) resolve(entry Entry) (string, error) {
 		if err := r.ctx.Err(); err != nil {
 			return "", err
 		}
-		r.base = iosPackageBase()
+		if r.base == "" {
+			r.base = iosPackageBase()
+		}
 		r.rootAttempted = true
 		if filepath.IsAbs(r.base) {
 			if fd, err := unix.Open(r.base, iosCatalogDirectoryFlags, 0); err == nil {
