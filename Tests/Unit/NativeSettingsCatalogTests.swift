@@ -39,7 +39,7 @@ final class NativeSettingsCatalogTests: XCTestCase {
       (" ＡＰＩ  密钥 ", "gateway"), ("api密钥", "gateway"), ("局域网 端口 api", "gateway"),
       ("个人热点", "webShare"), ("网页密钥", "webShare"),
       ("选择文件", "files"), ("清理插件数据", "storage"), ("存储空间", "storage"), ("webdav", "sync"), ("悬浮窗", "diagnostics"),
-      ("fps", "diagnostics"), ("lcsign", "updates"), ("隐私", "about")
+      ("粉色", "appearance"), ("自然", "appearance"), ("fps", "diagnostics"), ("lcsign", "updates"), ("隐私", "about")
     ]
     for (query, key) in queries {
       XCTAssertEqual(entries(query).map(\.id), ["magpie.settings." + key], query)

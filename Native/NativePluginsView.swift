@@ -104,7 +104,6 @@ struct NativePluginsScreen: View {
   @State private var showingHelp: Bool = false
   @State private var browserDestination: NativeBrowserDestination?
   @State private var shareItem: NativeShareItem?
-  @State private var showingNotice: Bool = false
 
   private var tools: NativePluginTools {
     let mode: Binding<PluginMode> = Binding(get: { session.pluginDestination.mode }, set: { choice in
@@ -118,7 +117,7 @@ struct NativePluginsScreen: View {
   }
 
   var body: some View {
-    NativeWebScreen(model: model, session: session, pageControls: session.controls, requestedView: "plugins", pluginTools: tools)
+    NativeWebScreen(model: model, session: session, pageControls: session.controls, requestedView: "plugins", pluginTools: tools, toolbarPage: .plugins)
     .sheet(isPresented: $showingHelp) {
       NavigationStack {
         ScrollView {
@@ -171,9 +170,6 @@ struct NativePluginsScreen: View {
       }
     }
     .modifier(NativeIncomingPluginModifier(model: model, inPluginsScreen: true))
-    .magpieOnChange(of: model.notice != nil && model.pluginScreenIsVisible && !model.incomingSheetActive && !showingHelp, initial: true) { _, visible in
-      showingNotice = visible
-    }
     .magpieOnChange(of: model.selectedDocumentURL) { _, url in
       if let url, model.pluginScreenIsVisible { shareItem = NativeShareItem(url: url) }
     }
@@ -185,7 +181,7 @@ struct NativePluginsScreen: View {
     .sheet(item: $browserDestination) { item in
       NativeBrowserScreen(url: item.url).ignoresSafeArea()
     }
-    .modifier(NativeRootAlertsModifier(model: model, showingNotice: $showingNotice, browserDestination: $browserDestination, inPluginsScreen: true))
+    .modifier(NativeRootAlertsModifier(model: model, browserDestination: $browserDestination, inPluginsScreen: true, noticeSuppressed: showingHelp))
   }
 
   private var localStatusSymbol: String {
@@ -324,6 +320,7 @@ struct NativePluginTools: ToolbarContent {
   @Binding var mode: PluginMode
   let showHelp: () -> Void
   let openImporter: () -> Void
+  let toolbarPage: NativeToolbarPage = .plugins
 
   var body: some ToolbarContent {
     ToolbarItem(placement: .principal) {
@@ -333,23 +330,26 @@ struct NativePluginTools: ToolbarContent {
       }
       .pickerStyle(.segmented)
       .frame(idealWidth: 144, maxWidth: 168)
-      .magpieToolbarEntrance()
+      .magpieToolbarEntrance(pair: .principalPluginMode, page: toolbarPage)
       .accessibilityIdentifier("magpie.plugins.mode")
     }
     if mode == .local {
       ToolbarItem(placement: .topBarLeading) {
         Button(action: showHelp) {
-          Label("插件使用说明", systemImage: "info.circle").labelStyle(.iconOnly).magpieToolbarEntrance()
+          Label("插件使用说明", systemImage: "info.circle").labelStyle(.iconOnly).magpieToolbarEntrance(pair: .leadingPluginHelp, page: toolbarPage)
         }
         .accessibilityIdentifier("magpie.plugins.help")
       }
       ToolbarItem(placement: .topBarTrailing) {
         Button(action: openImporter) {
-          if model.isImportingLocalPlugin {
-            ProgressView()
-          } else {
-            Label("导入插件", systemImage: "square.and.arrow.down").labelStyle(.iconOnly).magpieToolbarEntrance()
+          Group {
+            if model.isImportingLocalPlugin {
+              ProgressView()
+            } else {
+              Label("导入插件", systemImage: "square.and.arrow.down").labelStyle(.iconOnly)
+            }
           }
+          .magpieToolbarEntrance(pair: .trailingPluginImport, page: toolbarPage)
         }
         .disabled(model.localState != .running || model.isImportingLocalPlugin)
         .accessibilityLabel(model.isImportingLocalPlugin ? "正在校验并打包" : "导入插件")

@@ -1,5 +1,4 @@
 from pathlib import Path
-import json
 
 
 def apply(root: Path) -> None:
@@ -29,10 +28,10 @@ def apply(root: Path) -> None:
       continue
     destination: Path = gui if '_gui' in file.name else plugins
     (destination / file.name).write_bytes(file.read_bytes())
+  (plugins / 'mobile_host.go').write_bytes((overlay / 'mobile_host.go').read_bytes())
+  (plugins / 'bun_compat.js').write_bytes((overlay / 'bun_compat.js').read_bytes())
   from mobile_usage import apply as wire_usage
   wire_usage(root, edit)
-  wrapper: str = json.dumps((overlay / 'bun_compat.js').read_text(), ensure_ascii=False)
-  (plugins / 'mobile_host.go').write_text((overlay / 'mobile_host.go').read_text() + '\nconst mobileWrapper = ' + wrapper + '\n')
   edit(plugins / 'mobile_provider.go', 'if _, only := Middleware(spec); only {', 'if w, only := Window(spec); w != nil && (only || w.Page != nil && w.Page.Service != nil) { return "", false }\n\tif _, only := Middleware(spec); only {')
   pages = gui / 'pluginpage.go'
   edit(pages, 'if strings.HasPrefix(rel, pageServicePath) {', 'if page != nil && page.service != nil && mobilePageService(rw, r, page, rel) { return }\n\tif strings.HasPrefix(rel, pageServicePath) {')

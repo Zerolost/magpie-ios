@@ -28,6 +28,11 @@ var runtimeError string
 var runtimeStarted bool
 var runtimeLog *safeLog
 
+func init() {
+	plugin.SetMobileFetchDiagnosticHook(gui.IOSRecordRuntimeDiagnostic)
+	provider.SetIOSNotAnAPIReplyDiagnosticHook(gui.IOSRecordNotAPIReplyDiagnostic)
+}
+
 type startReply struct {
 	URL   string `json:"url,omitempty"`
 	Error string `json:"error,omitempty"`

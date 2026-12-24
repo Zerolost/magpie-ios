@@ -51,6 +51,54 @@ final class NativeSettingsNavigationTests: XCTestCase {
     XCTAssertFalse(files.exists)
   }
 
+  func testAppearanceSettingsKeepsControlsReachable() {
+    let app: XCUIApplication = openSettings()
+    let search: XCUIElement = app.searchFields.firstMatch
+    XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    search.tap()
+    search.typeText("外观")
+    let appearance: XCUIElement = app.descendants(matching: .any)["magpie.settings.appearance"].firstMatch
+    XCTAssertTrue(appearance.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    appearance.tap()
+    XCTAssertTrue(app.navigationBars["外观与动画"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.descendants(matching: .any)["magpie.appearance.scheme"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.descendants(matching: .any)["magpie.appearance.accentOptions"].firstMatch.waitForExistence(timeout: 5))
+    let preview: XCUIElement = app.buttons["magpie.appearance.preview"].firstMatch
+    for _ in 0..<5 where !preview.isHittable { app.swipeUp() }
+    XCTAssertTrue(preview.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    if preview.isEnabled { preview.tap() }
+    let connections: XCUIElement = app.tabBars.buttons["连接"].firstMatch
+    for _ in 0..<3 where !connections.isHittable { app.swipeDown() }
+    XCTAssertTrue(connections.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    connections.tap()
+    XCTAssertTrue(app.navigationBars["连接"].waitForExistence(timeout: 8))
+    app.tabBars.buttons["设置"].firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["外观与动画"].waitForExistence(timeout: 8))
+  }
+
+  func testUpdatesSettingsKeepsNetworkDisabledInTestingMode() {
+    let app: XCUIApplication = openSettings()
+    let search: XCUIElement = app.searchFields.firstMatch
+    XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    search.tap()
+    search.typeText("自动检查更新")
+    let updates: XCUIElement = app.descendants(matching: .any)["magpie.settings.updates"].firstMatch
+    XCTAssertTrue(updates.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    updates.tap()
+    let bar: XCUIElement = app.navigationBars["版本更新"].firstMatch
+    XCTAssertTrue(bar.waitForExistence(timeout: 8))
+    let automatic: XCUIElement = app.switches["magpie.updates.automatic"].firstMatch
+    XCTAssertTrue(automatic.waitForExistence(timeout: 5))
+    XCTAssertFalse(automatic.isEnabled)
+    XCTAssertEqual(automatic.value as? String, "0")
+    let check: XCUIElement = app.buttons["magpie.updates.check"].firstMatch
+    XCTAssertTrue(check.waitForExistence(timeout: 5))
+    XCTAssertFalse(check.isEnabled)
+    XCTAssertFalse(app.buttons["magpie.updates.cancel"].exists)
+    bar.buttons.firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 8))
+  }
+
   func testStorageSettingsSeparatesCacheFromPluginData() {
     let app: XCUIApplication = openSettings()
     let search: XCUIElement = app.searchFields.firstMatch

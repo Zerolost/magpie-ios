@@ -6,8 +6,8 @@ import (
 )
 
 var iosWorkerNodeModules = [...]string{
-	"crypto", "http", "fs", "fs/promises", "os", "path", "path/posix", "url", "buffer", "zlib",
-	"module", "net", "util", "util/types", "events", "querystring", "assert", "assert/strict", "process", "timers", "timers/promises", "string_decoder", "stream/web", "stream/consumers",
+	"crypto", "http", "fs", "fs/promises", "os", "path", "path/posix", "path/win32", "url", "buffer", "zlib", "console", "constants", "diagnostics_channel", "perf_hooks",
+	"module", "net", "util", "util/types", "events", "querystring", "assert", "assert/strict", "process", "timers", "timers/promises", "string_decoder", "stream", "stream/promises", "stream/web", "stream/consumers", "punycode", "sys",
 }
 
 func iosWorkerBuiltin(name string) bool {

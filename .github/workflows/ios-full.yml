@@ -11,6 +11,11 @@ on:
       - 'UPSTREAM_SHA'
       - 'project-full.yml'
       - 'ci/full/**'
+      - 'ci/acceptance/**'
+      - 'else/shared-backend-perf/prepare-catalog-sources.py'
+      - 'else/shared-backend-perf/check-catalog-production.py'
+      - 'else/shared-backend-perf/catalog_perf_common.py'
+      - 'else/shared-backend-perf/catalog-workloads.json'
       - 'ci/test-ios.sh'
       - '.github/workflows/ios-full.yml'
   workflow_dispatch:
@@ -20,6 +25,11 @@ on:
         type: string
         required: true
         default: com.magpie.client
+      catalog_baseline:
+        description: 'Catalog production performance baseline revision'
+        type: string
+        required: true
+        default: HEAD^
 
 permissions:
   contents: read
@@ -53,6 +63,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up Node.js 22.23.4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.4
       - name: Validate bundle ID and fetch the locked upstream revision
         run: bash ci/full/prepare.sh source
       - name: Install the upstream's exact Go toolchain
@@ -67,12 +81,12 @@ jobs:
       - name: Test local plugins, HTTPS web sharing and gateway requests
         id: plugins
         run: bash ci/full/test-plugins.sh
-      - name: Compare original and mobile library algorithms
-        id: benchmark
+      - name: Run production performance gates
+        id: performance
         if: ${{ !cancelled() && steps.core.outcome == 'success' }}
-        run: |
-          python3 ci/full/bench-mobile.py
-          python3 ci/full/bench-catalog.py
+        env:
+          CATALOG_BASELINE: ${{ github.event_name == 'push' && github.event.before || inputs.catalog_baseline || 'HEAD^' }}
+        run: bash ci/acceptance/performance.sh
       - name: Report production and whole repository source size
         id: size
         if: ${{ !cancelled() && steps.core.outcome == 'success' }}
@@ -97,14 +111,16 @@ jobs:
             build/full/tests/legacy.json
             build/full/tests/legacy17.json
             build/full/tests/legacy16.json
-            build/full/tests/bench-catalog.json
             build/full/tests/bench-mobile.json
             build/full/tests/bench-mobile.log
             build/full/tests/code-size.json
+            build/acceptance/performance
+            else/shared-backend-perf/runs/ci-catalog-sources-*
+            else/shared-backend-perf/runs/ci-catalog-production-*
           if-no-files-found: ignore
           retention-days: 7
       - name: Archive and package unsigned IPA for local signing
-        if: ${{ success() && steps.plugins.outcome == 'success' && steps.benchmark.outcome == 'success' && steps.size.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        if: ${{ success() && steps.plugins.outcome == 'success' && steps.performance.outcome == 'success' && steps.size.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash ci/full/package.sh unsigned
       - name: Upload only unsigned deliverables
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

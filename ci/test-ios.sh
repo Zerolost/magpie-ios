@@ -84,7 +84,14 @@ for major in 18 17 16; do
     cases+=(-only-testing:MagpieUITests/NativeSmokeTests/testLocalCoreStartsAndRealWebUIResponds)
   fi
   if [[ "$major" == 16 ]]; then
-    cases+=(-only-testing:MagpieUITests/NativeSmokeTests/testPageMenuWebNavigationBackAndReload)
+    cases+=(
+      -only-testing:MagpieUITests/NativeSmokeTests/testPageMenuWebNavigationBackAndReload
+      -only-testing:MagpieUITests/NativeUpdatePromptTests/testRootAutomaticallyDiscoversOfflineReleaseAndReachesRealDetails
+      -only-testing:MagpieUITests/NativeUpdatePromptTests/testForegroundAutomaticallyDiscoversAfterAttemptAndSuccessCooldownsExpire
+      -only-testing:MagpieUITests/NativeUpdatePromptTests/testActiveMagpieAlertBlocksPromptUntilTheExistingAlertIsDismissed
+      -only-testing:MagpieUITests/NativeSettingsNavigationTests/testAppearanceSettingsKeepsControlsReachable
+      -only-testing:MagpieUITests/NativeDiagnosticsNavigationTests/testOptionalOverlaySurvivesTabChangesAndStops
+    )
   fi
   report="build/full/tests/$label"
   legacy_id="$(cat "$report-id")"

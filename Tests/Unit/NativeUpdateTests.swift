@@ -131,7 +131,7 @@ final class NativeUpdateTests: XCTestCase {
   }
 
   @MainActor
-  func testAutomaticCheckIsOptInThrottledAndSkipsOnlyTheSelectedVersion() async throws {
+  func testAutomaticCheckDefaultsOnThrottlesAndSkipsOnlyTheSelectedVersion() async throws {
     let name: String = "magpie.updates.test.\(UUID().uuidString)"
     let prefs: UserDefaults = try XCTUnwrap(UserDefaults(suiteName: name))
     defer { prefs.removePersistentDomain(forName: name) }
@@ -140,9 +140,8 @@ final class NativeUpdateTests: XCTestCase {
     let client: NativeUpdateClient = UpdateFixture.client("[\(stable),\(beta)]")
     let center: NativeUpdateCenter = NativeUpdateCenter(currentVersion: "2.0.0", isUITest: false, defaults: prefs, client: client)
     center.checkIfNeeded()
-    XCTAssertEqual(center.status, .idle)
-    XCTAssertFalse(center.automatic)
-    center.setAutomatic(true)
+    XCTAssertTrue(center.automatic)
+    XCTAssertEqual(center.status, .checking)
     await center.checkTask?.value
     let prompt: NativeUpdateCenter.Prompt = try XCTUnwrap(center.prompt)
     XCTAssertEqual(prompt.release.id, 1)
@@ -175,6 +174,44 @@ final class NativeUpdateTests: XCTestCase {
     next.dismiss(manual, choice: .disableAutomatic)
     XCTAssertFalse(next.automatic)
     XCTAssertNil(next.prompt)
+    let optedOut: NativeUpdateCenter = NativeUpdateCenter(currentVersion: "2.0.0", isUITest: false, defaults: prefs, client: client)
+    XCTAssertFalse(optedOut.automatic)
+    optedOut.checkIfNeeded()
+    XCTAssertNil(optedOut.checkTask)
+    XCTAssertEqual(optedOut.status, .idle)
+  }
+
+  @MainActor
+  func testAutomaticPreferenceSurvivesRelaunchWithoutUITestOverwrite() async throws {
+    let name: String = "magpie.updates.test.\(UUID().uuidString)"
+    let prefs: UserDefaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { prefs.removePersistentDomain(forName: name) }
+    let client: NativeUpdateClient = UpdateFixture.client("[]")
+    let initial: NativeUpdateCenter = NativeUpdateCenter(currentVersion: "2.0.0", isUITest: false, defaults: prefs, client: client)
+    XCTAssertTrue(initial.automatic)
+    XCTAssertNil(prefs.object(forKey: "magpie.updates.automatic"))
+    initial.setAutomatic(false)
+    let optedOut: NativeUpdateCenter = NativeUpdateCenter(currentVersion: "2.0.0", isUITest: false, defaults: prefs, client: client)
+    XCTAssertFalse(optedOut.automatic)
+    optedOut.checkIfNeeded()
+    XCTAssertNil(optedOut.checkTask)
+    let testing: NativeUpdateCenter = NativeUpdateCenter(currentVersion: "2.0.0", isUITest: true, defaults: prefs, client: client)
+    testing.setAutomatic(true)
+    testing.checkIfNeeded()
+    testing.checkManually()
+    XCTAssertFalse(testing.automatic)
+    XCTAssertNil(testing.checkTask)
+    XCTAssertEqual(prefs.object(forKey: "magpie.updates.automatic") as? Bool, false)
+    optedOut.setAutomatic(true)
+    await optedOut.checkTask?.value
+    XCTAssertEqual(optedOut.status, .checked)
+    let restored: NativeUpdateCenter = NativeUpdateCenter(currentVersion: "2.0.0", isUITest: false, defaults: prefs, client: client)
+    XCTAssertTrue(restored.automatic)
+    let testingEnabled: NativeUpdateCenter = NativeUpdateCenter(currentVersion: "2.0.0", isUITest: true, defaults: prefs, client: client)
+    testingEnabled.setAutomatic(false)
+    XCTAssertFalse(testingEnabled.automatic)
+    XCTAssertNil(testingEnabled.checkTask)
+    XCTAssertEqual(prefs.object(forKey: "magpie.updates.automatic") as? Bool, true)
   }
 
   @MainActor
@@ -206,5 +243,10 @@ final class NativeUpdateTests: XCTestCase {
     XCTAssertEqual(retry.status, .failed("网络不可用，请联网后重试。"))
     XCTAssertTrue(retry.releases.isEmpty)
     XCTAssertNil(retry.prompt)
+    let recovered: NativeUpdateCenter = NativeUpdateCenter(currentVersion: "2.0.0", isUITest: false, defaults: prefs, client: client)
+    recovered.checkManually()
+    await recovered.checkTask?.value
+    XCTAssertEqual(recovered.status, .checked)
+    XCTAssertEqual(recovered.prompt?.release.id, 1)
   }
 }

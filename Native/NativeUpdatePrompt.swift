@@ -78,6 +78,7 @@ private struct NativeUpdatePromptModifier: ViewModifier {
           .toolbar {
             ToolbarItem(placement: .cancellationAction) {
               Button("关闭") { center.dismiss(item) }
+                .accessibilityIdentifier("magpie.updates.dismiss")
             }
           }
         }

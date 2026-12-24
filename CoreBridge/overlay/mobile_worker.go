@@ -140,64 +140,420 @@ func (vm *mobileVM) workerModule(name string) (string, error) {
 	return "", errMobile
 }
 
-func iosWorkerExport(raw json.RawMessage, kind api.ResolveKind) string {
-	if len(raw) == 0 || raw[0] != '{' {
-		return iosNPMString(raw)
+func iosWorkerObject(raw json.RawMessage) ([]struct {
+	key   string
+	value json.RawMessage
+}, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return nil, false
 	}
-	condition := "import"
-	if kind == api.ResolveJSRequireCall || kind == api.ResolveJSRequireResolve {
-		condition = "require"
+	var entries []struct {
+		key   string
+		value json.RawMessage
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if _, err := dec.Token(); err != nil {
-		return ""
-	}
-	for dec.More() {
-		key, err := dec.Token()
+	for decoder.More() {
+		token, err = decoder.Token()
+		key, ok := token.(string)
+		if err != nil || !ok {
+			return nil, false
+		}
 		var value json.RawMessage
-		if err != nil || dec.Decode(&value) != nil {
-			return ""
+		if decoder.Decode(&value) != nil {
+			return nil, false
 		}
-		if key == condition || key == "node" || key == "default" {
-			if target := iosNPMString(value); target != "" {
-				return target
-			}
-		}
+		entries = append(entries, struct {
+			key   string
+			value json.RawMessage
+		}{key: key, value: value})
 	}
-	return iosNPMExport(raw)
+	if _, err = decoder.Token(); err != nil {
+		return nil, false
+	}
+	return entries, true
 }
 
-func (vm *mobileVM) workerImport(importer, target string, kind api.ResolveKind) (string, error) {
-	dir := filepath.Dir(importer)
-	if strings.HasPrefix(target, "./") || strings.HasPrefix(target, "../") {
-		return vm.workerModule(filepath.Join(dir, target))
+func iosWorkerConditions(kind api.ResolveKind) map[string]bool {
+	conditions := map[string]bool{"ios": true, "browser": true, "node": true, "default": true}
+	if kind == api.ResolveJSRequireCall || kind == api.ResolveJSRequireResolve {
+		conditions["require"] = true
+	} else {
+		conditions["import"] = true
 	}
-	if _, err := safeIOSPackagePath(target); err != nil || len(target) > 512 {
-		return "", errMobile
+	return conditions
+}
+
+func iosWorkerConditionalTarget(raw json.RawMessage, conditions map[string]bool, wildcard string, allowExternal bool) (string, bool) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return "", false
 	}
-	for {
-		pkg := filepath.Join(dir, "node_modules", target)
-		file, info, err := mobileBundleResource(vm, pkg+"/package.json")
-		if err == nil && info.Mode().IsRegular() && info.Size() <= 65536 {
-			data, err := os.ReadFile(file)
-			var m map[string]json.RawMessage
-			if err != nil || json.Unmarshal(data, &m) != nil {
-				return "", errMobile
-			}
-			root := m["exports"]
-			var exports map[string]json.RawMessage
-			if json.Unmarshal(root, &exports) == nil && exports["."] != nil {
-				root = exports["."]
-			}
-			for _, key := range []string{iosWorkerExport(root, kind), iosNPMString(m["module"]), iosNPMString(m["main"])} {
-				if key != "" && filepath.IsLocal(key) {
-					if path, err := vm.workerModule(filepath.Join(pkg, key)); err == nil {
-						return path, nil
-					}
-				}
+	if bytes.Equal(raw, []byte("null")) {
+		return "", true
+	}
+	var target string
+	if json.Unmarshal(raw, &target) == nil {
+		return strings.ReplaceAll(target, "*", wildcard), true
+	}
+	if raw[0] == '[' {
+		var candidates []json.RawMessage
+		if json.Unmarshal(raw, &candidates) != nil {
+			return "", false
+		}
+		for _, candidate := range candidates {
+			target, matched := iosWorkerConditionalTarget(candidate, conditions, wildcard, allowExternal)
+			if matched && iosWorkerValidTarget(target, allowExternal) {
+				return target, true
 			}
 		}
-		if path, err := vm.workerModule(pkg); err == nil {
+		return "", false
+	}
+	entries, ok := iosWorkerObject(raw)
+	if !ok {
+		return "", false
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.key, ".") || !conditions[entry.key] {
+			continue
+		}
+		if target, matched := iosWorkerConditionalTarget(entry.value, conditions, wildcard, allowExternal); matched {
+			return target, true
+		}
+	}
+	return "", false
+}
+
+func iosWorkerValidTarget(target string, allowExternal bool) bool {
+	if strings.HasPrefix(target, "./") {
+		_, ok := iosWorkerPackageTarget(target)
+		return ok
+	}
+	if !allowExternal || target == "" || len(target) > 512 || target == "#" || strings.HasPrefix(target, "#/") {
+		return false
+	}
+	if iosWorkerBuiltin(target) {
+		return true
+	}
+	_, err := safeIOSPackagePath(target)
+	return err == nil
+}
+
+func iosWorkerMappedTarget(entries []struct {
+	key   string
+	value json.RawMessage
+}, key string, conditions map[string]bool, allowExternal bool) (string, bool) {
+	for _, entry := range entries {
+		if entry.key == key {
+			return iosWorkerConditionalTarget(entry.value, conditions, "", allowExternal)
+		}
+	}
+	bestPrefix, bestSuffix, best := -1, -1, -1
+	for index, entry := range entries {
+		star := strings.IndexByte(entry.key, '*')
+		if star < 0 || strings.Count(entry.key, "*") != 1 {
+			continue
+		}
+		prefix, suffix := entry.key[:star], entry.key[star+1:]
+		if !strings.HasPrefix(key, prefix) || !strings.HasSuffix(key, suffix) || len(key) < len(prefix)+len(suffix) {
+			continue
+		}
+		if len(prefix) < bestPrefix || len(prefix) == bestPrefix && len(suffix) <= bestSuffix {
+			continue
+		}
+		bestPrefix, bestSuffix, best = len(prefix), len(suffix), index
+	}
+	if best < 0 {
+		return "", false
+	}
+	entry := entries[best]
+	star := strings.IndexByte(entry.key, '*')
+	prefix, suffix := entry.key[:star], entry.key[star+1:]
+	wildcard := key[len(prefix) : len(key)-len(suffix)]
+	return iosWorkerConditionalTarget(entry.value, conditions, wildcard, allowExternal)
+}
+
+func iosWorkerExportTarget(raw json.RawMessage, subpath string, conditions map[string]bool) (string, bool) {
+	key := "."
+	if subpath != "" {
+		key += "/" + subpath
+	}
+	entries, isObject := iosWorkerObject(raw)
+	if !isObject {
+		if subpath != "" {
+			return "", false
+		}
+		return iosWorkerConditionalTarget(raw, conditions, "", false)
+	}
+	hasSubpath := false
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.key, ".") {
+			hasSubpath = true
+			break
+		}
+	}
+	if !hasSubpath {
+		if subpath != "" {
+			return "", false
+		}
+		return iosWorkerConditionalTarget(raw, conditions, "", false)
+	}
+	return iosWorkerMappedTarget(entries, key, conditions, false)
+}
+
+func iosWorkerImportsTarget(raw json.RawMessage, specifier string, conditions map[string]bool) (string, bool) {
+	entries, ok := iosWorkerObject(raw)
+	if !ok {
+		return "", false
+	}
+	return iosWorkerMappedTarget(entries, specifier, conditions, true)
+}
+
+func iosWorkerPackageTarget(target string) (string, bool) {
+	if !strings.HasPrefix(target, "./") {
+		return "", false
+	}
+	clean, err := safeIOSPackagePath(strings.TrimPrefix(target, "./"))
+	return clean, err == nil
+}
+
+func iosWorkerBrowserTarget(raw json.RawMessage, candidate string) (string, bool, bool) {
+	entries, ok := iosWorkerObject(raw)
+	if !ok {
+		return "", false, false
+	}
+	key := "./" + strings.TrimPrefix(candidate, "./")
+	for _, entry := range entries {
+		if entry.key != key {
+			continue
+		}
+		target := iosNPMString(entry.value)
+		if target == "" {
+			return "", true, false
+		}
+		return target, true, true
+	}
+	return candidate, false, true
+}
+
+func (vm *mobileVM) workerPackageTarget(pkg, subpath string, manifest map[string]json.RawMessage, kind api.ResolveKind) (string, error) {
+	if exports := manifest["exports"]; len(exports) > 0 {
+		target, ok := iosWorkerExportTarget(exports, subpath, iosWorkerConditions(kind))
+		if !ok {
+			return "", errMobile
+		}
+		clean, ok := iosWorkerPackageTarget(target)
+		if !ok {
+			return "", errMobile
+		}
+		return vm.workerModule(filepath.Join(pkg, clean))
+	}
+	if subpath != "" {
+		candidate := subpath
+		if browser := manifest["browser"]; len(browser) > 0 {
+			if rewritten, found, valid := iosWorkerBrowserTarget(browser, candidate); found {
+				if !valid {
+					return "", errMobile
+				}
+				candidate = rewritten
+			}
+		}
+		clean, err := safeIOSPackagePath(strings.TrimPrefix(candidate, "./"))
+		if err != nil {
+			return "", errMobile
+		}
+		return vm.workerModule(filepath.Join(pkg, clean))
+	}
+	candidates := []string{}
+	if browser := iosNPMString(manifest["browser"]); browser != "" {
+		candidates = append(candidates, browser)
+	}
+	candidates = append(candidates, iosNPMString(manifest["module"]), iosNPMString(manifest["main"]))
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		if browser := manifest["browser"]; len(browser) > 0 {
+			if rewritten, found, valid := iosWorkerBrowserTarget(browser, candidate); found {
+				if !valid {
+					continue
+				}
+				candidate = rewritten
+			}
+		}
+		clean, err := safeIOSPackagePath(strings.TrimPrefix(candidate, "./"))
+		if err != nil {
+			continue
+		}
+		if path, err := vm.workerModule(filepath.Join(pkg, clean)); err == nil {
+			return path, nil
+		}
+	}
+	return vm.workerModule(pkg)
+}
+
+type iosWorkerImportState struct {
+	active map[string]bool
+}
+
+func (vm *mobileVM) workerManifestMissing(path string) bool {
+	clean, err := safeIOSPackagePath(filepath.ToSlash(path))
+	if err != nil || vm.bundleRoot == "" {
+		return false
+	}
+	current := vm.bundleRoot
+	parts := strings.Split(filepath.ToSlash(clean), "/")
+	for index, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, filepath.FromSlash(part))
+		info, statErr := os.Lstat(current)
+		if errors.Is(statErr, os.ErrNotExist) {
+			return true
+		}
+		if statErr != nil || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+		if index < len(parts)-1 && !info.IsDir() {
+			return false
+		}
+	}
+	return false
+}
+
+func (vm *mobileVM) workerReadManifest(path string) (map[string]json.RawMessage, bool, error) {
+	manifestPath, info, err := mobileBundleResource(vm, filepath.ToSlash(path))
+	if err != nil {
+		if vm.workerManifestMissing(path) {
+			return nil, false, nil
+		}
+		return nil, true, errMobile
+	}
+	if !info.Mode().IsRegular() || info.Size() > 65536 {
+		return nil, true, errMobile
+	}
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return nil, true, errMobile
+	}
+	var manifest map[string]json.RawMessage
+	if json.Unmarshal(data, &manifest) != nil {
+		return nil, true, errMobile
+	}
+	return manifest, true, nil
+}
+
+func (vm *mobileVM) workerPackageScope(importer string) (string, map[string]json.RawMessage, error) {
+	dir := filepath.Dir(importer)
+	for {
+		manifest, found, err := vm.workerReadManifest(filepath.Join(dir, "package.json"))
+		if err != nil {
+			return "", nil, err
+		}
+		if found {
+			return dir, manifest, nil
+		}
+		if dir == "." {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "", nil, errMobile
+}
+
+func (vm *mobileVM) workerImportAlias(importer, target string, kind api.ResolveKind, state *iosWorkerImportState) (string, error) {
+	scope, manifest, err := vm.workerPackageScope(importer)
+	if err != nil {
+		return "", errMobile
+	}
+	imports, ok := manifest["imports"]
+	if !ok {
+		return "", errMobile
+	}
+	resolved, matched := iosWorkerImportsTarget(imports, target, iosWorkerConditions(kind))
+	if !matched || resolved == "" {
+		return "", errMobile
+	}
+	key := filepath.ToSlash(scope) + "\x00" + target
+	if state.active[key] {
+		return "", errMobile
+	}
+	state.active[key] = true
+	defer delete(state.active, key)
+	if strings.HasPrefix(resolved, "./") {
+		clean, ok := iosWorkerPackageTarget(resolved)
+		if !ok {
+			return "", errMobile
+		}
+		return vm.workerModule(filepath.Join(scope, clean))
+	}
+	if strings.HasPrefix(resolved, "#") {
+		if resolved == "#" || strings.HasPrefix(resolved, "#/") {
+			return "", errMobile
+		}
+		return vm.workerImportWithState(filepath.Join(scope, "package.json"), resolved, kind, state)
+	}
+	if iosWorkerBuiltin(resolved) {
+		return resolved, nil
+	}
+	if _, err := safeIOSPackagePath(resolved); err != nil || len(resolved) > 512 {
+		return "", errMobile
+	}
+	return vm.workerImportWithState(filepath.Join(scope, "package.json"), resolved, kind, state)
+}
+
+func (vm *mobileVM) workerImportWithState(importer, target string, kind api.ResolveKind, state *iosWorkerImportState) (string, error) {
+	if len(target) > 512 {
+		return "", errMobile
+	}
+	if strings.HasPrefix(target, "./") || strings.HasPrefix(target, "../") {
+		return vm.workerModule(filepath.Join(filepath.Dir(importer), filepath.FromSlash(target)))
+	}
+	if _, err := safeIOSPackagePath(target); err != nil {
+		return "", errMobile
+	}
+	if strings.HasPrefix(target, "#") {
+		if target == "#" || strings.HasPrefix(target, "#/") {
+			return "", errMobile
+		}
+		return vm.workerImportAlias(importer, target, kind, state)
+	}
+	parts := strings.Split(target, "/")
+	packageParts := 1
+	if strings.HasPrefix(target, "@") {
+		if len(parts) < 2 || parts[1] == "" {
+			return "", errMobile
+		}
+		packageParts = 2
+	}
+	if len(parts) < packageParts {
+		return "", errMobile
+	}
+	packageName := strings.Join(parts[:packageParts], "/")
+	subpath := strings.Join(parts[packageParts:], "/")
+	if scope, manifest, scopeErr := vm.workerPackageScope(importer); scopeErr == nil && len(manifest["exports"]) > 0 && iosNPMString(manifest["name"]) == packageName {
+		return vm.workerPackageTarget(scope, subpath, manifest, kind)
+	}
+	dir := filepath.Dir(importer)
+	for {
+		pkg := filepath.Join(dir, "node_modules", filepath.FromSlash(packageName))
+		manifest, found, manifestErr := vm.workerReadManifest(filepath.Join(pkg, "package.json"))
+		if manifestErr != nil {
+			return "", errMobile
+		}
+		if found {
+			return vm.workerPackageTarget(pkg, subpath, manifest, kind)
+		}
+		if subpath != "" {
+			if path, pathErr := vm.workerModule(filepath.Join(pkg, filepath.FromSlash(subpath))); pathErr == nil {
+				return path, nil
+			}
+		} else if path, pathErr := vm.workerModule(pkg); pathErr == nil {
 			return path, nil
 		}
 		if dir == "." {
@@ -206,6 +562,10 @@ func (vm *mobileVM) workerImport(importer, target string, kind api.ResolveKind) 
 		dir = filepath.Dir(dir)
 	}
 	return "", errMobile
+}
+
+func (vm *mobileVM) workerImport(importer, target string, kind api.ResolveKind) (string, error) {
+	return vm.workerImportWithState(importer, target, kind, &iosWorkerImportState{active: make(map[string]bool)})
 }
 
 func (vm *mobileVM) workerSource(name string) (string, error) {
@@ -226,7 +586,13 @@ func (vm *mobileVM) workerSource(name string) (string, error) {
 				return api.OnResolveResult{Path: args.Path, External: true}, nil
 			}
 			path, err := vm.workerImport(args.Importer, args.Path, args.Kind)
-			return api.OnResolveResult{Path: path, Namespace: "ios-worker"}, err
+			if err != nil {
+				return api.OnResolveResult{Path: path, Namespace: "ios-worker"}, err
+			}
+			if iosWorkerBuiltin(path) {
+				return api.OnResolveResult{Path: path, External: true}, nil
+			}
+			return api.OnResolveResult{Path: path, Namespace: "ios-worker"}, nil
 		})
 		build.OnLoad(api.OnLoadOptions{Filter: ".*", Namespace: "ios-worker"}, func(args api.OnLoadArgs) (api.OnLoadResult, error) {
 			file, info, err := mobileBundleResource(vm, args.Path)

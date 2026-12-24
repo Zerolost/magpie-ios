@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/evanw/esbuild/pkg/api"
@@ -241,5 +242,223 @@ func TestMobileProviderCustomLoaderFetchReturnsPluginResponse(t *testing.T) {
 	}
 	if result.URL != "https://api.example.test/v1/chat/completions" || result.Method != http.MethodPost || result.Authorization != "Bearer test-key" {
 		t.Fatalf("custom fetch request = %+v", result)
+	}
+}
+
+func TestMobileProviderFetchRetriesEmptySuccessfulResponseOnce(t *testing.T) {
+	source := `export default async function Plugin() { return { auth: { provider: "empty-retry-fixture", methods: [{type:"api",label:"API key"}], loader: async getAuth => ({apiKey:(await getAuth()).key,baseURL:"https://api.example.test/v1"}) }, provider: { id:"empty-retry-fixture", name:"Empty Retry Fixture", npm:"@ai-sdk/openai-compatible", models: { "fixture-model": { id:"fixture-model", name:"Fixture Model", api:{id:"fixture-model",npm:"@ai-sdk/openai-compatible"}, limit:{context:8192,output:1024} } } } } }`
+	root := mobileProviderFixture(t, source)
+	ctx := context.Background()
+	entry, err := AddExact(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = Remove(ctx, entry.Spec) }()
+	var signedIn struct {
+		OK      bool   `json:"ok"`
+		Account string `json:"account"`
+	}
+	if err := Call(ctx, "apiKey", map[string]any{"provider": "empty-retry-fixture", "method": 0, "key": "test-key"}, &signedIn); err != nil || !signedIn.OK || signedIn.Account == "" {
+		t.Fatalf("API key sign-in failed: account=%q err=%v", signedIn.Account, err)
+	}
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" {
+			t.Errorf("request = %s %s", r.Method, r.URL.Path)
+		}
+		requestBody, readErr := io.ReadAll(r.Body)
+		if readErr != nil || string(requestBody) != `{"model":"fixture-model"}` || r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Errorf("retry request lost body or auth header: body=%q authorization-present=%v error=%v", requestBody, r.Header.Get("Authorization") != "", readErr)
+		}
+		if requests.Add(1) == 1 {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"recovered"}}]}`))
+	}))
+	defer server.Close()
+	response, err := Fetch(ctx, FetchRequest{Provider: "empty-retry-fixture", Account: signedIn.Account, NPM: "@ai-sdk/openai-compatible", URL: server.URL + "/v1/chat/completions", Method: http.MethodPost, Body: []byte(`{"model":"fixture-model"}`), Proxy: "direct"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK || string(body) != `{"choices":[{"message":{"content":"recovered"}}]}` || requests.Load() != 2 {
+		t.Fatalf("response = status %d body %q requests %d err %v", response.StatusCode, body, requests.Load(), err)
+	}
+}
+
+func TestMobileProviderFetchRetryEmptySuccessIsBounded(t *testing.T) {
+	cases := []struct {
+		name      string
+		method    string
+		path      string
+		responses []struct {
+			status int
+			body   string
+		}
+		wantCalls int
+		wantBody  string
+	}{
+		{
+			name:   "post empty then success",
+			method: http.MethodPost,
+			path:   "/v1/chat/completions",
+			responses: []struct {
+				status int
+				body   string
+			}{{status: http.StatusOK}, {status: http.StatusOK, body: "recovered"}},
+			wantCalls: 2,
+			wantBody:  "recovered",
+		},
+		{
+			name:   "responses empty then success",
+			method: http.MethodPost,
+			path:   "/v1/responses",
+			responses: []struct {
+				status int
+				body   string
+			}{{status: http.StatusOK}, {status: http.StatusOK, body: "recovered"}},
+			wantCalls: 2,
+			wantBody:  "recovered",
+		},
+		{
+			name:   "post nonempty",
+			method: http.MethodPost,
+			path:   "/v1/chat/completions",
+			responses: []struct {
+				status int
+				body   string
+			}{{status: http.StatusOK, body: "first"}},
+			wantCalls: 1,
+			wantBody:  "first",
+		},
+		{
+			name:   "post non-success empty",
+			method: http.MethodPost,
+			path:   "/v1/chat/completions",
+			responses: []struct {
+				status int
+				body   string
+			}{{status: http.StatusBadGateway}},
+			wantCalls: 1,
+		},
+		{
+			name:   "post remains empty",
+			method: http.MethodPost,
+			path:   "/v1/chat/completions",
+			responses: []struct {
+				status int
+				body   string
+			}{{status: http.StatusOK}, {status: http.StatusOK}},
+			wantCalls: 2,
+		},
+		{
+			name:   "get empty",
+			method: http.MethodGet,
+			path:   "/v1/chat/completions",
+			responses: []struct {
+				status int
+				body   string
+			}{{status: http.StatusOK}},
+			wantCalls: 1,
+		},
+		{
+			name:   "unrelated post empty",
+			method: http.MethodPost,
+			path:   "/v1/models",
+			responses: []struct {
+				status int
+				body   string
+			}{{status: http.StatusOK}},
+			wantCalls: 1,
+		},
+		{
+			name:   "no content",
+			method: http.MethodPost,
+			path:   "/v1/chat/completions",
+			responses: []struct {
+				status int
+				body   string
+			}{{status: http.StatusNoContent}},
+			wantCalls: 1,
+		},
+		{
+			name:   "reset content",
+			method: http.MethodPost,
+			path:   "/v1/responses",
+			responses: []struct {
+				status int
+				body   string
+			}{{status: http.StatusResetContent}},
+			wantCalls: 1,
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			calls := 0
+			fetch := func() (*http.Response, error) {
+				if calls >= len(test.responses) {
+					return nil, io.EOF
+				}
+				response := test.responses[calls]
+				calls++
+				return &http.Response{StatusCode: response.status, Body: io.NopCloser(strings.NewReader(response.body))}, nil
+			}
+			response, err := mobileFetchRetryEmptySuccess(context.Background(), test.method, test.path, "upstream_transport", int64(len("request")), fetch)
+			if err != nil || response == nil {
+				t.Fatalf("response = %v, err = %v", response, err)
+			}
+			body, readErr := io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			if readErr != nil || calls != test.wantCalls || string(body) != test.wantBody {
+				t.Fatalf("body = %q, calls = %d, err = %v", body, calls, readErr)
+			}
+		})
+	}
+}
+
+func TestMobileProviderFetchRetryEmptySuccessHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	calls := 0
+	fetch := func() (*http.Response, error) {
+		calls++
+		cancel()
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(""))}, nil
+	}
+	response, err := mobileFetchRetryEmptySuccess(ctx, http.MethodPost, "/v1/chat/completions", "upstream_transport", 7, fetch)
+	if response != nil || err != context.Canceled || calls != 1 {
+		t.Fatalf("response=%v err=%v calls=%d, want cancellation after first empty response", response, err, calls)
+	}
+}
+
+func TestMobileProviderCustomLoaderFetchRetriesEmptyResponse(t *testing.T) {
+	source := `let calls = 0; export default async function Plugin() { return { auth: { provider: "fetch-retry-fixture", methods: [{type:"api",label:"API key"}], loader: async getAuth => ({apiKey:(await getAuth()).key,baseURL:"https://api.example.test/v1",fetch:async () => { calls++; if (calls === 1) return new Response("",{status:200}); return new Response(JSON.stringify({attempt:calls}),{status:200,headers:{"X-Loader":"active"}}) }}) }, provider: { id:"fetch-retry-fixture", name:"Fetch Retry Fixture", npm:"@ai-sdk/openai-compatible", models: { "fixture-model": { id:"fixture-model", name:"Fixture Model", api:{id:"fixture-model",npm:"@ai-sdk/openai-compatible"}, limit:{context:8192,output:1024} } } } } }`
+	root := mobileProviderFixture(t, source)
+	ctx := context.Background()
+	entry, err := AddExact(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = Remove(ctx, entry.Spec) }()
+	var signedIn struct {
+		OK      bool   `json:"ok"`
+		Account string `json:"account"`
+	}
+	if err := Call(ctx, "apiKey", map[string]any{"provider": "fetch-retry-fixture", "method": 0, "key": "test-key"}, &signedIn); err != nil || !signedIn.OK || signedIn.Account == "" {
+		t.Fatalf("API key sign-in failed: account=%q err=%v", signedIn.Account, err)
+	}
+	response, err := Fetch(ctx, FetchRequest{Provider: "fetch-retry-fixture", Account: signedIn.Account, NPM: "@ai-sdk/openai-compatible", URL: "https://api.example.test/v1/chat/completions", Method: http.MethodPost, Body: []byte(`{"model":"fixture-model"}`), Proxy: "direct"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	var result struct {
+		Attempt int `json:"attempt"`
+	}
+	if err != nil || response.StatusCode != http.StatusOK || response.Header.Get("X-Loader") != "active" || json.Unmarshal(body, &result) != nil || result.Attempt != 2 {
+		t.Fatalf("custom fetch response = status %d headers %v body %q err %v", response.StatusCode, response.Header, body, err)
 	}
 }

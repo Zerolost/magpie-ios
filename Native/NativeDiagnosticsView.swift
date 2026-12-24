@@ -4,11 +4,13 @@ import SwiftUI
 private final class NativeDiagnostics: ObservableObject {
   static let shared: NativeDiagnostics = NativeDiagnostics()
   let recorder: NativeDiagnosticsRecorder = NativeDiagnosticsRecorder()
+  private let runtimeLogPoller: NativeRuntimeLogPoller = NativeRuntimeLogPoller(log: NativeRuntimeLog.shared)
   private var active: Bool = false
   @Published var enabled: Bool = false {
     didSet {
       if paused { paused = false }
       NativeRuntimeLog.shared.setEnabled(enabled)
+      updateRuntimeLogPolling()
       refresh(reset: true)
     }
   }
@@ -33,11 +35,16 @@ private final class NativeDiagnostics: ObservableObject {
   func setActive(_ value: Bool) {
     guard active != value else { return }
     active = value
+    updateRuntimeLogPolling()
     if enabled { refresh() }
   }
 
   func refresh(reset: Bool = false) {
     recorder.update(running: active && enabled && !paused, sampling: sampling, reset: reset)
+  }
+
+  private func updateRuntimeLogPolling() {
+    runtimeLogPoller.update(diagnosticsEnabled: enabled, appIsActive: active)
   }
 }
 
@@ -242,47 +249,38 @@ private struct NativeDiagnosticsRuntimeLogSection: View {
 
   var body: some View {
     Section {
-      HStack {
-        Button("清空") { log.clear() }
-          .accessibilityIdentifier("magpie.diagnostics.log.clear")
-        Spacer()
-        ShareLink(item: log.export()) {
-          Label("导出日志", systemImage: "square.and.arrow.up")
-        }
-        .accessibilityIdentifier("magpie.diagnostics.log.export")
-      }
-      if log.events.isEmpty {
-        Text("暂无运行事件")
-          .font(.footnote)
-          .foregroundStyle(.secondary)
-          .accessibilityIdentifier("magpie.diagnostics.log.empty")
-      } else {
-        ForEach(log.events.suffix(40).reversed()) { event in
-          VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-              Text(event.time, format: .dateTime.hour().minute().second())
-                .monospacedDigit()
-              Text(event.level.title)
-                .foregroundStyle(event.level == .error ? Color.red : event.level == .warning ? Color.orange : Color.secondary)
-              Text(event.stage.title)
-                .foregroundStyle(.secondary)
-            }
-            .font(.caption)
-            Text(event.message)
-              .font(.footnote)
-              .textSelection(.enabled)
-              .accessibilityIdentifier("magpie.diagnostics.log.entry")
+      NavigationLink {
+        NativeRuntimeLogView()
+      } label: {
+        HStack(spacing: 12) {
+          VStack(alignment: .leading, spacing: 5) {
+            Label("运行日志", systemImage: "text.alignleft")
+              .font(.body.weight(.medium))
+            Text(log.isEnabled ? "自动更新 · 本次运行保留" : "启用诊断模式后开始记录")
+              .font(.caption)
+              .foregroundStyle(.secondary)
           }
-          .padding(.vertical, 2)
+          Spacer(minLength: 8)
+          VStack(alignment: .trailing, spacing: 4) {
+            Text("\(log.retainedCount) / \(log.maximumCount)")
+              .font(.subheadline.monospacedDigit())
+              .foregroundStyle(.secondary)
+            if log.overwrittenEventCount > 0 {
+              Text("已覆盖 \(log.overwrittenEventCount)")
+                .font(.caption2)
+                .foregroundStyle(.orange)
+            }
+          }
         }
+        .contentShape(Rectangle())
       }
+      .accessibilityIdentifier("magpie.diagnostics.log.open")
     } header: {
       Text("运行日志")
         .accessibilityIdentifier("magpie.diagnostics.log.header")
     } footer: {
-      Text("只记录本次运行的有限结构化阶段结果；最多保留 300 条，不含请求正文、地址、路径、令牌、用户内容或原始错误。")
+      Text("仅保留本次运行的结构化阶段结果；不含请求正文、地址、路径、令牌、用户内容或原始错误。")
     }
-    .onAppear { log.drainCoreEvents() }
   }
 }
 

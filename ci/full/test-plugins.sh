@@ -44,7 +44,7 @@ test_failure=0
 ) | tee build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
-  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestMobileZlib|TestMobileHook|TestMobileProvider|TestIOSNPM|TestIOSGitHub|TestIOSPageDataReferenceAndHistoryQuotas$)' ./internal/plugin
+  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSCatalogProduction|TestIOSNode22|TestMobileZlib|TestMobileHook|TestMobileProvider|TestIOSNPM|TestIOSGitHub|TestIOSPageDataReferenceAndHistoryQuotas$)' ./internal/plugin
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
@@ -56,7 +56,7 @@ test_failure=0
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
-  go test -json -count=1 -timeout 3m -tags nogui -run '^TestIOSWebsiteUsageRoster$' ./internal/provider
+  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSWebsiteUsageRoster|TestIOSNotAPIReplyDiagnosticsClassifyResponseBoundaries)$' ./internal/provider
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
@@ -80,12 +80,18 @@ required: set[str] = {
   'TestIOSNPMNodeDataPackage','TestIOSNPMNodeDataUnsafeEntries','TestIOSNPMNodeDataConcurrentAppend',
   'TestIOSNPMNodeCryptoVectors','TestIOSNPMNodeCryptoLimits','TestIOSNPMNodeTimerLifetime',
   'TestIOSNPMNodeBuiltins',
+  'TestIOSNode22ExportsDifferential','TestIOSNode22CoreModuleDifferential',
+  'TestIOSNode22PackageImportsDifferential','TestIOSNode22PackageTargetArrayDifferential',
+  'TestIOSNode22PackageSelfReferenceDifferential',
   'TestIOSNPMNodeRuntime',
   'TestIOSNPMNodeWorker',
   'TestIOSPluginBundleNodeBuiltins',
   'TestMobileProviderAuthFailureAndScope',
   'TestIOSWebsiteUsageRoster',
+  'TestIOSNotAPIReplyDiagnosticsClassifyResponseBoundaries',
   'TestIOSNPMCatalogFailureIsolation','TestIOSNPMCatalogInvalidActivation',
+  'TestIOSCatalogProductionContextCancelsDuringResolution','TestIOSCatalogProductionResolverMatchesLegacyOutput',
+  'TestIOSCatalogProductionResolverKeepsFailureIsolation','TestIOSCatalogProductionHostToolFailureIsolation',
   'TestIOSNPMNodeSocket','TestIOSNPMNodeSocketBoundaries','TestIOSNPMNodeSocketIsolation',
   'TestIOSNPMMovedLocalEntries','TestIOSNPMMovedPathBoundaries','TestIOSNPMMovedSharedPackage',
   'TestIOSNPMMovedRemove','TestIOSNPMMovedFingerprint',

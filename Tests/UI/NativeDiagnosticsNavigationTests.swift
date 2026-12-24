@@ -64,15 +64,18 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
     toggle("enabled")
     XCTAssertTrue(panel.waitForNonExistence(timeout: 6))
     XCTAssertFalse(pause.exists)
+    let logEntry = app.descendants(matching: .any)["magpie.diagnostics.log.open"].firstMatch
+    for _ in 0..<6 where !logEntry.wait(for: \.isHittable, toEqual: true, timeout: 1) { app.swipeUp() }
+    XCTAssertTrue(logEntry.isHittable)
+    logEntry.tap()
+    XCTAssertTrue(app.navigationBars["运行日志"].waitForExistence(timeout: 6))
     let clear = app.buttons["magpie.diagnostics.log.clear"].firstMatch
-    let scroll = app.collectionViews.firstMatch
-    for _ in 0..<6 where !clear.wait(for: \.isHittable, toEqual: true, timeout: 1) {
-      XCTAssertTrue(scroll.exists)
-      scroll.swipeUp()
-    }
-    XCTAssertTrue(clear.isHittable)
-    XCTAssertTrue(app.descendants(matching: .any)["magpie.diagnostics.log.export"].firstMatch.exists)
+    XCTAssertTrue(clear.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.descendants(matching: .any)["magpie.diagnostics.log.export.menu"].firstMatch.exists)
     clear.tap()
-    XCTAssertTrue(app.staticTexts["magpie.diagnostics.log.empty"].firstMatch.waitForExistence(timeout: 5))
+    let confirmClear = app.buttons["清空日志"].firstMatch
+    XCTAssertTrue(confirmClear.waitForExistence(timeout: 4))
+    confirmClear.tap()
+    XCTAssertTrue(app.descendants(matching: .any)["magpie.diagnostics.log.empty"].firstMatch.waitForExistence(timeout: 5))
   }
 }

@@ -1,23 +1,37 @@
 import SwiftUI
 
 struct NativeRootView: View {
-  @StateObject private var updates: NativeUpdateCenter = NativeUpdateCenter()
+  @StateObject private var updates: NativeUpdateCenter = NativeUpdateCenter.forApplication()
   @StateObject private var model = NativeHostModel()
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
+  @AppStorage(NativeInterfacePreferences.appearanceKey) private var appearance: NativeInterfaceAppearance = .system
+  @AppStorage(NativeInterfacePreferences.accentKey) private var accentRawValue = NativeAccentChoice.indigo.rawValue
+  @AppStorage(NativeInterfacePreferences.motionKey) private var motion: NativeMotionStyle = .balanced
   @State private var selectedTab = 0
   @State private var showingImport = false
   @State private var showingRemoteLink = false
-  @State private var showingNotice = false
   @State private var shareItem: NativeShareItem?
   @State private var browserDestination: NativeBrowserDestination?
+  @Namespace private var toolbarNamespace
+  @StateObject private var toolbarMotion = NativeToolbarMotionRegistry()
 
   var body: some View {
     rootTabs
-      .tint(.indigo)
+      .environmentObject(toolbarMotion)
+      .magpieToolbarMotionNamespace(toolbarNamespace)
+      .tint(NativeAccentChoice(rawValue: accentRawValue)?.color ?? .indigo)
       .background(NativePalette.background.ignoresSafeArea())
       .magpieTabBehavior()
       .overlay { NativeDiagnosticsOverlay() }
       .magpieOnChange(of: selectedTab, initial: true) { _, tab in
+        toolbarMotion.activate(
+          NativeToolbarPage.tab(tab),
+          durationNanoseconds: NativeToolbarMotion.pairingDuration(
+            reduced: reduceMotion,
+            style: motion
+          )
+        )
         let pluginsVisible: Bool = tab == 3
         if model.pluginScreenIsVisible != pluginsVisible { model.pluginScreenIsVisible = pluginsVisible }
         model.home.setVisible(tab == 0)
@@ -33,18 +47,21 @@ struct NativeRootView: View {
         if selectedTab != 0 { model.home.evict() }
       }
       .modifier(NativeRootLifecycleModifier(model: model))
-      .modifier(NativeRootPresentationStateModifier(model: model, showingImport: $showingImport, showingRemoteLink: $showingRemoteLink, showingNotice: $showingNotice, shareItem: $shareItem))
+      .modifier(NativeRootPresentationStateModifier(model: model, showingImport: $showingImport, showingRemoteLink: $showingRemoteLink, shareItem: $shareItem))
       .modifier(NativeRootSheetsModifier(model: model, selectedTab: $selectedTab, showingImport: $showingImport, showingRemoteLink: $showingRemoteLink, shareItem: $shareItem, browserDestination: $browserDestination))
-      .modifier(NativeRootAlertsModifier(model: model, showingNotice: $showingNotice, browserDestination: $browserDestination))
+      .modifier(NativeRootAlertsModifier(model: model, browserDestination: $browserDestination))
       .magpieOnChange(of: scenePhase, initial: true) { _, phase in
+        #if DEBUG && targetEnvironment(simulator)
+        NativeUpdateUITestFixture.current?.sceneChanged(phase, model: model)
+        #endif
         if phase == .active {
           updates.checkIfNeeded()
         }
       }
-      .nativeUpdatePrompt(updates, blocked: showingImport || showingRemoteLink || showingNotice ||
+      .nativeUpdatePrompt(updates, blocked: showingImport || showingRemoteLink ||
         shareItem != nil || browserDestination != nil || model.incomingSheetActive ||
         model.pendingIncomingPlugin != nil || model.pendingExternalURL != nil || model.notice != nil)
-      .preferredColorScheme(testAppearance ?? model.pageTheme.scheme)
+      .preferredColorScheme(testAppearance ?? appearance.scheme)
   }
 
   private var testAppearance: ColorScheme? {

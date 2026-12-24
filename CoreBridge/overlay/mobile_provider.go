@@ -883,6 +883,144 @@ var mobileProviderClient = &http.Client{
 	Transport: netproxy.Dispatch(&http.Transport{Proxy: netproxy.Func}),
 }
 
+type MobileFetchDiagnostic struct {
+	Stage         string
+	Source        string
+	Outcome       string
+	Status        int
+	Attempt       int
+	RequestBytes  int64
+	ResponseBytes int64
+	DurationMS    int64
+}
+
+var mobileFetchDiagnosticHook struct {
+	sync.RWMutex
+	fn func(string, string, string, int, int, int64, int64, int64)
+}
+
+func SetMobileFetchDiagnosticHook(fn func(string, string, string, int, int, int64, int64, int64)) {
+	mobileFetchDiagnosticHook.Lock()
+	mobileFetchDiagnosticHook.fn = fn
+	mobileFetchDiagnosticHook.Unlock()
+}
+
+func reportMobileFetchDiagnostic(event MobileFetchDiagnostic) {
+	mobileFetchDiagnosticHook.RLock()
+	fn := mobileFetchDiagnosticHook.fn
+	mobileFetchDiagnosticHook.RUnlock()
+	if fn != nil {
+		fn(event.Stage, event.Source, event.Outcome, event.Status, event.Attempt, event.RequestBytes, event.ResponseBytes, event.DurationMS)
+	}
+}
+
+func mobileFetchFailureOutcome(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	default:
+		return "network_failure"
+	}
+}
+
+func mobileFetchResponseOutcome(status int) string {
+	if status < http.StatusOK || status >= http.StatusMultipleChoices {
+		return "http_status"
+	}
+	return "completed"
+}
+
+type mobileReplayBody struct {
+	body    io.ReadCloser
+	prefix  []byte
+	pending error
+}
+
+func (b *mobileReplayBody) Read(buffer []byte) (int, error) {
+	if len(buffer) == 0 {
+		return 0, nil
+	}
+	if len(b.prefix) > 0 {
+		n := copy(buffer, b.prefix)
+		b.prefix = b.prefix[n:]
+		return n, nil
+	}
+	if b.pending != nil {
+		err := b.pending
+		b.pending = nil
+		return 0, err
+	}
+	return b.body.Read(buffer)
+}
+
+func (b *mobileReplayBody) Close() error {
+	return b.body.Close()
+}
+
+func mobileFetchRetryEligible(method, path string, status int) bool {
+	if !strings.EqualFold(method, http.MethodPost) || status < http.StatusOK || status >= http.StatusMultipleChoices || status == http.StatusNoContent || status == http.StatusResetContent {
+		return false
+	}
+	return strings.HasSuffix(path, "/chat/completions") || strings.HasSuffix(path, "/responses")
+}
+
+func mobileFetchRetryEmptySuccess(ctx context.Context, method, path, source string, requestBytes int64, fetch func() (*http.Response, error)) (*http.Response, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	started := time.Now()
+	response, err := fetch()
+	if err != nil {
+		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+			Stage: "provider_fetch", Source: source, Outcome: mobileFetchFailureOutcome(err), Attempt: 1,
+			RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
+		})
+		return nil, err
+	}
+	if response == nil {
+		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+			Stage: "provider_fetch", Source: source, Outcome: "invalid_response", Attempt: 1,
+			RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
+		})
+		return nil, errors.New("iOS bundled provider fetch returned no response")
+	}
+	if !mobileFetchRetryEligible(method, path, response.StatusCode) {
+		return mobileFetchAttachDiagnostic(response, started, source, 1, requestBytes), nil
+	}
+	response, empty := mobileFetchProbeEmpty(response, started, source, 1, requestBytes)
+	if !empty {
+		return response, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	response, err = fetch()
+	if err != nil {
+		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+			Stage: "provider_fetch", Source: source, Outcome: mobileFetchFailureOutcome(err), Attempt: 2,
+			RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
+		})
+		return nil, err
+	}
+	if response == nil {
+		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+			Stage: "provider_fetch", Source: source, Outcome: "invalid_response", Attempt: 2,
+			RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
+		})
+		return nil, errors.New("iOS bundled provider fetch returned no response")
+	}
+	if mobileFetchRetryEligible(method, path, response.StatusCode) {
+		response, empty = mobileFetchProbeEmpty(response, started, source, 2, requestBytes)
+		if empty {
+			return response, nil
+		}
+		return response, nil
+	}
+	return mobileFetchAttachDiagnostic(response, started, source, 2, requestBytes), nil
+}
+
 func mobileFetch(ctx context.Context, r FetchRequest) (*http.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -970,24 +1108,133 @@ func mobileFetch(ctx context.Context, r FetchRequest) (*http.Response, error) {
 			requestData["bodyBase64"] = base64.StdEncoding.EncodeToString(r.Body)
 		}
 		fetchPayload["fetchRequest"] = requestData
-		var loaded struct {
-			Options
-			Response *mobileFetchResponse `json:"response"`
+		fetch := func() (*http.Response, error) {
+			var loaded struct {
+				Options
+				Response *mobileFetchResponse `json:"response"`
+			}
+			if err := host.vm.call(ctx, "providerFetch", fetchPayload, &loaded); err != nil {
+				return nil, err
+			}
+			if loaded.Response == nil {
+				return nil, errors.New("iOS bundled provider loader fetch returned no response")
+			}
+			return loaded.Response.httpResponse(request)
 		}
-		if err := host.vm.call(ctx, "providerFetch", fetchPayload, &loaded); err != nil {
-			return nil, err
-		}
-		if loaded.Response == nil {
-			return nil, errors.New("iOS bundled provider loader fetch returned no response")
-		}
-		return loaded.Response.httpResponse(request)
+		return mobileFetchRetryEmptySuccess(ctx, method, parsed.Path, "plugin_loader", int64(len(r.Body)), fetch)
 	}
 	release()
-	response, err := mobileProviderClient.Do(request)
+	fetch := func() (*http.Response, error) {
+		attempt, err := http.NewRequestWithContext(requestContext, method, parsed.String(), bytes.NewReader(r.Body))
+		if err != nil {
+			return nil, err
+		}
+		attempt.Header = request.Header.Clone()
+		return mobileProviderClient.Do(attempt)
+	}
+	response, err := mobileFetchRetryEmptySuccess(requestContext, method, parsed.Path, "upstream_transport", int64(len(r.Body)), fetch)
 	if err != nil {
 		return nil, mobileNetworkFailure(err)
 	}
 	return response, nil
+}
+
+type mobileDiagnosticBody struct {
+	body          io.ReadCloser
+	started       time.Time
+	stage         string
+	source        string
+	outcome       string
+	status        int
+	attempt       int
+	requestBytes  int64
+	responseBytes int64
+	once          sync.Once
+}
+
+func (b *mobileDiagnosticBody) Read(buffer []byte) (int, error) {
+	n, err := b.body.Read(buffer)
+	b.responseBytes += int64(n)
+	if err != nil {
+		b.finish(err)
+	}
+	return n, err
+}
+
+func (b *mobileDiagnosticBody) Close() error {
+	err := b.body.Close()
+	b.finish(err)
+	return err
+}
+
+func (b *mobileDiagnosticBody) finish(readErr error) {
+	b.once.Do(func() {
+		outcome := b.outcome
+		if readErr != nil && !errors.Is(readErr, io.EOF) && outcome == "completed" {
+			outcome = "response_failure"
+		}
+		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+			Stage: b.stage, Source: b.source, Outcome: outcome, Status: b.status, Attempt: b.attempt,
+			RequestBytes: b.requestBytes, ResponseBytes: b.responseBytes,
+			DurationMS: time.Since(b.started).Milliseconds(),
+		})
+	})
+}
+
+func mobileFetchAttachDiagnostic(response *http.Response, started time.Time, source string, attempt int, requestBytes int64) *http.Response {
+	if response == nil {
+		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+			Stage: "provider_fetch", Source: source, Outcome: "invalid_response", Attempt: attempt, RequestBytes: requestBytes,
+			DurationMS: time.Since(started).Milliseconds(),
+		})
+		return nil
+	}
+	if response.Body == nil {
+		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+			Stage: "provider_fetch", Source: source, Outcome: mobileFetchResponseOutcome(response.StatusCode), Status: response.StatusCode,
+			Attempt: attempt, RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
+		})
+		return response
+	}
+	response.Body = &mobileDiagnosticBody{
+		body: response.Body, started: started, stage: "provider_fetch", source: source, outcome: mobileFetchResponseOutcome(response.StatusCode),
+		status: response.StatusCode, attempt: attempt, requestBytes: requestBytes,
+	}
+	return response
+}
+
+func mobileFetchProbeEmpty(response *http.Response, started time.Time, source string, attempt int, requestBytes int64) (*http.Response, bool) {
+	if response == nil {
+		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+			Stage: "provider_fetch", Source: source, Outcome: "invalid_response", Attempt: attempt, RequestBytes: requestBytes,
+			DurationMS: time.Since(started).Milliseconds(),
+		})
+		return nil, false
+	}
+	if response.Body == nil {
+		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+			Stage: "provider_fetch", Source: source, Outcome: "empty_response", Status: response.StatusCode,
+			Attempt: attempt, RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
+		})
+		return response, true
+	}
+	first := make([]byte, 1)
+	n, readErr := io.ReadFull(response.Body, first)
+	if n == 0 && readErr == io.EOF {
+		_ = response.Body.Close()
+		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+			Stage: "provider_fetch", Source: source, Outcome: "empty_response", Status: response.StatusCode,
+			Attempt: attempt, RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
+		})
+		response.Body = io.NopCloser(bytes.NewReader(nil))
+		return response, true
+	}
+	response.Body = &mobileDiagnosticBody{
+		body: &mobileReplayBody{body: response.Body, prefix: first[:n], pending: readErr}, started: started,
+		stage: "provider_fetch", source: source, outcome: mobileFetchResponseOutcome(response.StatusCode), status: response.StatusCode,
+		attempt: attempt, requestBytes: requestBytes, responseBytes: int64(n),
+	}
+	return response, false
 }
 
 type mobileFetchResponse struct {
@@ -1048,6 +1295,7 @@ func (r *mobileFetchResponse) httpResponse(request *http.Request) (*http.Respons
 }
 
 func mobileProviderFetchRequest(ctx context.Context, target string, request mobileFetchInput) (map[string]any, error) {
+	started := time.Now()
 	method := request.Method
 	if method == "" {
 		method = http.MethodGet
@@ -1067,6 +1315,7 @@ func mobileProviderFetchRequest(ctx context.Context, target string, request mobi
 	if len(body) > mobileProviderPackageLimit {
 		return nil, errors.New("iOS bundled fetch request exceeds 30 MiB")
 	}
+	requestBytes := int64(len(body))
 	if request.TimeoutMS > 0 && request.TimeoutMS <= 2147483647 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(request.TimeoutMS)*time.Millisecond)
@@ -1086,17 +1335,33 @@ func mobileProviderFetchRequest(ctx context.Context, target string, request mobi
 	response, err := mobileProviderClient.Do(req)
 	if err != nil {
 		failure := mobileNetworkFailure(err)
+		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+			Stage: "provider_transport", Source: "upstream_transport", Outcome: mobileFetchFailureOutcome(failure),
+			RequestBytes: requestBytes, DurationMS: time.Since(started).Milliseconds(),
+		})
 		return map[string]any{"error": failure.Error(), "timeout": errors.Is(failure, context.DeadlineExceeded)}, nil
 	}
 	defer response.Body.Close()
 	body, err = io.ReadAll(io.LimitReader(response.Body, mobileProviderPackageLimit+1))
 	if err != nil {
 		failure := mobileNetworkFailure(err)
+		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+			Stage: "provider_transport", Source: "upstream_transport", Outcome: mobileFetchFailureOutcome(failure), Status: response.StatusCode,
+			RequestBytes: requestBytes, ResponseBytes: int64(len(body)), DurationMS: time.Since(started).Milliseconds(),
+		})
 		return map[string]any{"error": failure.Error(), "timeout": errors.Is(failure, context.DeadlineExceeded)}, nil
 	}
 	if len(body) > mobileProviderPackageLimit {
+		reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+			Stage: "provider_transport", Source: "upstream_transport", Outcome: "response_failure", Status: response.StatusCode,
+			RequestBytes: requestBytes, ResponseBytes: int64(len(body)), DurationMS: time.Since(started).Milliseconds(),
+		})
 		return map[string]any{"error": "iOS bundled fetch response exceeds 30 MiB"}, nil
 	}
+	reportMobileFetchDiagnostic(MobileFetchDiagnostic{
+		Stage: "provider_transport", Source: "upstream_transport", Outcome: mobileFetchResponseOutcome(response.StatusCode), Status: response.StatusCode,
+		RequestBytes: requestBytes, ResponseBytes: int64(len(body)), DurationMS: time.Since(started).Milliseconds(),
+	})
 	headers := map[string]string{}
 	for key := range response.Header {
 		headers[key] = response.Header.Get(key)

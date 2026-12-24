@@ -1,0 +1,12 @@
+<!doctype html><html lang="zh-Hans"><meta charset="utf-8"><title>Magpie · WebKit 运行时检查</title><pre id="out">读取本机 JS 测试源…</pre><script>
+window.getFile = async name => {
+  const response = await fetch('../../CoreBridge/overlay/' + name, {cache:'no-store'})
+  if (!response.ok && response.status !== 0) throw Error(String(response.status))
+  return await response.text()
+}
+window.ready = getFile('bun_compat.js').then(text => {
+  if (!text.includes('__IOS_BUNDLE__')) throw Error('missing production bundle marker')
+  window.src = text
+  out.textContent = `${text.length} characters, waiting for local checks.`
+}, error => out.textContent = String(error))
+</script><script src="checks.js"></script></html>

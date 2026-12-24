@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
+	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +37,9 @@ import (
 )
 
 const mobileLimit = 1 << 20
+
+//go:embed bun_compat.js
+var mobileWrapper string
 
 func MobileKind(file string) string {
 	name := strings.ToLower(filepath.Base(file))
@@ -235,6 +240,12 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 	if vm.ctx.Err() != nil {
 		return moejs.Undefined(), vm.ctx.Err()
 	}
+	if op == "nextTick" {
+		if err := realm.EnqueuePriorityJob(moejs.Arg(args, 1)); err != nil {
+			return moejs.Undefined(), err
+		}
+		return moejs.Undefined(), nil
+	}
 	if op == "workerArgv" {
 		if vm.worker == nil {
 			return moejs.String(""), nil
@@ -256,7 +267,7 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 			if w.listener == "" || w.listener != stringAt(1) {
 				return moejs.Undefined(), errMobile
 			}
-		case "packageRead", "packageText", "packageStat", "packageReaddir", "hmac", "cipher", "pbkdf2", "scrypt", "timingSafeEqual", "time", "uuid", "uuid7", "randomHex", "hash", "base64Encode", "base64Decode", "parseURL", "zlib":
+		case "packageRead", "packageText", "packageStat", "packageReaddir", "hmac", "cipher", "pbkdf2", "scrypt", "timingSafeEqual", "time", "uuid", "uuid7", "randomHex", "hash", "base64Encode", "base64Decode", "parseURL", "processInfo", "zlib":
 		default:
 			return moejs.Undefined(), errMobile
 		}
@@ -319,6 +330,16 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		default:
 			return moejs.Undefined(), errMobile
 		}
+	case "processInfo":
+		executable, err := os.Executable()
+		if err != nil || !filepath.IsAbs(executable) {
+			return moejs.Undefined(), errMobile
+		}
+		info, err := json.Marshal(map[string]string{"execPath": executable, "arch": runtime.GOARCH})
+		if err != nil {
+			return moejs.Undefined(), errMobile
+		}
+		return moejs.String(string(info)), nil
 	case "zlib":
 		return mobileZlibIO(stringAt)
 	case "time":
@@ -972,14 +993,26 @@ func mobilePlugins(ctx context.Context) ([]Loaded, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	resolver := newIOSCatalogResolver(ctx, catalog)
+	defer resolver.close()
 	for _, e := range catalog.Entries {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		if MobileKind(e.Spec) == "hooks" {
 			continue
 		}
-		if entry, ok := catalog.provider(e); ok {
+		root, err := resolver.resolve(e)
+		if err != nil {
+			return nil, err
+		}
+		if root == "" && IsPath(e.Spec) {
+			root = Target(e.Spec)
+		}
+		if entry, ok := mobileProviderEntry(root); ok {
 			list = append(list, mobileProviderLoaded(ctx, e, entry))
 			continue
 		}
@@ -992,8 +1025,8 @@ func mobilePlugins(ctx context.Context) ([]Loaded, error) {
 		}
 		list = append(list, item)
 	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	noteTools(list)
 	return list, nil
@@ -1004,15 +1037,30 @@ func mobileRunTool(ctx context.Context, spec, name string, args json.RawMessage,
 	if err != nil {
 		return ToolAnswer{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return ToolAnswer{}, err
+	}
+	resolver := newIOSCatalogResolver(ctx, catalog)
+	defer resolver.close()
 	for _, e := range catalog.Entries {
+		if err := ctx.Err(); err != nil {
+			return ToolAnswer{}, err
+		}
 		if e.Spec != spec || name == "" || MobileKind(e.Spec) == "hooks" {
 			continue
+		}
+		root, err := resolver.resolve(e)
+		if err != nil {
+			return ToolAnswer{}, err
 		}
 		if len(args) == 0 || string(args) == "null" {
 			args = json.RawMessage(`{}`)
 		}
 		var out ToolAnswer
-		if entry, bundled := catalog.provider(e); bundled {
+		if root == "" && IsPath(e.Spec) {
+			root = Target(e.Spec)
+		}
+		if entry, bundled := mobileProviderEntry(root); bundled {
 			h, err := mobileResolvedRuntime(ctx, e, entry)
 			if err != nil {
 				return ToolAnswer{}, err

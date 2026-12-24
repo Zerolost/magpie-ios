@@ -1,0 +1,879 @@
+{
+  "baseline_commit": "4505253ebab626eedd68870d2393c65c971a8f95",
+  "candidate_commit": "4505253ebab626eedd68870d2393c65c971a8f95",
+  "baseline_method": "IOSWindowPackages body from HEAD, calling unchanged IOSCatalog.Resolve / iosNPMRegistryMap.resolve",
+  "candidate_method": "working-tree IOSWindowPackages batch-scoped os.Root implementation",
+  "scope": "full IOSWindowPackages call: warm cached registry read, package lookup, package-root and package.json checks, manifest read and JSON decode; identical generated fixtures; 12 AB/BA paired samples for each target count; 64/n calls per measured sample (minimum 1); parity asserted before and after timing; time and TotalAlloc normalized per call",
+  "platform": {
+    "system": "Linux-4.20.69-ish-aarch64-with",
+    "machine": "aarch64",
+    "python": "3.12.16",
+    "go": "go version go1.26.8 linux/arm64",
+    "cpu_count": 6
+  },
+  "candidate_source_sha256": "f27687a913d1693b03a9367841e8af30b8f662324e9b2d605587cf4b81c7b4c3",
+  "cases": {
+    "catalog-targets-1": {
+      "baseline_median_ns": 1198163.5,
+      "candidate_median_ns": 1237171.5,
+      "speedup_baseline_over_candidate": 0.968470014060298,
+      "baseline_median_alloc_bytes": 5050.0,
+      "candidate_median_alloc_bytes": 4904.0,
+      "allocation_reduction_percent": 2.891089108910891,
+      "samples": [
+        {
+          "index": 0,
+          "batch": 64,
+          "baseline_ns": 1364265,
+          "candidate_ns": 1367359,
+          "baseline_alloc_bytes": 4760,
+          "candidate_alloc_bytes": 5484
+        },
+        {
+          "index": 1,
+          "batch": 64,
+          "baseline_ns": 1231265,
+          "candidate_ns": 1463312,
+          "baseline_alloc_bytes": 5340,
+          "candidate_alloc_bytes": 4904
+        },
+        {
+          "index": 2,
+          "batch": 64,
+          "baseline_ns": 1185765,
+          "candidate_ns": 1229031,
+          "baseline_alloc_bytes": 5340,
+          "candidate_alloc_bytes": 6064
+        },
+        {
+          "index": 3,
+          "batch": 64,
+          "baseline_ns": 1174203,
+          "candidate_ns": 1262671,
+          "baseline_alloc_bytes": 5340,
+          "candidate_alloc_bytes": 4904
+        },
+        {
+          "index": 4,
+          "batch": 64,
+          "baseline_ns": 1201562,
+          "candidate_ns": 1242140,
+          "baseline_alloc_bytes": 5340,
+          "candidate_alloc_bytes": 4904
+        },
+        {
+          "index": 5,
+          "batch": 64,
+          "baseline_ns": 1192156,
+          "candidate_ns": 1231359,
+          "baseline_alloc_bytes": 4760,
+          "candidate_alloc_bytes": 5484
+        },
+        {
+          "index": 6,
+          "batch": 64,
+          "baseline_ns": 1213250,
+          "candidate_ns": 1231937,
+          "baseline_alloc_bytes": 5340,
+          "candidate_alloc_bytes": 5484
+        },
+        {
+          "index": 7,
+          "batch": 64,
+          "baseline_ns": 1211359,
+          "candidate_ns": 1254078,
+          "baseline_alloc_bytes": 4760,
+          "candidate_alloc_bytes": 4904
+        },
+        {
+          "index": 8,
+          "batch": 64,
+          "baseline_ns": 1194765,
+          "candidate_ns": 1232203,
+          "baseline_alloc_bytes": 5340,
+          "candidate_alloc_bytes": 4904
+        },
+        {
+          "index": 9,
+          "batch": 64,
+          "baseline_ns": 1170203,
+          "candidate_ns": 1264046,
+          "baseline_alloc_bytes": 4760,
+          "candidate_alloc_bytes": 4904
+        },
+        {
+          "index": 10,
+          "batch": 64,
+          "baseline_ns": 1188968,
+          "candidate_ns": 1216656,
+          "baseline_alloc_bytes": 4760,
+          "candidate_alloc_bytes": 4904
+        },
+        {
+          "index": 11,
+          "batch": 64,
+          "baseline_ns": 1208812,
+          "candidate_ns": 1228953,
+          "baseline_alloc_bytes": 4760,
+          "candidate_alloc_bytes": 4904
+        }
+      ]
+    },
+    "catalog-targets-2": {
+      "baseline_median_ns": 2358530.5,
+      "candidate_median_ns": 1583656.0,
+      "speedup_baseline_over_candidate": 1.4892947079416237,
+      "baseline_median_alloc_bytes": 8588.5,
+      "candidate_median_alloc_bytes": 7280.0,
+      "allocation_reduction_percent": 15.235489317110089,
+      "samples": [
+        {
+          "index": 0,
+          "batch": 32,
+          "baseline_ns": 2381531,
+          "candidate_ns": 1572875,
+          "baseline_alloc_bytes": 8008,
+          "candidate_alloc_bytes": 8441
+        },
+        {
+          "index": 1,
+          "batch": 32,
+          "baseline_ns": 2347312,
+          "candidate_ns": 1556750,
+          "baseline_alloc_bytes": 9169,
+          "candidate_alloc_bytes": 7280
+        },
+        {
+          "index": 2,
+          "batch": 32,
+          "baseline_ns": 2329937,
+          "candidate_ns": 1608875,
+          "baseline_alloc_bytes": 8008,
+          "candidate_alloc_bytes": 7280
+        },
+        {
+          "index": 3,
+          "batch": 32,
+          "baseline_ns": 2313343,
+          "candidate_ns": 1602718,
+          "baseline_alloc_bytes": 8008,
+          "candidate_alloc_bytes": 7280
+        },
+        {
+          "index": 4,
+          "batch": 32,
+          "baseline_ns": 2333843,
+          "candidate_ns": 1594437,
+          "baseline_alloc_bytes": 9169,
+          "candidate_alloc_bytes": 8441
+        },
+        {
+          "index": 5,
+          "batch": 32,
+          "baseline_ns": 2348718,
+          "candidate_ns": 1561250,
+          "baseline_alloc_bytes": 9169,
+          "candidate_alloc_bytes": 7280
+        },
+        {
+          "index": 6,
+          "batch": 32,
+          "baseline_ns": 2368343,
+          "candidate_ns": 1572687,
+          "baseline_alloc_bytes": 9169,
+          "candidate_alloc_bytes": 8441
+        },
+        {
+          "index": 7,
+          "batch": 32,
+          "baseline_ns": 2548593,
+          "candidate_ns": 1909906,
+          "baseline_alloc_bytes": 9169,
+          "candidate_alloc_bytes": 8441
+        },
+        {
+          "index": 8,
+          "batch": 32,
+          "baseline_ns": 2612781,
+          "candidate_ns": 1661375,
+          "baseline_alloc_bytes": 10329,
+          "candidate_alloc_bytes": 7280
+        },
+        {
+          "index": 9,
+          "batch": 32,
+          "baseline_ns": 2381062,
+          "candidate_ns": 1566312,
+          "baseline_alloc_bytes": 8008,
+          "candidate_alloc_bytes": 8441
+        },
+        {
+          "index": 10,
+          "batch": 32,
+          "baseline_ns": 2397312,
+          "candidate_ns": 1558093,
+          "baseline_alloc_bytes": 8008,
+          "candidate_alloc_bytes": 7280
+        },
+        {
+          "index": 11,
+          "batch": 32,
+          "baseline_ns": 2335031,
+          "candidate_ns": 1604281,
+          "baseline_alloc_bytes": 8008,
+          "candidate_alloc_bytes": 7280
+        }
+      ]
+    },
+    "catalog-targets-4": {
+      "baseline_median_ns": 4614281.0,
+      "candidate_median_ns": 2228468.5,
+      "speedup_baseline_over_candidate": 2.070606337940159,
+      "baseline_median_alloc_bytes": 14953.0,
+      "candidate_median_alloc_bytes": 12513.0,
+      "allocation_reduction_percent": 16.31779576004815,
+      "samples": [
+        {
+          "index": 0,
+          "batch": 16,
+          "baseline_ns": 4611125,
+          "candidate_ns": 2204250,
+          "baseline_alloc_bytes": 17274,
+          "candidate_alloc_bytes": 14834
+        },
+        {
+          "index": 1,
+          "batch": 16,
+          "baseline_ns": 4545750,
+          "candidate_ns": 2259000,
+          "baseline_alloc_bytes": 14953,
+          "candidate_alloc_bytes": 12513
+        },
+        {
+          "index": 2,
+          "batch": 16,
+          "baseline_ns": 4617437,
+          "candidate_ns": 2214562,
+          "baseline_alloc_bytes": 14953,
+          "candidate_alloc_bytes": 12513
+        },
+        {
+          "index": 3,
+          "batch": 16,
+          "baseline_ns": 4610250,
+          "candidate_ns": 2256375,
+          "baseline_alloc_bytes": 14953,
+          "candidate_alloc_bytes": 12513
+        },
+        {
+          "index": 4,
+          "batch": 16,
+          "baseline_ns": 4594375,
+          "candidate_ns": 2226250,
+          "baseline_alloc_bytes": 14953,
+          "candidate_alloc_bytes": 14834
+        },
+        {
+          "index": 5,
+          "batch": 16,
+          "baseline_ns": 4458437,
+          "candidate_ns": 2212625,
+          "baseline_alloc_bytes": 14953,
+          "candidate_alloc_bytes": 14834
+        },
+        {
+          "index": 6,
+          "batch": 16,
+          "baseline_ns": 4683250,
+          "candidate_ns": 2271437,
+          "baseline_alloc_bytes": 14953,
+          "candidate_alloc_bytes": 12513
+        },
+        {
+          "index": 7,
+          "batch": 16,
+          "baseline_ns": 5311687,
+          "candidate_ns": 2169500,
+          "baseline_alloc_bytes": 14953,
+          "candidate_alloc_bytes": 14834
+        },
+        {
+          "index": 8,
+          "batch": 16,
+          "baseline_ns": 4817125,
+          "candidate_ns": 2289500,
+          "baseline_alloc_bytes": 17274,
+          "candidate_alloc_bytes": 12513
+        },
+        {
+          "index": 9,
+          "batch": 16,
+          "baseline_ns": 4752375,
+          "candidate_ns": 2230687,
+          "baseline_alloc_bytes": 14953,
+          "candidate_alloc_bytes": 12513
+        },
+        {
+          "index": 10,
+          "batch": 16,
+          "baseline_ns": 4683062,
+          "candidate_ns": 2307625,
+          "baseline_alloc_bytes": 14953,
+          "candidate_alloc_bytes": 12513
+        },
+        {
+          "index": 11,
+          "batch": 16,
+          "baseline_ns": 4583250,
+          "candidate_ns": 2183375,
+          "baseline_alloc_bytes": 14953,
+          "candidate_alloc_bytes": 14834
+        }
+      ]
+    },
+    "catalog-targets-8": {
+      "baseline_median_ns": 9238437.5,
+      "candidate_median_ns": 3634062.5,
+      "speedup_baseline_over_candidate": 2.542179035170694,
+      "baseline_median_alloc_bytes": 31164.0,
+      "candidate_median_alloc_bytes": 27679.0,
+      "allocation_reduction_percent": 11.182774996791169,
+      "samples": [
+        {
+          "index": 0,
+          "batch": 8,
+          "baseline_ns": 9149250,
+          "candidate_ns": 3620125,
+          "baseline_alloc_bytes": 33485,
+          "candidate_alloc_bytes": 23045
+        },
+        {
+          "index": 1,
+          "batch": 8,
+          "baseline_ns": 8965500,
+          "candidate_ns": 3545875,
+          "baseline_alloc_bytes": 33485,
+          "candidate_alloc_bytes": 23043
+        },
+        {
+          "index": 2,
+          "batch": 8,
+          "baseline_ns": 9366875,
+          "candidate_ns": 4343500,
+          "baseline_alloc_bytes": 28843,
+          "candidate_alloc_bytes": 27673
+        },
+        {
+          "index": 3,
+          "batch": 8,
+          "baseline_ns": 9881875,
+          "candidate_ns": 3714000,
+          "baseline_alloc_bytes": 33485,
+          "candidate_alloc_bytes": 27685
+        },
+        {
+          "index": 4,
+          "batch": 8,
+          "baseline_ns": 10551000,
+          "candidate_ns": 3686375,
+          "baseline_alloc_bytes": 28843,
+          "candidate_alloc_bytes": 23043
+        },
+        {
+          "index": 5,
+          "batch": 8,
+          "baseline_ns": 8822125,
+          "candidate_ns": 3798375,
+          "baseline_alloc_bytes": 28843,
+          "candidate_alloc_bytes": 23043
+        },
+        {
+          "index": 6,
+          "batch": 8,
+          "baseline_ns": 9615125,
+          "candidate_ns": 3648000,
+          "baseline_alloc_bytes": 33485,
+          "candidate_alloc_bytes": 23043
+        },
+        {
+          "index": 7,
+          "batch": 8,
+          "baseline_ns": 9327625,
+          "candidate_ns": 3573750,
+          "baseline_alloc_bytes": 28843,
+          "candidate_alloc_bytes": 27685
+        },
+        {
+          "index": 8,
+          "batch": 8,
+          "baseline_ns": 8938125,
+          "candidate_ns": 3663625,
+          "baseline_alloc_bytes": 33485,
+          "candidate_alloc_bytes": 27685
+        },
+        {
+          "index": 9,
+          "batch": 8,
+          "baseline_ns": 9060500,
+          "candidate_ns": 3545500,
+          "baseline_alloc_bytes": 28843,
+          "candidate_alloc_bytes": 27685
+        },
+        {
+          "index": 10,
+          "batch": 8,
+          "baseline_ns": 9473750,
+          "candidate_ns": 3421625,
+          "baseline_alloc_bytes": 33485,
+          "candidate_alloc_bytes": 27685
+        },
+        {
+          "index": 11,
+          "batch": 8,
+          "baseline_ns": 9036000,
+          "candidate_ns": 3592875,
+          "baseline_alloc_bytes": 28843,
+          "candidate_alloc_bytes": 27685
+        }
+      ]
+    },
+    "catalog-targets-16": {
+      "baseline_median_ns": 18319875.0,
+      "candidate_median_ns": 6184125.0,
+      "speedup_baseline_over_candidate": 2.9624037353708084,
+      "baseline_median_alloc_bytes": 57830.0,
+      "candidate_median_alloc_bytes": 49888.0,
+      "allocation_reduction_percent": 13.733356389417258,
+      "samples": [
+        {
+          "index": 0,
+          "batch": 4,
+          "baseline_ns": 18839000,
+          "candidate_ns": 6078500,
+          "baseline_alloc_bytes": 76402,
+          "candidate_alloc_bytes": 45246
+        },
+        {
+          "index": 1,
+          "batch": 4,
+          "baseline_ns": 18059250,
+          "candidate_ns": 6161750,
+          "baseline_alloc_bytes": 57830,
+          "candidate_alloc_bytes": 45246
+        },
+        {
+          "index": 2,
+          "batch": 4,
+          "baseline_ns": 18333000,
+          "candidate_ns": 6206500,
+          "baseline_alloc_bytes": 67114,
+          "candidate_alloc_bytes": 54530
+        },
+        {
+          "index": 3,
+          "batch": 4,
+          "baseline_ns": 18275750,
+          "candidate_ns": 6512250,
+          "baseline_alloc_bytes": 57830,
+          "candidate_alloc_bytes": 45246
+        },
+        {
+          "index": 4,
+          "batch": 4,
+          "baseline_ns": 18391000,
+          "candidate_ns": 6403000,
+          "baseline_alloc_bytes": 57834,
+          "candidate_alloc_bytes": 54530
+        },
+        {
+          "index": 5,
+          "batch": 4,
+          "baseline_ns": 18095000,
+          "candidate_ns": 6135250,
+          "baseline_alloc_bytes": 57830,
+          "candidate_alloc_bytes": 54530
+        },
+        {
+          "index": 6,
+          "batch": 4,
+          "baseline_ns": 18667500,
+          "candidate_ns": 6123250,
+          "baseline_alloc_bytes": 57830,
+          "candidate_alloc_bytes": 45246
+        },
+        {
+          "index": 7,
+          "batch": 4,
+          "baseline_ns": 18426500,
+          "candidate_ns": 6331250,
+          "baseline_alloc_bytes": 57830,
+          "candidate_alloc_bytes": 45246
+        },
+        {
+          "index": 8,
+          "batch": 4,
+          "baseline_ns": 18306750,
+          "candidate_ns": 6127250,
+          "baseline_alloc_bytes": 57830,
+          "candidate_alloc_bytes": 54530
+        },
+        {
+          "index": 9,
+          "batch": 4,
+          "baseline_ns": 18603750,
+          "candidate_ns": 6465500,
+          "baseline_alloc_bytes": 57830,
+          "candidate_alloc_bytes": 54530
+        },
+        {
+          "index": 10,
+          "batch": 4,
+          "baseline_ns": 18174000,
+          "candidate_ns": 6146500,
+          "baseline_alloc_bytes": 67114,
+          "candidate_alloc_bytes": 54530
+        },
+        {
+          "index": 11,
+          "batch": 4,
+          "baseline_ns": 18085500,
+          "candidate_ns": 6282750,
+          "baseline_alloc_bytes": 67114,
+          "candidate_alloc_bytes": 45246
+        }
+      ]
+    },
+    "catalog-targets-128": {
+      "baseline_median_ns": 199639000.0,
+      "candidate_median_ns": 44421000.0,
+      "speedup_baseline_over_candidate": 4.494248215933905,
+      "baseline_median_alloc_bytes": 459256.0,
+      "candidate_median_alloc_bytes": 350928.0,
+      "allocation_reduction_percent": 23.587715783789434,
+      "samples": [
+        {
+          "index": 0,
+          "batch": 1,
+          "baseline_ns": 200637000,
+          "candidate_ns": 44455000,
+          "baseline_alloc_bytes": 459256,
+          "candidate_alloc_bytes": 350928
+        },
+        {
+          "index": 1,
+          "batch": 1,
+          "baseline_ns": 203320000,
+          "candidate_ns": 43294000,
+          "baseline_alloc_bytes": 459256,
+          "candidate_alloc_bytes": 388064
+        },
+        {
+          "index": 2,
+          "batch": 1,
+          "baseline_ns": 198897000,
+          "candidate_ns": 45223000,
+          "baseline_alloc_bytes": 533544,
+          "candidate_alloc_bytes": 350928
+        },
+        {
+          "index": 3,
+          "batch": 1,
+          "baseline_ns": 198195000,
+          "candidate_ns": 45361000,
+          "baseline_alloc_bytes": 496392,
+          "candidate_alloc_bytes": 388064
+        },
+        {
+          "index": 4,
+          "batch": 1,
+          "baseline_ns": 199625000,
+          "candidate_ns": 43877000,
+          "baseline_alloc_bytes": 459256,
+          "candidate_alloc_bytes": 350928
+        },
+        {
+          "index": 5,
+          "batch": 1,
+          "baseline_ns": 198000000,
+          "candidate_ns": 44387000,
+          "baseline_alloc_bytes": 459256,
+          "candidate_alloc_bytes": 350928
+        },
+        {
+          "index": 6,
+          "batch": 1,
+          "baseline_ns": 200666000,
+          "candidate_ns": 43860000,
+          "baseline_alloc_bytes": 459256,
+          "candidate_alloc_bytes": 350928
+        },
+        {
+          "index": 7,
+          "batch": 1,
+          "baseline_ns": 197188000,
+          "candidate_ns": 44703000,
+          "baseline_alloc_bytes": 459256,
+          "candidate_alloc_bytes": 350928
+        },
+        {
+          "index": 8,
+          "batch": 1,
+          "baseline_ns": 198085000,
+          "candidate_ns": 43742000,
+          "baseline_alloc_bytes": 459256,
+          "candidate_alloc_bytes": 388064
+        },
+        {
+          "index": 9,
+          "batch": 1,
+          "baseline_ns": 220726000,
+          "candidate_ns": 51035000,
+          "baseline_alloc_bytes": 459256,
+          "candidate_alloc_bytes": 388064
+        },
+        {
+          "index": 10,
+          "batch": 1,
+          "baseline_ns": 202888000,
+          "candidate_ns": 44301000,
+          "baseline_alloc_bytes": 496392,
+          "candidate_alloc_bytes": 350928
+        },
+        {
+          "index": 11,
+          "batch": 1,
+          "baseline_ns": 199653000,
+          "candidate_ns": 45266000,
+          "baseline_alloc_bytes": 459256,
+          "candidate_alloc_bytes": 388064
+        }
+      ]
+    },
+    "catalog-targets-512": {
+      "baseline_median_ns": 795737000.0,
+      "candidate_median_ns": 178827500.0,
+      "speedup_baseline_over_candidate": 4.449746263857628,
+      "baseline_median_alloc_bytes": 1830280.0,
+      "candidate_median_alloc_bytes": 1378512.0,
+      "allocation_reduction_percent": 24.68299932250803,
+      "samples": [
+        {
+          "index": 0,
+          "batch": 1,
+          "baseline_ns": 785243000,
+          "candidate_ns": 178598000,
+          "baseline_alloc_bytes": 1848856,
+          "candidate_alloc_bytes": 1378512
+        },
+        {
+          "index": 1,
+          "batch": 1,
+          "baseline_ns": 812931000,
+          "candidate_ns": 186034000,
+          "baseline_alloc_bytes": 1848840,
+          "candidate_alloc_bytes": 1378512
+        },
+        {
+          "index": 2,
+          "batch": 1,
+          "baseline_ns": 794243000,
+          "candidate_ns": 179178000,
+          "baseline_alloc_bytes": 1811704,
+          "candidate_alloc_bytes": 1378512
+        },
+        {
+          "index": 3,
+          "batch": 1,
+          "baseline_ns": 800648000,
+          "candidate_ns": 178246000,
+          "baseline_alloc_bytes": 1811704,
+          "candidate_alloc_bytes": 1415648
+        },
+        {
+          "index": 4,
+          "batch": 1,
+          "baseline_ns": 816712000,
+          "candidate_ns": 179057000,
+          "baseline_alloc_bytes": 1848840,
+          "candidate_alloc_bytes": 1378512
+        },
+        {
+          "index": 5,
+          "batch": 1,
+          "baseline_ns": 794071000,
+          "candidate_ns": 175183000,
+          "baseline_alloc_bytes": 1811704,
+          "candidate_alloc_bytes": 1378512
+        },
+        {
+          "index": 6,
+          "batch": 1,
+          "baseline_ns": 790074000,
+          "candidate_ns": 179733000,
+          "baseline_alloc_bytes": 1848840,
+          "candidate_alloc_bytes": 1378512
+        },
+        {
+          "index": 7,
+          "batch": 1,
+          "baseline_ns": 864493000,
+          "candidate_ns": 177837000,
+          "baseline_alloc_bytes": 1885992,
+          "candidate_alloc_bytes": 1378512
+        },
+        {
+          "index": 8,
+          "batch": 1,
+          "baseline_ns": 797231000,
+          "candidate_ns": 178251000,
+          "baseline_alloc_bytes": 1811720,
+          "candidate_alloc_bytes": 1378512
+        },
+        {
+          "index": 9,
+          "batch": 1,
+          "baseline_ns": 793340000,
+          "candidate_ns": 178228000,
+          "baseline_alloc_bytes": 1811704,
+          "candidate_alloc_bytes": 1378512
+        },
+        {
+          "index": 10,
+          "batch": 1,
+          "baseline_ns": 794029000,
+          "candidate_ns": 180724000,
+          "baseline_alloc_bytes": 1811704,
+          "candidate_alloc_bytes": 1415648
+        },
+        {
+          "index": 11,
+          "batch": 1,
+          "baseline_ns": 822234000,
+          "candidate_ns": 180622000,
+          "baseline_alloc_bytes": 1885992,
+          "candidate_alloc_bytes": 1415648
+        }
+      ]
+    },
+    "catalog-targets-1024": {
+      "baseline_median_ns": 1755688000.0,
+      "candidate_median_ns": 392372000.0,
+      "speedup_baseline_over_candidate": 4.474549662055397,
+      "baseline_median_alloc_bytes": 3622728.0,
+      "candidate_median_alloc_bytes": 2784304.0,
+      "allocation_reduction_percent": 23.143443283624936,
+      "samples": [
+        {
+          "index": 0,
+          "batch": 1,
+          "baseline_ns": 1704792000,
+          "candidate_ns": 361683000,
+          "baseline_alloc_bytes": 3697000,
+          "candidate_alloc_bytes": 2784304
+        },
+        {
+          "index": 1,
+          "batch": 1,
+          "baseline_ns": 1710867000,
+          "candidate_ns": 364107000,
+          "baseline_alloc_bytes": 3622728,
+          "candidate_alloc_bytes": 2784288
+        },
+        {
+          "index": 2,
+          "batch": 1,
+          "baseline_ns": 1670386000,
+          "candidate_ns": 374497000,
+          "baseline_alloc_bytes": 3659864,
+          "candidate_alloc_bytes": 2784304
+        },
+        {
+          "index": 3,
+          "batch": 1,
+          "baseline_ns": 1709735000,
+          "candidate_ns": 395096000,
+          "baseline_alloc_bytes": 3659848,
+          "candidate_alloc_bytes": 2784288
+        },
+        {
+          "index": 4,
+          "batch": 1,
+          "baseline_ns": 1743521000,
+          "candidate_ns": 397259000,
+          "baseline_alloc_bytes": 3622712,
+          "candidate_alloc_bytes": 2784304
+        },
+        {
+          "index": 5,
+          "batch": 1,
+          "baseline_ns": 1792412000,
+          "candidate_ns": 394719000,
+          "baseline_alloc_bytes": 3622824,
+          "candidate_alloc_bytes": 2784304
+        },
+        {
+          "index": 6,
+          "batch": 1,
+          "baseline_ns": 1833945000,
+          "candidate_ns": 399375000,
+          "baseline_alloc_bytes": 3622728,
+          "candidate_alloc_bytes": 2747264
+        },
+        {
+          "index": 7,
+          "batch": 1,
+          "baseline_ns": 1796751000,
+          "candidate_ns": 381800000,
+          "baseline_alloc_bytes": 3622712,
+          "candidate_alloc_bytes": 2821248
+        },
+        {
+          "index": 8,
+          "batch": 1,
+          "baseline_ns": 1771279000,
+          "candidate_ns": 408187000,
+          "baseline_alloc_bytes": 3628304,
+          "candidate_alloc_bytes": 2784224
+        },
+        {
+          "index": 9,
+          "batch": 1,
+          "baseline_ns": 1757440000,
+          "candidate_ns": 403872000,
+          "baseline_alloc_bytes": 3622728,
+          "candidate_alloc_bytes": 2784304
+        },
+        {
+          "index": 10,
+          "batch": 1,
+          "baseline_ns": 1753936000,
+          "candidate_ns": 390025000,
+          "baseline_alloc_bytes": 3622728,
+          "candidate_alloc_bytes": 2784304
+        },
+        {
+          "index": 11,
+          "batch": 1,
+          "baseline_ns": 1764929000,
+          "candidate_ns": 379120000,
+          "baseline_alloc_bytes": 3622728,
+          "candidate_alloc_bytes": 2784288
+        }
+      ]
+    }
+  },
+  "go_test_command": [
+    "go",
+    "test",
+    "-vet=off",
+    "-count=1",
+    "-timeout=6m",
+    "-tags=nogui",
+    "-overlay=/tmp/tmpvarb0pbx/overlay.json",
+    "-v",
+    "-run",
+    "^TestCatalogPaired$",
+    "./internal/plugin"
+  ],
+  "go_test_output": "=== RUN   TestCatalogPaired\n=== RUN   TestCatalogPaired/1\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1 0 64 1364265 1367359 4760 5484\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1 1 64 1231265 1463312 5340 4904\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1 2 64 1185765 1229031 5340 6064\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1 3 64 1174203 1262671 5340 4904\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1 4 64 1201562 1242140 5340 4904\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1 5 64 1192156 1231359 4760 5484\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1 6 64 1213250 1231937 5340 5484\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1 7 64 1211359 1254078 4760 4904\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1 8 64 1194765 1232203 5340 4904\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1 9 64 1170203 1264046 4760 4904\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1 10 64 1188968 1216656 4760 4904\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1 11 64 1208812 1228953 4760 4904\n=== RUN   TestCatalogPaired/2\n    catalog_paired_test.go:25: mobile-sample catalog-targets-2 0 32 2381531 1572875 8008 8441\n    catalog_paired_test.go:25: mobile-sample catalog-targets-2 1 32 2347312 1556750 9169 7280\n    catalog_paired_test.go:25: mobile-sample catalog-targets-2 2 32 2329937 1608875 8008 7280\n    catalog_paired_test.go:25: mobile-sample catalog-targets-2 3 32 2313343 1602718 8008 7280\n    catalog_paired_test.go:25: mobile-sample catalog-targets-2 4 32 2333843 1594437 9169 8441\n    catalog_paired_test.go:25: mobile-sample catalog-targets-2 5 32 2348718 1561250 9169 7280\n    catalog_paired_test.go:25: mobile-sample catalog-targets-2 6 32 2368343 1572687 9169 8441\n    catalog_paired_test.go:25: mobile-sample catalog-targets-2 7 32 2548593 1909906 9169 8441\n    catalog_paired_test.go:25: mobile-sample catalog-targets-2 8 32 2612781 1661375 10329 7280\n    catalog_paired_test.go:25: mobile-sample catalog-targets-2 9 32 2381062 1566312 8008 8441\n    catalog_paired_test.go:25: mobile-sample catalog-targets-2 10 32 2397312 1558093 8008 7280\n    catalog_paired_test.go:25: mobile-sample catalog-targets-2 11 32 2335031 1604281 8008 7280\n=== RUN   TestCatalogPaired/4\n    catalog_paired_test.go:25: mobile-sample catalog-targets-4 0 16 4611125 2204250 17274 14834\n    catalog_paired_test.go:25: mobile-sample catalog-targets-4 1 16 4545750 2259000 14953 12513\n    catalog_paired_test.go:25: mobile-sample catalog-targets-4 2 16 4617437 2214562 14953 12513\n    catalog_paired_test.go:25: mobile-sample catalog-targets-4 3 16 4610250 2256375 14953 12513\n    catalog_paired_test.go:25: mobile-sample catalog-targets-4 4 16 4594375 2226250 14953 14834\n    catalog_paired_test.go:25: mobile-sample catalog-targets-4 5 16 4458437 2212625 14953 14834\n    catalog_paired_test.go:25: mobile-sample catalog-targets-4 6 16 4683250 2271437 14953 12513\n    catalog_paired_test.go:25: mobile-sample catalog-targets-4 7 16 5311687 2169500 14953 14834\n    catalog_paired_test.go:25: mobile-sample catalog-targets-4 8 16 4817125 2289500 17274 12513\n    catalog_paired_test.go:25: mobile-sample catalog-targets-4 9 16 4752375 2230687 14953 12513\n    catalog_paired_test.go:25: mobile-sample catalog-targets-4 10 16 4683062 2307625 14953 12513\n    catalog_paired_test.go:25: mobile-sample catalog-targets-4 11 16 4583250 2183375 14953 14834\n=== RUN   TestCatalogPaired/8\n    catalog_paired_test.go:25: mobile-sample catalog-targets-8 0 8 9149250 3620125 33485 23045\n    catalog_paired_test.go:25: mobile-sample catalog-targets-8 1 8 8965500 3545875 33485 23043\n    catalog_paired_test.go:25: mobile-sample catalog-targets-8 2 8 9366875 4343500 28843 27673\n    catalog_paired_test.go:25: mobile-sample catalog-targets-8 3 8 9881875 3714000 33485 27685\n    catalog_paired_test.go:25: mobile-sample catalog-targets-8 4 8 10551000 3686375 28843 23043\n    catalog_paired_test.go:25: mobile-sample catalog-targets-8 5 8 8822125 3798375 28843 23043\n    catalog_paired_test.go:25: mobile-sample catalog-targets-8 6 8 9615125 3648000 33485 23043\n    catalog_paired_test.go:25: mobile-sample catalog-targets-8 7 8 9327625 3573750 28843 27685\n    catalog_paired_test.go:25: mobile-sample catalog-targets-8 8 8 8938125 3663625 33485 27685\n    catalog_paired_test.go:25: mobile-sample catalog-targets-8 9 8 9060500 3545500 28843 27685\n    catalog_paired_test.go:25: mobile-sample catalog-targets-8 10 8 9473750 3421625 33485 27685\n    catalog_paired_test.go:25: mobile-sample catalog-targets-8 11 8 9036000 3592875 28843 27685\n=== RUN   TestCatalogPaired/16\n    catalog_paired_test.go:25: mobile-sample catalog-targets-16 0 4 18839000 6078500 76402 45246\n    catalog_paired_test.go:25: mobile-sample catalog-targets-16 1 4 18059250 6161750 57830 45246\n    catalog_paired_test.go:25: mobile-sample catalog-targets-16 2 4 18333000 6206500 67114 54530\n    catalog_paired_test.go:25: mobile-sample catalog-targets-16 3 4 18275750 6512250 57830 45246\n    catalog_paired_test.go:25: mobile-sample catalog-targets-16 4 4 18391000 6403000 57834 54530\n    catalog_paired_test.go:25: mobile-sample catalog-targets-16 5 4 18095000 6135250 57830 54530\n    catalog_paired_test.go:25: mobile-sample catalog-targets-16 6 4 18667500 6123250 57830 45246\n    catalog_paired_test.go:25: mobile-sample catalog-targets-16 7 4 18426500 6331250 57830 45246\n    catalog_paired_test.go:25: mobile-sample catalog-targets-16 8 4 18306750 6127250 57830 54530\n    catalog_paired_test.go:25: mobile-sample catalog-targets-16 9 4 18603750 6465500 57830 54530\n    catalog_paired_test.go:25: mobile-sample catalog-targets-16 10 4 18174000 6146500 67114 54530\n    catalog_paired_test.go:25: mobile-sample catalog-targets-16 11 4 18085500 6282750 67114 45246\n=== RUN   TestCatalogPaired/128\n    catalog_paired_test.go:25: mobile-sample catalog-targets-128 0 1 200637000 44455000 459256 350928\n    catalog_paired_test.go:25: mobile-sample catalog-targets-128 1 1 203320000 43294000 459256 388064\n    catalog_paired_test.go:25: mobile-sample catalog-targets-128 2 1 198897000 45223000 533544 350928\n    catalog_paired_test.go:25: mobile-sample catalog-targets-128 3 1 198195000 45361000 496392 388064\n    catalog_paired_test.go:25: mobile-sample catalog-targets-128 4 1 199625000 43877000 459256 350928\n    catalog_paired_test.go:25: mobile-sample catalog-targets-128 5 1 198000000 44387000 459256 350928\n    catalog_paired_test.go:25: mobile-sample catalog-targets-128 6 1 200666000 43860000 459256 350928\n    catalog_paired_test.go:25: mobile-sample catalog-targets-128 7 1 197188000 44703000 459256 350928\n    catalog_paired_test.go:25: mobile-sample catalog-targets-128 8 1 198085000 43742000 459256 388064\n    catalog_paired_test.go:25: mobile-sample catalog-targets-128 9 1 220726000 51035000 459256 388064\n    catalog_paired_test.go:25: mobile-sample catalog-targets-128 10 1 202888000 44301000 496392 350928\n    catalog_paired_test.go:25: mobile-sample catalog-targets-128 11 1 199653000 45266000 459256 388064\n=== RUN   TestCatalogPaired/512\n    catalog_paired_test.go:25: mobile-sample catalog-targets-512 0 1 785243000 178598000 1848856 1378512\n    catalog_paired_test.go:25: mobile-sample catalog-targets-512 1 1 812931000 186034000 1848840 1378512\n    catalog_paired_test.go:25: mobile-sample catalog-targets-512 2 1 794243000 179178000 1811704 1378512\n    catalog_paired_test.go:25: mobile-sample catalog-targets-512 3 1 800648000 178246000 1811704 1415648\n    catalog_paired_test.go:25: mobile-sample catalog-targets-512 4 1 816712000 179057000 1848840 1378512\n    catalog_paired_test.go:25: mobile-sample catalog-targets-512 5 1 794071000 175183000 1811704 1378512\n    catalog_paired_test.go:25: mobile-sample catalog-targets-512 6 1 790074000 179733000 1848840 1378512\n    catalog_paired_test.go:25: mobile-sample catalog-targets-512 7 1 864493000 177837000 1885992 1378512\n    catalog_paired_test.go:25: mobile-sample catalog-targets-512 8 1 797231000 178251000 1811720 1378512\n    catalog_paired_test.go:25: mobile-sample catalog-targets-512 9 1 793340000 178228000 1811704 1378512\n    catalog_paired_test.go:25: mobile-sample catalog-targets-512 10 1 794029000 180724000 1811704 1415648\n    catalog_paired_test.go:25: mobile-sample catalog-targets-512 11 1 822234000 180622000 1885992 1415648\n=== RUN   TestCatalogPaired/1024\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1024 0 1 1704792000 361683000 3697000 2784304\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1024 1 1 1710867000 364107000 3622728 2784288\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1024 2 1 1670386000 374497000 3659864 2784304\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1024 3 1 1709735000 395096000 3659848 2784288\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1024 4 1 1743521000 397259000 3622712 2784304\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1024 5 1 1792412000 394719000 3622824 2784304\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1024 6 1 1833945000 399375000 3622728 2747264\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1024 7 1 1796751000 381800000 3622712 2821248\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1024 8 1 1771279000 408187000 3628304 2784224\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1024 9 1 1757440000 403872000 3622728 2784304\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1024 10 1 1753936000 390025000 3622728 2784304\n    catalog_paired_test.go:25: mobile-sample catalog-targets-1024 11 1 1764929000 379120000 3622728 2784288\n--- PASS: TestCatalogPaired (64.78s)\n    --- PASS: TestCatalogPaired/1 (2.39s)\n    --- PASS: TestCatalogPaired/2 (1.96s)\n    --- PASS: TestCatalogPaired/4 (1.72s)\n    --- PASS: TestCatalogPaired/8 (1.65s)\n    --- PASS: TestCatalogPaired/16 (1.59s)\n    --- PASS: TestCatalogPaired/128 (4.17s)\n    --- PASS: TestCatalogPaired/512 (16.33s)\n    --- PASS: TestCatalogPaired/1024 (34.96s)\nPASS\nok  \tgithub.com/yetone/magpie/internal/plugin\t66.364s\n"
+}

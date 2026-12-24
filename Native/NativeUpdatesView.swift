@@ -3,7 +3,8 @@ import UIKit
 
 struct NativeUpdatesView: View {
   @ObservedObject var center: NativeUpdateCenter
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage(NativeInterfacePreferences.motionKey) private var motionRawValue = NativeMotionStyle.balanced.rawValue
 
   var body: some View {
     Form {
@@ -56,7 +57,7 @@ struct NativeUpdatesView: View {
       }
     }
     .magpiePage()
-    .animation(reduceMotion ? nil : .magpieNavigation, value: center.status)
+    .animation((NativeMotionStyle(rawValue: motionRawValue) ?? .balanced).animation(reducedMotion: reduceMotion), value: center.status)
     .navigationTitle("版本更新")
     .navigationBarTitleDisplayMode(.inline)
   }
@@ -105,6 +106,7 @@ private struct NativeUpdateNotes: View {
           .lineLimit(nil)
           .fixedSize(horizontal: false, vertical: true)
           .textSelection(.enabled)
+          .accessibilityIdentifier("magpie.updates.notes")
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)

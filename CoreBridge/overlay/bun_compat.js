@@ -398,9 +398,17 @@ class MobileBuffer extends Uint8Array {
     if (value instanceof ArrayBuffer) {
       const off = typeof encodingOrOffset === 'number' ? encodingOrOffset : 0
       const len = typeof length === 'number' ? length : value.byteLength - off
-      return new MobileBuffer(new Uint8Array(value, off, len))
+      mobileSize(len)
+      return new MobileBuffer(value, off, len)
     }
-    if (ArrayBuffer.isView(value)) return new MobileBuffer(new Uint8Array(value.buffer, value.byteOffset, value.byteLength))
+    if (ArrayBuffer.isView(value)) {
+      if (value instanceof DataView) return new MobileBuffer(0)
+      mobileSize(value.length)
+      if (value instanceof Uint8Array) return new MobileBuffer(new Uint8Array(value.buffer, value.byteOffset, value.byteLength))
+      const out = new MobileBuffer(value.length)
+      for (let i = 0; i < value.length; i++) out[i] = Number(value[i]) & 255
+      return out
+    }
     if (Array.isArray(value)) return new MobileBuffer(value)
     if (typeof value === 'object' && value !== null && value.type === 'Buffer' && Array.isArray(value.data)) return new MobileBuffer(value.data)
     const text = String(value)
@@ -1143,72 +1151,371 @@ const mobileChildProcess = (()=>{
   })
 })()
 const structuredClone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value))
-const mobilePath = Object.freeze({
-  sep:'/', delimiter:':',
-  isAbsolute: value => typeof value === 'string' && value.startsWith('/'),
-  normalize(value) {
-    if (typeof value !== 'string') throw new TypeError('path must be a string')
-    const absolute = value.startsWith('/'), parts = []
-    for (const piece of value.split('/')) {
-      if (!piece || piece === '.') continue
-      if (piece === '..') {
-        if (parts.length && parts[parts.length-1] !== '..') parts.pop()
-        else if (!absolute) parts.push(piece)
-      } else parts.push(piece)
+const mobilePathReceived = value => {
+  if (value === null) return 'null'
+  if (value === undefined) return 'undefined'
+  if (typeof value === 'string') return `type string (${JSON.stringify(value)})`
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return `type ${typeof value} (${String(value)}${typeof value === 'bigint' ? 'n' : ''})`
+  if (typeof value === 'symbol') return 'type symbol'
+  return `type ${typeof value}`
+}
+const mobilePathType = (name, value) => {
+  const error = new TypeError(`The "${name}" argument must be of type string. Received ${mobilePathReceived(value)}`)
+  error.code = 'ERR_INVALID_ARG_TYPE'
+  throw error
+}
+const mobilePathString = (value, name = 'path') => {
+  if (typeof value !== 'string') mobilePathType(name, value)
+  return value
+}
+const mobilePathNormalizeParts = (value, allowAboveRoot, separator, isSeparator) => {
+  const parts = []
+  let start = 0
+  for (let i = 0; i <= value.length; i++) {
+    if (i < value.length && !isSeparator(value[i])) continue
+    const part = value.slice(start, i)
+    start = i + 1
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (parts.length && parts[parts.length - 1] !== '..') parts.pop()
+      else if (allowAboveRoot) parts.push('..')
+    } else parts.push(part)
+  }
+  return parts.join(separator)
+}
+const mobilePathFormat = (separator, object) => {
+  if (object === null || (typeof object !== 'object' && typeof object !== 'function')) {
+    const error = new TypeError(`The "pathObject" argument must be of type object. Received ${mobilePathReceived(object)}`)
+    error.code = 'ERR_INVALID_ARG_TYPE'
+    throw error
+  }
+  const dir = object.dir || object.root
+  const ext = object.ext ? (object.ext[0] === '.' ? object.ext : '.' + object.ext) : ''
+  const base = object.base || ((object.name || '') + ext)
+  return !dir ? base : dir === object.root ? dir + base : dir + separator + base
+}
+const mobilePathExtname = (path, offset, isSeparator) => {
+  let startDot = -1, startPart = offset, end = -1, matchedSlash = true, preDotState = 0
+  for (let i = path.length - 1; i >= offset; i--) {
+    const code = path[i]
+    if (isSeparator(code)) {
+      if (!matchedSlash) { startPart = i + 1; break }
+      continue
     }
-    return (absolute ? '/' : '') + parts.join('/') || '.'
+    if (end === -1) { matchedSlash = false; end = i + 1 }
+    if (code === '.') {
+      if (startDot === -1) startDot = i
+      else if (preDotState !== 1) preDotState = 1
+    } else if (startDot !== -1) preDotState = -1
+  }
+  if (startDot === -1 || end === -1 || preDotState === 0 ||
+      (preDotState === 1 && startDot === end - 1 && startDot === startPart + 1)) return ''
+  return path.slice(startDot, end)
+}
+const mobilePathParsePosix = path => {
+  const root = path.startsWith('/') ? '/' : ''
+  const rootEnd = root.length
+  let end = path.length
+  while (end > rootEnd && path[end - 1] === '/') end--
+  let start = end
+  while (start > rootEnd && path[start - 1] !== '/') start--
+  const base = path.slice(start, end)
+  const ext = mobilePathExtname(path, start, c => c === '/')
+  const dir = start > rootEnd ? path.slice(0, start - 1) : root
+  return {root, dir, base, ext, name:ext ? base.slice(0, -ext.length) : base}
+}
+const mobilePathPosixNamespacedPath = value => value
+const mobilePathPosix = {
+  sep: '/', delimiter: ':',
+  normalize(value) {
+    const path = mobilePathString(value)
+    if (!path) return '.'
+    const absolute = path[0] === '/', trailing = path[path.length - 1] === '/'
+    const tail = mobilePathNormalizeParts(path, !absolute, '/', c => c === '/')
+    if (!tail) return absolute ? '/' : trailing ? './' : '.'
+    return (absolute ? '/' : '') + tail + (trailing ? '/' : '')
   },
-  join: (...values) => mobilePath.normalize(values.filter(v => v !== '').join('/')),
-  resolve: (...values) => mobilePath.normalize(values.reduce((path,part) => part.startsWith('/') ? part : path+'/'+part, '/data')),
-  dirname(value) {
-    const path = mobilePath.normalize(value), pos = path.lastIndexOf('/')
-    return pos < 0 ? '.' : path.slice(0,pos) || '/'
+  isAbsolute(value) { const path = mobilePathString(value); return path.length > 0 && path[0] === '/' },
+  join(...values) {
+    const parts = []
+    for (let i = 0; i < values.length; i++) {
+      const part = mobilePathString(values[i], `paths[${i}]`)
+      if (part) parts.push(part)
+    }
+    return parts.length ? mobilePathPosix.normalize(parts.join('/')) : '.'
   },
-  basename(value, suffix) {
-    const name = value.replace(/\/+$/,'').split('/').pop()
-    return suffix && name.endsWith(suffix) ? name.slice(0,-suffix.length) : name
-  },
-  extname(value) {
-    const name = mobilePath.basename(value), pos = name.lastIndexOf('.')
-    return pos > 0 ? name.slice(pos) : ''
+  resolve(...values) {
+    let resolved = '', absolute = false
+    for (let i = values.length - 1; i >= 0 && !absolute; i--) {
+      const part = mobilePathString(values[i], `paths[${i}]`)
+      if (!part) continue
+      resolved = part + '/' + resolved
+      absolute = part[0] === '/'
+    }
+    if (!absolute) {
+      const cwd = workerArgs ? '/package' : '/data'
+      resolved = cwd + '/' + resolved
+      absolute = true
+    }
+    const tail = mobilePathNormalizeParts(resolved, !absolute, '/', c => c === '/')
+    return absolute ? '/' + tail : tail || '.'
   },
   relative(from, to) {
-    const f = mobilePath.resolve(from).split('/').filter(Boolean)
-    const t = mobilePath.resolve(to).split('/').filter(Boolean)
+    mobilePathString(from, 'from'); mobilePathString(to, 'to')
+    if (from === to) return ''
+    const a = mobilePathPosix.resolve(from).slice(1).split('/').filter(Boolean)
+    const b = mobilePathPosix.resolve(to).slice(1).split('/').filter(Boolean)
     let i = 0
-    while (i < f.length && i < t.length && f[i] === t[i]) i++
-    const up = new Array(f.length - i).fill('..')
-    return up.concat(t.slice(i)).join('/')
+    while (i < a.length && i < b.length && a[i] === b[i]) i++
+    return new Array(a.length - i).fill('..').concat(b.slice(i)).join('/')
+  },
+  dirname(value) {
+    const path = mobilePathString(value)
+    if (!path) return '.'
+    const rooted = path[0] === '/'
+    let end = -1, matchedSlash = true
+    for (let i = path.length - 1; i >= 1; i--) {
+      if (path[i] === '/') {
+        if (!matchedSlash) { end = i; break }
+      } else matchedSlash = false
+    }
+    if (end === -1) return rooted ? '/' : '.'
+    if (rooted && end === 1) return '//'
+    return path.slice(0, end)
+  },
+  basename(value, suffix) {
+    const path = mobilePathString(value)
+    if (suffix !== undefined) mobilePathString(suffix, 'suffix')
+    let end = path.length
+    while (end > 0 && path[end - 1] === '/') end--
+    let start = end
+    while (start > 0 && path[start - 1] !== '/') start--
+    let base = path.slice(start, end)
+    if (suffix && base.endsWith(suffix)) base = base.slice(0, -suffix.length)
+    return base
+  },
+  extname(value) { return mobilePathExtname(mobilePathString(value), 0, c => c === '/') },
+  parse(value) { return mobilePathParsePosix(mobilePathString(value)) },
+  format(object) { return mobilePathFormat('/', object) },
+  toNamespacedPath:mobilePathPosixNamespacedPath,
+  _makeLong:mobilePathPosixNamespacedPath,
+  get posix() { return mobilePathPosix },
+  get win32() { return mobilePathWin32 }
+}
+Object.freeze(mobilePathPosix)
+const mobileWinSeparator = c => c === '/' || c === '\\'
+const mobileWinLetter = c => typeof c === 'string' && /^[A-Za-z]$/.test(c)
+const mobileWinReservedNames = new Set(['CON','PRN','AUX','NUL', ...Array.from({length:9},(_,i)=>'COM'+(i+1)), ...Array.from({length:9},(_,i)=>'LPT'+(i+1)), 'COM¹','COM²','COM³','LPT¹','LPT²','LPT³'])
+const mobileWinReserved = name => mobileWinReservedNames.has(name.toUpperCase())
+const mobileWinRoot = path => {
+  const len = path.length
+  if (!len) return {device:'', rootEnd:0, absolute:false, unc:false}
+  if (mobileWinSeparator(path[0])) {
+    if (len > 1 && mobileWinSeparator(path[1])) {
+      let serverEnd = 2
+      while (serverEnd < len && !mobileWinSeparator(path[serverEnd])) serverEnd++
+      if (serverEnd > 2 && serverEnd < len) {
+        let shareStart = serverEnd
+        while (shareStart < len && mobileWinSeparator(path[shareStart])) shareStart++
+        let shareEnd = shareStart
+        while (shareEnd < len && !mobileWinSeparator(path[shareEnd])) shareEnd++
+        if (shareEnd > shareStart) {
+          const server = path.slice(2, serverEnd)
+          if (server === '.' || server === '?') return {device:'\\\\' + server, rootEnd:Math.min(4,len), absolute:true, unc:false, namespace:true}
+          return {device:'\\\\' + server + '\\' + path.slice(shareStart,shareEnd), rootEnd:shareEnd, absolute:true, unc:true}
+        }
+      }
+    }
+    return {device:'', rootEnd:1, absolute:true, unc:false}
+  }
+  if (mobileWinLetter(path[0]) && path[1] === ':') {
+    const absolute = len > 2 && mobileWinSeparator(path[2])
+    return {device:path.slice(0,2), rootEnd:absolute ? 3 : 2, absolute, unc:false}
+  }
+  return {device:'', rootEnd:0, absolute:false, unc:false}
+}
+const mobileWinResolve = (...values) => {
+  let device = '', tail = '', absolute = false
+  for (let i = values.length - 1; i >= -1; i--) {
+    let path
+    if (i >= 0) {
+      path = mobilePathString(values[i], `paths[${i}]`)
+      if (!path) continue
+    } else if (!device) path = workerArgs ? '\\package' : '\\data'
+    else {
+      path = workerArgs ? '\\package' : '\\data'
+      if (path.slice(0,2).toLowerCase() !== device.toLowerCase() && path[2] === '\\') path = device + '\\'
+    }
+    const root = mobileWinRoot(path)
+    if (root.device) {
+      if (device && root.device.toLowerCase() !== device.toLowerCase()) continue
+      if (!device) device = root.device
+    }
+    if (absolute) {
+      if (device) break
+    } else {
+      tail = path.slice(root.rootEnd) + '\\' + tail
+      absolute = root.absolute
+      if (absolute && device) break
+    }
+  }
+  const normalized = mobilePathNormalizeParts(tail, !absolute, '\\', mobileWinSeparator)
+  if (absolute) return device ? device + '\\' + normalized : '\\' + normalized
+  return device + normalized || '.'
+}
+const mobileWinNamespacedPath = value => {
+  if (typeof value !== 'string' || !value) return value
+  const resolved = mobileWinResolve(value)
+  if (resolved.length <= 2) return value
+  if (resolved[0] === '\\' && resolved[1] === '\\') {
+    if (resolved[2] !== '?' && resolved[2] !== '.') return '\\\\?\\UNC\\' + resolved.slice(2)
+    return resolved
+  }
+  if (mobileWinLetter(resolved[0]) && resolved[1] === ':' && resolved[2] === '\\') return '\\\\?\\' + resolved
+  return resolved
+}
+const mobilePathWin32 = {
+  sep:'\\', delimiter:';',
+  normalize(value) {
+    const path = mobilePathString(value)
+    if (!path) return '.'
+    const root = mobileWinRoot(path)
+    const colon = path.indexOf(':')
+    const reservedRoot = !root.device && colon > 0 && mobileWinReserved(path.slice(0,colon))
+    const device = reservedRoot ? path.slice(0,colon + 1) : root.device
+    const rootEnd = reservedRoot ? colon + 1 : root.rootEnd
+    const trailing = mobileWinSeparator(path[path.length - 1])
+    let tail = mobilePathNormalizeParts(path.slice(rootEnd), !root.absolute, '\\', mobileWinSeparator)
+    if (!tail && !root.absolute) tail = '.'
+    if (tail && trailing) tail += '\\'
+    if (reservedRoot) return '.\\' + device + tail
+    if (root.absolute) return root.device ? root.device + '\\' + tail : '\\' + tail
+    return root.device + tail
+  },
+  resolve(...values) { return mobileWinResolve(...values) },
+  isAbsolute(value) {
+    const path = mobilePathString(value)
+    return path.length > 0 && (mobileWinSeparator(path[0]) ||
+      (path.length > 2 && mobileWinLetter(path[0]) && path[1] === ':' && mobileWinSeparator(path[2])))
+  },
+  join(...values) {
+    if (!values.length) return '.'
+    const parts = []
+    for (let i = 0; i < values.length; i++) {
+      const part = mobilePathString(values[i], `paths[${i}]`)
+      if (part) parts.push(part)
+    }
+    if (!parts.length) return '.'
+    let joined = parts.join('\\')
+    const first = parts[0]
+    let slashCount = 0, preserveUNC = false
+    if (mobileWinSeparator(first[0])) {
+      slashCount = 1
+      if (first.length > 1 && mobileWinSeparator(first[1])) {
+        slashCount = 2
+        if (first.length > 2) {
+          if (mobileWinSeparator(first[2])) slashCount++
+          else preserveUNC = true
+        }
+      }
+    }
+    if (!preserveUNC) {
+      while (slashCount < joined.length && mobileWinSeparator(joined[slashCount])) slashCount++
+      if (slashCount >= 2) joined = '\\' + joined.slice(slashCount)
+    }
+    return mobilePathWin32.normalize(joined)
+  },
+  relative(from, to) {
+    mobilePathString(from, 'from'); mobilePathString(to, 'to')
+    if (from === to) return ''
+    const fromAbs = mobileWinResolve(from), toAbs = mobileWinResolve(to)
+    if (fromAbs.toLowerCase() === toAbs.toLowerCase()) return ''
+    if (fromAbs === '\\' && toAbs[0] === '\\' && toAbs[1] !== '\\') return toAbs.slice(1)
+    if (toAbs === '\\' && fromAbs[0] === '\\' && fromAbs[1] !== '\\') return new Array(fromAbs.split('\\').filter(Boolean).length).fill('..').join('\\')
+    const a = fromAbs.split('\\').filter(Boolean), b = toAbs.split('\\').filter(Boolean)
+    let i = 0
+    while (i < a.length && i < b.length && a[i].toLowerCase() === b[i].toLowerCase()) i++
+    if (i === 0) return toAbs
+    return new Array(a.length - i).fill('..').concat(b.slice(i)).join('\\')
+  },
+  dirname(value) {
+    const path = mobilePathString(value)
+    if (!path) return '.'
+    const root = mobileWinRoot(path)
+    if (root.unc && root.rootEnd === path.length) return path
+    const offset = root.unc && mobileWinSeparator(path[root.rootEnd]) ? root.rootEnd + 1 : root.rootEnd
+    let end = -1, matchedSlash = true
+    for (let i = path.length - 1; i >= offset; i--) {
+      if (mobileWinSeparator(path[i])) {
+        if (!matchedSlash) { end = i; break }
+      } else matchedSlash = false
+    }
+    if (end === -1) return root.rootEnd ? path.slice(0, offset) : '.'
+    return path.slice(0, end)
+  },
+  basename(value, suffix) {
+    const path = mobilePathString(value)
+    if (suffix !== undefined) mobilePathString(suffix, 'suffix')
+    const start = mobileWinLetter(path[0]) && path[1] === ':' ? 2 : 0
+    let end = path.length
+    while (end > start && mobileWinSeparator(path[end - 1])) end--
+    let component = start
+    for (let i = end - 1; i >= start; i--) if (mobileWinSeparator(path[i])) { component = i + 1; break }
+    let base = path.slice(component, end)
+    if (suffix && base.endsWith(suffix)) base = base.slice(0, -suffix.length)
+    return base
+  },
+  extname(value) {
+    const path = mobilePathString(value)
+    const start = mobileWinLetter(path[0]) && path[1] === ':' ? 2 : 0
+    return mobilePathExtname(path, start, mobileWinSeparator)
   },
   parse(value) {
-    if (typeof value !== 'string') throw new TypeError('path must be a string')
-    const root = value.startsWith('/') ? '/' : ''
-    const base = mobilePath.basename(value)
-    const ext = mobilePath.extname(base)
-    const name = ext ? base.slice(0, -ext.length) : base
-    const dir = value ? (value === '/' ? '/' : mobilePath.dirname(value)) : ''
-    return {root, dir: value.includes('/') ? dir : '', base, ext, name}
+    const path = mobilePathString(value)
+    const result = {root:'',dir:'',base:'',ext:'',name:''}
+    if (!path) return result
+    const root = mobileWinRoot(path)
+    let rootEnd = root.rootEnd
+    if (root.unc && rootEnd < path.length && mobileWinSeparator(path[rootEnd])) rootEnd++
+    if ((root.device && rootEnd === path.length) || (root.unc && root.rootEnd === path.length)) {
+      result.root = result.dir = path
+      return result
+    }
+    result.root = path.slice(0, rootEnd)
+    let end = path.length
+    while (end > rootEnd && mobileWinSeparator(path[end - 1])) end--
+    let start = end
+    while (start > rootEnd && !mobileWinSeparator(path[start - 1])) start--
+    const base = path.slice(start, end)
+    const ext = mobilePathExtname(path, start, mobileWinSeparator)
+    result.base = base
+    result.ext = ext
+    result.name = ext ? base.slice(0, -ext.length) : base
+    result.dir = start > rootEnd ? path.slice(0, start - 1) : result.root
+    return result
   },
-  format(obj = {}) {
-    const dir = obj.dir || obj.root || ''
-    const base = obj.base || ((obj.name || '') + (obj.ext || ''))
-    if (!dir) return base
-    return dir === obj.root ? dir + base : dir.replace(/\/+$/, '') + '/' + base
-  },
-  toNamespacedPath: value => value,
-  get posix() { return mobilePath }
-})
+  format(object) { return mobilePathFormat('\\', object) },
+  get posix() { return mobilePathPosix },
+  get win32() { return mobilePathWin32 },
+  toNamespacedPath:mobileWinNamespacedPath,
+  _makeLong:mobileWinNamespacedPath,
+}
+Object.freeze(mobilePathWin32)
+const mobilePath = mobilePathPosix
 const mobileFileURL = value => {
   const url = typeof value === 'string' ? new URL(value) : value
   if (!url || url.protocol !== 'file:' || url.host || url.search || url.hash || /%2f|%5c/i.test(url.pathname)) throw new TypeError('Invalid plugin URL')
   return decodeURIComponent(url.pathname)
 }
+const mobileHostInfo = JSON.parse(mobileIO('processInfo'))
+const mobileSystemUnsupported = () => { throw Object.assign(new Error('iOS host information is unavailable'), {code:'ENOTSUP'}) }
 const mobileSystem = Object.freeze({
-  homedir:()=>'/data', tmpdir:()=>'/tmp', platform:()=> 'ios', arch:()=> 'arm64', EOL:'\n',
-  hostname:()=>'localhost', type:()=>'Darwin', release:()=>'24.0.0', version:()=>'Darwin Kernel Version 24.0.0',
-  machine:()=>'arm64', endianness:()=>'LE', cpus:()=>[], totalmem:()=>0, freemem:()=>0, uptime:()=>0,
-  networkInterfaces:()=>({}), userInfo:()=>({uid:501,gid:501,username:'mobile',homedir:'/data',shell:null}),
-  constants:Object.freeze({signals:Object.freeze({SIGINT:2,SIGTERM:15,SIGKILL:9}), errno:Object.freeze({ENOENT:2,EACCES:13,EEXIST:17,ENOTDIR:20,EISDIR:21,EINVAL:22,EROFS:30})})
+  homedir:()=>'/data', tmpdir:mobileSystemUnsupported, platform:()=> 'ios', arch:()=>mobileHostInfo.arch, EOL:'\n',
+  hostname:mobileSystemUnsupported, type:()=> 'Darwin', release:mobileSystemUnsupported, version:mobileSystemUnsupported,
+  machine:()=>mobileHostInfo.arch, endianness:()=> 'LE', cpus:mobileSystemUnsupported, totalmem:mobileSystemUnsupported,
+  freemem:mobileSystemUnsupported, uptime:mobileSystemUnsupported, networkInterfaces:mobileSystemUnsupported,
+  userInfo:mobileSystemUnsupported,
+  constants:Object.freeze({signals:Object.freeze({SIGINT:2,SIGTERM:15,SIGKILL:9}), errno:Object.freeze({ENOENT:2,EACCES:13,EEXIST:17,ENOTDIR:20,EISDIR:21,EINVAL:22,EROFS:30,ENOTSUP:45})})
 })
 const mobileURLModule = Object.freeze({URL,URLSearchParams,fileURLToPath:mobileFileURL,pathToFileURL:value=>new URL('file://'+mobilePath.resolve(value).split('/').map(encodeURIComponent).join('/'))})
 const mobilePathError = code => Object.assign(new Error('Plugin filesystem: '+code),{code})
@@ -1243,6 +1550,164 @@ const mobileFSDirents = (list, withFileTypes) => withFileTypes
   : list.map(e => e.name)
 const mobileFSEncoding = opts => String(typeof opts === 'string' ? opts : opts?.encoding || '').toLowerCase().replace('-','')
 const mobileFSConstants = Object.freeze({F_OK:0, R_OK:4, W_OK:2, X_OK:1})
+const mobileNodeConstants = Object.freeze(Object.assign({}, mobileSystem.constants.errno, mobileSystem.constants.signals, mobileFSConstants))
+const mobilePunycode = (() => {
+  const maxInt = 0x7fffffff
+  const base = 36
+  const tMin = 1
+  const tMax = 26
+  const skew = 38
+  const damp = 700
+  const initialBias = 72
+  const initialN = 128
+  const delimiter = '-'
+  const fail = kind => { throw new RangeError('Invalid punycode: ' + kind) }
+  const inputString = value => {
+    if (typeof value !== 'string') throw new TypeError('Expected a string')
+    return value
+  }
+  const ucs2Decode = value => {
+    const input = inputString(value)
+    const output = []
+    for (let i = 0; i < input.length; i++) {
+      const first = input.charCodeAt(i)
+      if (first >= 0xd800 && first <= 0xdbff && i + 1 < input.length) {
+        const second = input.charCodeAt(i + 1)
+        if (second >= 0xdc00 && second <= 0xdfff) {
+          output.push(((first & 0x3ff) << 10) + (second & 0x3ff) + 0x10000)
+          i++
+          continue
+        }
+      }
+      output.push(first)
+    }
+    return output
+  }
+  const ucs2Encode = values => {
+    if (values == null || typeof values.length !== 'number') throw new TypeError('Expected an array-like value')
+    let output = ''
+    for (let i = 0; i < values.length; i++) output += String.fromCodePoint(values[i])
+    return output
+  }
+  const adapt = (inputDelta, points, firstTime) => {
+    let delta = firstTime ? Math.floor(inputDelta / damp) : Math.floor(inputDelta / 2)
+    delta += Math.floor(delta / points)
+    let k = 0
+    const limit = Math.floor(((base - tMin) * tMax) / 2)
+    while (delta > limit) {
+      delta = Math.floor(delta / (base - tMin))
+      k += base
+      if (k > maxInt) fail('overflow')
+    }
+    return k + Math.floor(((base - tMin + 1) * delta) / (delta + skew))
+  }
+  const digitToBasic = digit => String.fromCharCode(digit + (digit < 26 ? 97 : 22))
+  const basicToDigit = code => {
+    if (code >= 48 && code <= 57) return code - 22
+    if (code >= 65 && code <= 90) return code - 65
+    if (code >= 97 && code <= 122) return code - 97
+    return base
+  }
+  const encode = value => {
+    const input = ucs2Decode(value)
+    const output = []
+    let basic = 0
+    for (const point of input) {
+      if (point < 0x80) {
+        output.push(String.fromCharCode(point))
+        basic++
+      }
+    }
+    let handled = basic
+    if (basic > 0) output.push(delimiter)
+    let n = initialN
+    let delta = 0
+    let bias = initialBias
+    while (handled < input.length) {
+      let minimum = maxInt
+      for (const point of input) if (point >= n && point < minimum) minimum = point
+      if (minimum === maxInt) fail('overflow')
+      const step = (minimum - n) * (handled + 1)
+      if (!Number.isSafeInteger(step) || step > maxInt - delta) fail('overflow')
+      delta += step
+      n = minimum
+      for (const point of input) {
+        if (point < n) {
+          delta++
+          if (delta > maxInt) fail('overflow')
+        }
+        if (point !== n) continue
+        let quotient = delta
+        for (let k = base; ; k += base) {
+          const threshold = k <= bias ? tMin : k >= bias + tMax ? tMax : k - bias
+          if (quotient < threshold) break
+          const remainder = quotient - threshold
+          const range = base - threshold
+          output.push(digitToBasic(threshold + (remainder % range)))
+          quotient = Math.floor(remainder / range)
+          if (k > maxInt - base) fail('overflow')
+        }
+        output.push(digitToBasic(quotient))
+        bias = adapt(delta, handled + 1, handled === basic)
+        delta = 0
+        handled++
+      }
+      delta++
+      n++
+      if (delta > maxInt) fail('overflow')
+    }
+    return output.join('')
+  }
+  const decode = value => {
+    const input = inputString(value)
+    const output = []
+    const delimiterIndex = input.lastIndexOf(delimiter)
+    let index = 0
+    if (delimiterIndex >= 0) {
+      for (let i = 0; i < delimiterIndex; i++) output.push(input.charCodeAt(i))
+      index = delimiterIndex + 1
+    }
+    let n = initialN
+    let bias = initialBias
+    let cursor = 0
+    while (index < input.length) {
+      const oldCursor = cursor
+      let weight = 1
+      for (let k = base; ; k += base) {
+        if (index >= input.length) fail('invalid input')
+        const digit = basicToDigit(input.charCodeAt(index++))
+        if (digit >= base) fail('invalid input')
+        if (digit > Math.floor((maxInt - cursor) / weight)) fail('overflow')
+        cursor += digit * weight
+        const threshold = k <= bias ? tMin : k >= bias + tMax ? tMax : k - bias
+        if (digit < threshold) break
+        const range = base - threshold
+        if (weight > Math.floor(maxInt / range) || k > maxInt - base) fail('overflow')
+        weight *= range
+      }
+      const points = output.length + 1
+      bias = adapt(cursor - oldCursor, points, oldCursor === 0)
+      const increment = Math.floor(cursor / points)
+      if (increment > 0x10ffff - n) fail('overflow')
+      n += increment
+      cursor %= points
+      output.splice(cursor, 0, n)
+      cursor++
+    }
+    return ucs2Encode(output)
+  }
+  const mapDomain = (value, mapper) => {
+    const parts = inputString(value).split('@')
+    const prefix = parts.length > 1 ? parts[0] + '@' : ''
+    const domain = parts.pop().replace(/[\u3002\uff0e\uff61]/g, '.')
+    return prefix + domain.split('.').map(mapper).join('.')
+  }
+  const toASCII = value => mapDomain(value, label => /[^\x00-\x7f]/.test(label) ? 'xn--' + encode(label) : label)
+  const toUnicode = value => mapDomain(value, label => /^xn--/i.test(label) ? decode(label.slice(4).toLowerCase()) : label)
+  const ucs2 = Object.freeze({decode:ucs2Decode, encode:ucs2Encode})
+  return Object.freeze({version:'2.1.0', ucs2, decode, encode, toASCII, toUnicode})
+})()
+
 const mobileFS = Object.freeze({
   constants: mobileFSConstants,
   existsSync(value) { try { mobileFSStat(value); return true } catch { return false } },
@@ -1354,7 +1819,34 @@ const mobileFSPromises = Object.freeze({
   rename:async (...args)=>mobileFS.renameSync(...args),
   copyFile:async (...args)=>mobileFS.copyFileSync(...args)
 })
-const process = Object.freeze({platform:'ios',arch:'arm64',cwd:()=>workerArgs?'/package':'/data',env:Object.freeze({}),execPath:'node',argv:workerArgs?JSON.parse(workerArgs):['node'],...(workerArgs?{stdout:workerStream('stdout'),stderr:workerStream('stderr')}:{})})
+const mobileProcessReceived = value => {
+  if (value === null) return 'null'
+  if (value === undefined) return 'undefined'
+  const kind = typeof value
+  if (kind === 'string') return `type string (${JSON.stringify(value)})`
+  if (kind === 'number' || kind === 'boolean' || kind === 'bigint') return `type ${kind} (${String(value)}${kind === 'bigint' ? 'n' : ''})`
+  if (kind === 'symbol') return 'type symbol'
+  return `type ${kind}`
+}
+const mobileProcessArgumentError = (name, expected, value) => Object.assign(new TypeError(`The "${name}" argument must be of type ${expected}. Received ${mobileProcessReceived(value)}`), {code:'ERR_INVALID_ARG_TYPE'})
+const mobileProcessNextTick = (callback, ...args) => {
+  if (typeof callback !== 'function') throw mobileProcessArgumentError('callback', 'function', callback)
+  mobileIO('nextTick', () => callback(...args))
+}
+let mobileProcessExitCode
+const mobileProcessExitCodeValue = value => {
+  if (value === undefined || value === null) return undefined
+  let code = value
+  if (typeof value === 'string') {
+    if (!value.trim()) throw mobileProcessArgumentError('code', 'number', value)
+    code = Number(value)
+    if (Number.isNaN(code)) throw mobileProcessArgumentError('code', 'number', value)
+  }
+  if (typeof code !== 'number') throw mobileProcessArgumentError('code', 'number', value)
+  if (!Number.isInteger(code)) throw Object.assign(new RangeError(`The value of "code" is out of range. It must be an integer. Received ${String(code)}`), {code:'ERR_OUT_OF_RANGE'})
+  return code
+}
+const process = Object.freeze({platform:'ios',arch:mobileHostInfo.arch,cwd:()=>workerArgs?'/package':'/data',env:Object.freeze({}),execPath:mobileHostInfo.execPath,argv:workerArgs?JSON.parse(workerArgs):[mobileHostInfo.execPath],nextTick:mobileProcessNextTick,get exitCode(){return mobileProcessExitCode},set exitCode(value){mobileProcessExitCode=mobileProcessExitCodeValue(value)},...(workerArgs?{stdout:workerStream('stdout'),stderr:workerStream('stderr')}:{})})
 const mobileZlib = (() => {
   const limit = 2 << 20
   const constants = Object.freeze({
@@ -1573,6 +2065,703 @@ const [mobileTimers, resetMobileTimers] = (() => {
   return [Object.freeze({...timers, promises}), reset]
 })()
 const mobileTimersPromises = mobileTimers.promises
+const mobileNodeStream = (() => {
+  const MAX_BYTES = 1 << 20
+  const MAX_OBJECTS = 1024
+  const later = fn => Promise.resolve().then(fn)
+  const streamError = (message, code) => Object.assign(new Error(message), {code})
+  const abortError = reason => Object.assign(new Error('The operation was aborted'), {name:'AbortError', code:'ABORT_ERR', cause:reason})
+  const highWaterMark = (value, objectMode, fallback) => {
+    if (value === undefined) return fallback
+    if (typeof value !== 'number' || Number.isNaN(value) || value < 0) throw Object.assign(new TypeError('highWaterMark must be a non-negative number'), {code:'ERR_INVALID_ARG_VALUE'})
+    if (!Number.isFinite(value)) throw Object.assign(new RangeError('highWaterMark must be a finite number'), {code:'ERR_OUT_OF_RANGE'})
+    return Math.min(Math.floor(value), objectMode ? MAX_OBJECTS : MAX_BYTES)
+  }
+  const sizeOf = (value, objectMode) => objectMode ? 1 : value.byteLength
+  const normalize = (value, encoding, objectMode) => {
+    if (objectMode) {
+      if (value === null || value === undefined) throw Object.assign(new TypeError('The chunk must not be null or undefined'), {code:'ERR_STREAM_NULL_VALUES'})
+      return value
+    }
+    if (typeof value === 'string') return Buffer.from(value, encoding || 'utf8')
+    if (value instanceof DataView) throw Object.assign(new TypeError('The chunk must be a string, Buffer, Uint8Array, or ArrayBuffer'), {code:'ERR_INVALID_ARG_TYPE'})
+    if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return Buffer.from(value)
+    throw Object.assign(new TypeError('The chunk must be a string, Buffer, Uint8Array, or ArrayBuffer'), {code:'ERR_INVALID_ARG_TYPE'})
+  }
+  const emitError = (stream, error) => stream.emit('error', error)
+  const invokeHook = (stream, hook, error, callback) => {
+    if (typeof hook !== 'function') return callback()
+    let called = false
+    const done = hookError => {
+      if (called) return
+      called = true
+      callback(hookError)
+    }
+    try {
+      const result = hook.call(stream, error, done)
+      if (result && typeof result.then === 'function') result.then(() => done(), done)
+    } catch (hookError) {
+      done(hookError)
+    }
+  }
+  const notifyWaiters = (stream, error) => {
+    const waiters = stream._awaiters.splice(0)
+    for (const waiter of waiters) error ? waiter.reject(error) : waiter.resolve()
+  }
+  const closeError = () => streamError('Premature close', 'ERR_STREAM_PREMATURE_CLOSE')
+  const destroyError = () => streamError('Cannot call write after a stream was destroyed', 'ERR_STREAM_DESTROYED')
+  function destroyNode(stream, error, callback) {
+    if (stream._destroyed) {
+      if (callback) later(() => callback(stream._error))
+      return stream
+    }
+    stream._destroyed = true
+    stream.destroyed = true
+    stream._error = error || null
+    if (stream._isReadable) {
+      stream._ended = true
+      stream.readable = false
+      notifyWaiters(stream, error || (stream.readableEnded ? undefined : closeError()))
+    }
+    if (stream._isWritable) {
+      stream._ending = true
+      stream.writable = false
+      const failure = error || destroyError()
+      if (stream._currentItem && !stream._currentItem.called) {
+        stream._currentItem.called = true
+        stream._currentItem.callback(failure)
+      }
+      for (const item of stream._writeQueue.splice(0)) {
+        stream._length -= item.size
+        if (!item.called) {
+          item.called = true
+          item.callback(failure)
+        }
+      }
+      for (const callback of (stream._endCallbacks || []).splice(0)) callback(failure)
+      stream._length = Math.max(0, stream._length)
+    }
+    const hook = stream._destroyHook
+    invokeHook(stream, hook, error || null, hookError => {
+      if (hookError && !stream._error) stream._error = hookError
+      later(() => {
+        if (stream._closed) return
+        stream._closed = true
+        const failure = stream._error || hookError
+        if (failure) emitError(stream, failure)
+        stream.emit('close')
+        if (callback) callback(failure)
+      })
+    })
+    return stream
+  }
+  const requestRead = stream => {
+    if (stream._destroyed || stream._ended || stream._reading) return
+    stream._reading = true
+    let result
+    try {
+      result = stream._read(stream.readableHighWaterMark)
+    } catch (error) {
+      stream._reading = false
+      destroyNode(stream, error)
+      return
+    }
+    if (result && typeof result.then === 'function') result.then(() => {
+      if (stream._reading) stream._reading = false
+    }, error => {
+      stream._reading = false
+      destroyNode(stream, error)
+    })
+  }
+  const maybeEnd = stream => {
+    if (!stream._ended || stream._queueSize || stream._endEmitted || stream._destroyed) return
+    stream._endEmitted = true
+    stream.readable = false
+    later(() => {
+      if (stream._destroyed) return
+      stream.readableEnded = true
+      stream.emit('end')
+      notifyWaiters(stream)
+      if (stream._autoDestroy && !stream._isWritable) destroyNode(stream)
+    })
+  }
+  const drainReadable = stream => {
+    if (!stream._flowing || stream._destroyed) return
+    for (;;) {
+      if (!stream._flowing || stream._destroyed) return
+      const value = stream.read()
+      if (value === null) return
+      stream.emit('data', value)
+    }
+  }
+  const readableRead = (stream, amount) => {
+    if (!stream._queue.length) {
+      requestRead(stream)
+      maybeEnd(stream)
+      return null
+    }
+    let value
+    if (stream.readableObjectMode || amount === undefined || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+      value = stream._queue.shift()
+      stream._queueSize -= sizeOf(value, stream.readableObjectMode)
+    } else {
+      const target = Math.max(1, Math.floor(Number(amount)))
+      const first = stream._queue[0]
+      if (first.byteLength <= target) {
+        value = stream._queue.shift()
+        stream._queueSize -= first.byteLength
+      } else {
+        value = first.subarray(0, target)
+        stream._queue[0] = first.subarray(target)
+        stream._queueSize -= target
+      }
+    }
+    if (stream._readableDecoder) {
+      let text = stream._readableDecoder.write(value)
+      if (!stream._queue.length && stream._ended) text += stream._readableDecoder.end()
+      if (!text) return readableRead(stream, amount)
+      value = text
+    }
+    if (stream._queueSize < stream.readableHighWaterMark && !stream._ended) requestRead(stream)
+    maybeEnd(stream)
+    return value
+  }
+  const readWait = stream => new Promise((resolve, reject) => stream._awaiters.push({resolve, reject}))
+  const pipe = (source, destination, options = {}) => {
+    if (!destination || typeof destination.write !== 'function' || typeof destination.end !== 'function') throw new TypeError('The destination must be a writable stream')
+    const record = {active:true, destination}
+    const cleanup = () => {
+      if (!record.active) return
+      record.active = false
+      source.removeListener('data', ondata)
+      source.removeListener('end', onend)
+      source.removeListener('error', onerror)
+      destination.removeListener('drain', ondrain)
+      destination.removeListener('close', cleanup)
+      source._pipes.delete(record)
+    }
+    const ondata = value => {
+      if (!record.active) return
+      let accepted
+      try { accepted = destination.write(value) } catch (error) {
+        if (typeof destination.destroy === 'function') destination.destroy(error)
+        return
+      }
+      if (!accepted) source.pause()
+    }
+    const ondrain = () => source.resume()
+    const onend = () => {
+      try {
+        if (options.end !== false) destination.end()
+      } catch (error) {
+        if (typeof destination.destroy === 'function') destination.destroy(error)
+      }
+      cleanup()
+    }
+    const onerror = error => {
+      if (options.destroy !== false && typeof destination.destroy === 'function') destination.destroy(error)
+      cleanup()
+    }
+    record.cleanup = cleanup
+    source._pipes.add(record)
+    source.on('data', ondata)
+    source.once('end', onend)
+    source.on('error', onerror)
+    destination.on('drain', ondrain)
+    destination.once('close', cleanup)
+    return destination
+  }
+  class Readable extends mobileEvents {
+    constructor(options = {}) {
+      super()
+      if (!options || typeof options !== 'object' || Array.isArray(options)) throw new TypeError('Invalid readable options')
+      this._isReadable = true
+      this._isWritable = false
+      this._destroyed = false
+      this.destroyed = false
+      this._error = null
+      this._closed = false
+      this._ended = false
+      this._endEmitted = false
+      this._reading = false
+      this._queue = []
+      this._queueSize = 0
+      this._awaiters = []
+      this._pipes = new Set()
+      this._flowing = null
+      this._autoDestroy = options.autoDestroy !== false
+      this.readableObjectMode = !!options.readableObjectMode || !!options.objectMode
+      this.readableHighWaterMark = highWaterMark(options.highWaterMark, this.readableObjectMode, this.readableObjectMode ? 16 : 16384)
+      this.readable = true
+      this.readableEnded = false
+      this._readableDecoder = null
+      this._read = typeof options.read === 'function' ? options.read : () => {}
+      this._destroyHook = typeof options.destroy === 'function' ? options.destroy : null
+      Object.defineProperty(this, 'readableLength', {enumerable:true, get:() => this._queueSize})
+      Object.defineProperty(this, 'readableFlowing', {enumerable:true, get:() => this._flowing})
+    }
+    push(value, encoding) {
+      if (value === null) {
+        if (this._ended) return false
+        this._ended = true
+        this._reading = false
+        notifyWaiters(this)
+        maybeEnd(this)
+        return false
+      }
+      if (this._ended) throw streamError('stream.push() after EOF', 'ERR_STREAM_PUSH_AFTER_EOF')
+      const item = normalize(value, encoding, this.readableObjectMode)
+      const size = sizeOf(item, this.readableObjectMode)
+      this._reading = false
+      if (!size) return true
+      if (this._queueSize + size > (this.readableObjectMode ? MAX_OBJECTS : MAX_BYTES)) {
+        const failure = streamError('Readable buffer limit exceeded', 'ERR_STREAM_BUFFER_LIMIT')
+        destroyNode(this, failure)
+        return false
+      }
+      this._queue.push(item)
+      this._queueSize += size
+      this._reading = false
+      notifyWaiters(this)
+      if (this._flowing) drainReadable(this)
+      else if (this.listenerCount('readable')) this.emit('readable')
+      return this._queueSize < this.readableHighWaterMark
+    }
+    read(size) { return readableRead(this, size) }
+    pause() { this._flowing = false; return this }
+    resume() { this._flowing = true; requestRead(this); drainReadable(this); return this }
+    setEncoding(encoding) {
+      if (this.readableObjectMode) throw new TypeError('Encoding is unavailable in object mode')
+      this._readableDecoder = new MobileStringDecoder(encoding)
+      return this
+    }
+    pipe(destination, options) { return pipe(this, destination, options) }
+    unpipe(destination) {
+      for (const record of Array.from(this._pipes)) {
+        if (destination === undefined || record.destination === destination) record.cleanup?.()
+      }
+      return this
+    }
+    on(event, listener) {
+      const result = super.on(event, listener)
+      if (event === 'data') { this._flowing = true; requestRead(this); drainReadable(this) }
+      else if (event === 'readable') requestRead(this)
+      return result
+    }
+    once(event, listener) {
+      const result = super.once(event, listener)
+      if (event === 'data') { this._flowing = true; requestRead(this); drainReadable(this) }
+      else if (event === 'readable') requestRead(this)
+      return result
+    }
+    destroy(error, callback) { return destroyNode(this, error, callback) }
+    [Symbol.asyncIterator]() {
+      const stream = this
+      return {
+        async next() {
+          for (;;) {
+            const value = stream.read()
+            if (value !== null) return {done:false, value}
+            if (stream._error) throw stream._error
+            if (stream.readableEnded || stream._destroyed) {
+              if (stream._error) throw stream._error
+              return {done:true}
+            }
+            await readWait(stream)
+          }
+        },
+        async return() { stream.destroy(); return {done:true} },
+        async throw(error) { stream.destroy(error); throw error }
+      }
+    }
+    static from(iterable, options = {}) {
+      if (iterable === null || iterable === undefined) throw Object.assign(new TypeError('The first argument must be iterable'), {code:'ERR_INVALID_ARG_TYPE'})
+      const opts = {...(options || {})}
+      if (!Object.prototype.hasOwnProperty.call(opts, 'objectMode')) opts.objectMode = true
+      let source = iterable
+      if (typeof iterable === 'string' || iterable instanceof ArrayBuffer || ArrayBuffer.isView(iterable)) source = [iterable]
+      const asyncMethod = source?.[Symbol.asyncIterator]
+      const syncMethod = source?.[Symbol.iterator]
+      if (typeof asyncMethod !== 'function' && typeof syncMethod !== 'function') throw new TypeError('The first argument must be iterable')
+      const iterator = typeof asyncMethod === 'function' ? asyncMethod.call(source) : syncMethod.call(source)
+      if (!iterator || typeof iterator.next !== 'function') throw new TypeError('The iterator is invalid')
+      const stream = new Readable(opts)
+      let pulling = false
+      let done = false
+      const previousDestroy = stream._destroyHook
+      stream._read = () => {
+        if (pulling || done || stream._destroyed) return
+        pulling = true
+        Promise.resolve().then(() => iterator.next()).then(result => {
+          pulling = false
+          if (stream._destroyed) return
+          try {
+            if (!result || result.done) { done = true; stream.push(null); return }
+            stream.push(result.value)
+          } catch (error) {
+            stream.destroy(error)
+          }
+        }, error => {
+          pulling = false
+          stream.destroy(error)
+        })
+      }
+      stream._destroyHook = (error, callback) => {
+        let closing
+        try { closing = typeof iterator.return === 'function' ? iterator.return() : undefined } catch (closeError) { closing = Promise.reject(closeError) }
+        Promise.resolve(closing).then(() => {
+          if (previousDestroy) invokeHook(stream, previousDestroy, error, callback)
+          else callback()
+        }, callback)
+      }
+      return stream
+    }
+  }
+  const initWritable = (stream, options) => {
+    stream._isWritable = true
+    stream._writeQueue = []
+    stream._currentItem = null
+    stream._length = 0
+    stream._writing = false
+    stream._writeCallbackPending = false
+    stream._ending = false
+    stream._finalCalled = false
+    stream._finished = false
+    stream._corked = 0
+    stream.writableObjectMode = !!options.writableObjectMode || !!options.objectMode
+    stream.writableHighWaterMark = highWaterMark(options.writableHighWaterMark ?? options.highWaterMark, stream.writableObjectMode, stream.writableObjectMode ? 16 : 16384)
+    stream.writable = true
+    stream.writableEnded = false
+    stream.writableFinished = false
+    stream.writableNeedDrain = false
+    stream._writeHook = typeof options.write === 'function' ? options.write : (_chunk, _encoding, callback) => callback()
+    stream._finalHook = typeof options.final === 'function' ? options.final : null
+    stream._destroyHook = typeof options.destroy === 'function' ? options.destroy : stream._destroyHook || null
+    Object.defineProperties(stream, {
+      writableLength: {enumerable:true, get:() => stream._length},
+      writableCorked: {enumerable:true, get:() => stream._corked}
+    })
+  }
+  const finishWritable = stream => {
+    if (stream._destroyed || stream._finished || !stream._ending || stream._writing || stream._writeCallbackPending || stream._writeQueue.length) return
+    if (stream._finalCalled) return
+    stream._finalCalled = true
+    const complete = error => {
+      if (error) { destroyNode(stream, error); return }
+      stream._finished = true
+      stream.writableFinished = true
+      stream.writable = false
+      stream.emit('finish')
+      const callbacks = stream._endCallbacks.splice(0)
+      for (const callback of callbacks) callback()
+      if (stream._autoDestroy) {
+        if (stream._isReadable && !stream.readableEnded) stream.once('end', () => destroyNode(stream))
+        else destroyNode(stream)
+      }
+    }
+    if (stream._finalHook) {
+      let called = false
+      const callback = error => {
+        if (called) return
+        called = true
+        complete(error)
+      }
+      try {
+        const result = stream._finalHook.call(stream, callback)
+        if (result && typeof result.then === 'function') result.then(() => callback(), callback)
+      } catch (error) { callback(error) }
+    } else complete()
+  }
+  const processWritable = stream => {
+    if (stream._destroyed || stream._writing || stream._corked || !stream._writeQueue.length) {
+      finishWritable(stream)
+      return
+    }
+    const item = stream._writeQueue.shift()
+    stream._currentItem = item
+    stream._writing = true
+    const complete = error => {
+      if (item.called) return
+      item.called = true
+      const lengthReleased = synchronous
+      if (lengthReleased) stream._length = Math.max(0, stream._length - item.size)
+      later(() => {
+        if (stream._destroyed && !error) return
+        stream._writing = false
+        stream._currentItem = null
+        if (!lengthReleased) stream._length = Math.max(0, stream._length - item.size)
+        stream._writeCallbackPending = true
+        try {
+          if (!error && stream.writableNeedDrain && stream._length === 0) {
+            stream.writableNeedDrain = false
+            if (!stream._ending) stream.emit('drain')
+          }
+          item.callback(error)
+        } finally { stream._writeCallbackPending = false }
+        if (error) { destroyNode(stream, error); return }
+        if (stream._writeQueue.length) processWritable(stream)
+        else finishWritable(stream)
+      })
+    }
+    let synchronous = true
+    try {
+      const result = stream._writeHook.call(stream, item.chunk, item.encoding, complete)
+      if (result && typeof result.then === 'function') result.then(() => complete(), complete)
+    } catch (error) { complete(error) }
+    finally { synchronous = false }
+  }
+  const writeImpl = (stream, value, encoding, callback) => {
+    if (typeof encoding === 'function') { callback = encoding; encoding = undefined }
+    if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Callback must be a function')
+    callback ||= () => {}
+    if (stream._destroyed || stream._ending) {
+      const failure = stream._destroyed ? destroyError() : streamError('write after end', 'ERR_STREAM_WRITE_AFTER_END')
+      later(() => { callback(failure); emitError(stream, failure) })
+      return false
+    }
+    let chunk
+    try { chunk = normalize(value, encoding || stream._defaultEncoding || 'utf8', stream.writableObjectMode) } catch (error) {
+      throw error
+    }
+    const size = sizeOf(chunk, stream.writableObjectMode)
+    if (stream._length + size > (stream.writableObjectMode ? MAX_OBJECTS : MAX_BYTES)) {
+      const failure = streamError('Writable buffer limit exceeded', 'ERR_STREAM_BUFFER_LIMIT')
+      later(() => { callback(failure); destroyNode(stream, failure) })
+      return false
+    }
+    stream._writeQueue.push({chunk, encoding:encoding || stream._defaultEncoding || 'utf8', callback, size, called:false})
+    stream._length += size
+    const accepted = stream._length < stream.writableHighWaterMark || (size === 0 && stream._length === 0)
+    if (!accepted) stream.writableNeedDrain = true
+    processWritable(stream)
+    return accepted
+  }
+  const endImpl = (stream, value, encoding, callback) => {
+    if (typeof value === 'function') { callback = value; value = undefined; encoding = undefined }
+    else if (typeof encoding === 'function') { callback = encoding; encoding = undefined }
+    if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Callback must be a function')
+    if (stream.writableEnded) return stream
+    if (value !== undefined && value !== null) writeImpl(stream, value, encoding)
+    stream.writableEnded = true
+    stream._ending = true
+    if (callback) stream._endCallbacks.push(callback)
+    processWritable(stream)
+    return stream
+  }
+  class Writable extends mobileEvents {
+    constructor(options = {}) {
+      super()
+      if (!options || typeof options !== 'object' || Array.isArray(options)) throw new TypeError('Invalid writable options')
+      this._isReadable = false
+      this._destroyed = false
+      this.destroyed = false
+      this._error = null
+      this._closed = false
+      this._autoDestroy = options.autoDestroy !== false
+      this._endCallbacks = []
+      initWritable(this, options)
+    }
+    write(value, encoding, callback) { return writeImpl(this, value, encoding, callback) }
+    end(value, encoding, callback) { return endImpl(this, value, encoding, callback) }
+    cork() { this._corked++; return this }
+    uncork() { if (this._corked) this._corked--; if (!this._corked) processWritable(this); return this }
+    setDefaultEncoding(encoding) { if (!Buffer.isEncoding(encoding)) throw new TypeError('Unknown encoding'); this._defaultEncoding = encoding; return this }
+    destroy(error, callback) { return destroyNode(this, error, callback) }
+  }
+  class Duplex extends Readable {
+    constructor(options = {}) {
+      super(options)
+      this._autoDestroy = options.autoDestroy !== false
+      this._endCallbacks = []
+      initWritable(this, options)
+      this.allowHalfOpen = options.allowHalfOpen !== false
+    }
+    write(value, encoding, callback) { return writeImpl(this, value, encoding, callback) }
+    end(value, encoding, callback) { return endImpl(this, value, encoding, callback) }
+    cork() { this._corked++; return this }
+    uncork() { if (this._corked) this._corked--; if (!this._corked) processWritable(this); return this }
+    setDefaultEncoding(encoding) { if (!Buffer.isEncoding(encoding)) throw new TypeError('Unknown encoding'); this._defaultEncoding = encoding; return this }
+    destroy(error, callback) { return destroyNode(this, error, callback) }
+  }
+  class Transform extends Duplex {
+    constructor(options = {}) {
+      super(options)
+      this._transformHook = typeof options.transform === 'function' ? options.transform : (chunk, _encoding, callback) => callback(null, chunk)
+      const flush = typeof options.flush === 'function' ? options.flush : null
+      this._writeHook = (chunk, encoding, callback) => {
+        let called = false
+        const done = (error, value) => {
+          if (called) return
+          called = true
+          try {
+            if (!error && value !== undefined && value !== null) this.push(value)
+            callback(error)
+          } catch (pushError) { callback(pushError) }
+        }
+        try {
+          const result = this._transformHook.call(this, chunk, encoding, done)
+          if (result && typeof result.then === 'function') result.then(value => done(null, value), done)
+        } catch (error) { done(error) }
+      }
+      this._finalHook = callback => {
+        if (!flush) { this.push(null); callback(); return }
+        let called = false
+        const done = (error, value) => {
+          if (called) return
+          called = true
+          try {
+            if (!error && value !== undefined && value !== null) this.push(value)
+            if (!error) this.push(null)
+            callback(error)
+          } catch (pushError) { callback(pushError) }
+        }
+        try {
+          const result = flush.call(this, done)
+          if (result && typeof result.then === 'function') result.then(value => done(null, value), done)
+        } catch (error) { done(error) }
+      }
+    }
+  }
+  class PassThrough extends Transform {
+    constructor(options = {}) {
+      super({...options, transform:(_chunk, _encoding, callback) => callback(null, _chunk)})
+    }
+  }
+  const isStream = value => !!value && (value._isReadable || value._isWritable) && typeof value.on === 'function'
+  const addAbortSignal = (signal, stream) => {
+    if (!signal || typeof signal.addEventListener !== 'function' || typeof signal.aborted !== 'boolean') throw new TypeError('signal must be an AbortSignal')
+    if (!isStream(stream) || typeof stream.destroy !== 'function') throw new TypeError('stream must be a stream')
+    const abort = () => stream.destroy(abortError(signal.reason))
+    if (signal.aborted) abort()
+    else {
+      signal.addEventListener('abort', abort, {once:true})
+      stream.once('close', () => signal.removeEventListener('abort', abort))
+    }
+    return stream
+  }
+  const finished = (stream, options, callback) => {
+    if (typeof options === 'function') { callback = options; options = {} }
+    options ||= {}
+    if (!isStream(stream) || typeof callback !== 'function') throw new TypeError('Invalid stream or callback')
+    const wantReadable = options.readable !== false && stream._isReadable
+    const wantWritable = options.writable !== false && stream._isWritable
+    let readableDone = !wantReadable
+    let writableDone = !wantWritable
+    let settled = false
+    let removed = false
+    const cleanup = () => {
+      if (removed) return
+      removed = true
+      stream.removeListener('end', onend)
+      stream.removeListener('finish', onfinish)
+      stream.removeListener('close', onclose)
+      stream.removeListener('error', onerror)
+      options.signal?.removeEventListener?.('abort', onabort)
+    }
+    const complete = error => {
+      if (settled) return
+      settled = true
+      if (options.cleanup === true) cleanup()
+      callback(error)
+    }
+    const check = () => {
+      if (readableDone && writableDone) complete()
+    }
+    const onend = () => { readableDone = true; check() }
+    const onfinish = () => { writableDone = true; check() }
+    const onerror = error => complete(error)
+    const onclose = () => {
+      if (!settled && !(readableDone && writableDone)) complete(closeError())
+    }
+    const onabort = () => complete(options.signal.reason || abortError())
+    stream.on('end', onend)
+    stream.on('finish', onfinish)
+    stream.on('close', onclose)
+    stream.on('error', onerror)
+    if (options.signal) {
+      if (options.signal.aborted) onabort()
+      else options.signal.addEventListener('abort', onabort, {once:true})
+    }
+    if (stream.readableEnded) readableDone = true
+    if (stream.writableFinished) writableDone = true
+    if (stream._error) later(() => complete(stream._error))
+    else later(check)
+    return cleanup
+  }
+  const parsePipeline = args => {
+    const list = Array.from(args)
+    const callback = typeof list[list.length - 1] === 'function' ? list.pop() : null
+    let options = {}
+    const tail = list[list.length - 1]
+    if (tail && typeof tail === 'object' && !isStream(tail) && (Object.prototype.hasOwnProperty.call(tail, 'signal') || Object.prototype.hasOwnProperty.call(tail, 'end') || Object.prototype.hasOwnProperty.call(tail, 'cleanup'))) options = list.pop()
+    if (list.length < 2) throw Object.assign(new TypeError('pipeline requires at least two streams'), {code:'ERR_MISSING_ARGS'})
+    return {list, options, callback}
+  }
+  const toReadable = value => isStream(value) && value._isReadable ? value : Readable.from(value)
+  const runPipeline = (args, callback) => {
+    const parsed = parsePipeline(args)
+    const streams = parsed.list.map((value, index) => index === 0 ? toReadable(value) : value)
+    if (streams.some(value => !isStream(value))) throw Object.assign(new TypeError('pipeline stages must be streams or iterables'), {code:'ERR_INVALID_ARG_TYPE'})
+    const last = streams[streams.length - 1]
+    if (!last._isWritable) throw Object.assign(new TypeError('The last pipeline stage must be writable'), {code:'ERR_INVALID_ARG_TYPE'})
+    let settled = false
+    const cleanups = []
+    const abort = parsed.options.signal ? () => finish(abortError(parsed.options.signal.reason)) : null
+    const cleanup = () => {
+      while (cleanups.length) {
+        try { cleanups.pop()() } catch {}
+      }
+      if (parsed.options.signal && abort) parsed.options.signal.removeEventListener?.('abort', abort)
+    }
+    const finish = error => {
+      if (settled) return
+      settled = true
+      if (error) for (const stream of streams) if (typeof stream.destroy === 'function' && !stream.destroyed) {
+        stream.once('error', () => {})
+        stream.destroy(error)
+      }
+      cleanup()
+      callback?.(error)
+    }
+    const fail = error => finish(error)
+    for (const stream of streams) {
+      const onerror = error => fail(error)
+      stream.on('error', onerror)
+      cleanups.push(() => stream.removeListener('error', onerror))
+    }
+    if (parsed.options.signal) {
+      if (parsed.options.signal.aborted) abort()
+      else parsed.options.signal.addEventListener('abort', abort, {once:true})
+    }
+    if (!settled) {
+      try {
+        for (let index = 0; index < streams.length - 1; index++) streams[index].pipe(streams[index + 1], {end:true})
+      } catch (error) { fail(error) }
+    }
+    if (!settled) cleanups.push(finished(last, {readable:last._isReadable, writable:last._isWritable, cleanup:true}, finish))
+    return last
+  }
+  const pipeline = (...args) => {
+    const parsed = parsePipeline(args)
+    return runPipeline(args, parsed.callback || (() => {}))
+  }
+  const pipelinePromise = (...args) => new Promise((resolve, reject) => {
+    try {
+      runPipeline(args, error => error ? reject(error) : resolve())
+    } catch (error) { reject(error) }
+  })
+  const promises = Object.freeze({pipeline:pipelinePromise, finished:(stream, options) => new Promise((resolve, reject) => {
+    try { finished(stream, options || {}, error => error ? reject(error) : resolve()) } catch (error) { reject(error) }
+  })})
+  return Object.freeze({Readable, Writable, Duplex, Transform, PassThrough, Stream:Duplex, finished, pipeline, addAbortSignal,
+    destroy:(stream, error, callback) => {
+      if (!isStream(stream) || typeof stream.destroy !== 'function') throw new TypeError('stream must be a stream')
+      return stream.destroy(error, callback)
+    },
+    isDestroyed:stream => !!stream?.destroyed, isReadable:stream => !!stream?.readable && !stream?.destroyed, isWritable:stream => !!stream?.writable && !stream?.destroyed,
+    promises})
+})()
+const mobileNodeStreamPromises = mobileNodeStream.promises
 const [mobileNet, resetMobileSockets] = (() => {
   const isIPv4 = value => {
     if (typeof value !== 'string' || value.length > 15) return false
@@ -2052,6 +3241,456 @@ const mobileUtil = (() => {
     TextEncoder:globalThis.TextEncoder, TextDecoder:globalThis.TextDecoder})
 })()
 
+const mobileDiagnosticsChannel = (() => {
+  const channelMap = new Map()
+  const invalid = (name, value) => Object.assign(new TypeError(`The "${name}" argument must be a string or symbol`), {code:'ERR_INVALID_ARG_TYPE', received:value})
+  const checkName = name => {
+    if (typeof name !== 'string' && typeof name !== 'symbol') throw invalid('channel', name)
+    return name
+  }
+  const checkSubscriber = subscriber => {
+    if (typeof subscriber !== 'function') throw Object.assign(new TypeError('The "subscription" argument must be a function'), {code:'ERR_INVALID_ARG_TYPE'})
+  }
+  class Channel {
+    constructor(name) {
+      this.name = name
+      this._subscribers = []
+      this._stores = new Map()
+    }
+    get hasSubscribers() { return this._subscribers.length > 0 }
+    subscribe(subscriber) {
+      checkSubscriber(subscriber)
+      this._subscribers.push(subscriber)
+    }
+    unsubscribe(subscriber) {
+      checkSubscriber(subscriber)
+      const index = this._subscribers.indexOf(subscriber)
+      if (index < 0) return false
+      this._subscribers.splice(index, 1)
+      return true
+    }
+    bindStore(store, transform) {
+      if (!store || typeof store.run !== 'function') throw Object.assign(new TypeError('The "store" argument must support run()'), {code:'ERR_INVALID_ARG_TYPE'})
+      if (transform !== undefined && typeof transform !== 'function') throw Object.assign(new TypeError('The "transform" argument must be a function'), {code:'ERR_INVALID_ARG_TYPE'})
+      this._stores.set(store, transform)
+    }
+    unbindStore(store) { return this._stores.delete(store) }
+    runStores(context, fn, thisArg, ...args) {
+      if (typeof fn !== 'function') throw Object.assign(new TypeError('The "fn" argument must be a function'), {code:'ERR_INVALID_ARG_TYPE'})
+      let run = () => fn.apply(thisArg, args)
+      for (const [store, transform] of this._stores) {
+        const next = run
+        run = () => store.run(transform ? transform(context) : context, next)
+      }
+      return run()
+    }
+    publish(message) {
+      for (const subscriber of Array.from(this._subscribers)) this.runStores(message, subscriber, undefined, message)
+    }
+  }
+  const channel = name => {
+    const key = checkName(name)
+    let item = channelMap.get(key)
+    if (!item) { item = new Channel(key); channelMap.set(key, item) }
+    return item
+  }
+  class TracingChannel {
+    constructor(name) {
+      const names = ['start', 'end', 'asyncStart', 'asyncEnd', 'error']
+      if (typeof name === 'string') {
+        for (const key of names) this[key] = channel(`tracing:${name}:${key}`)
+      } else if (name && typeof name === 'object') {
+        for (const key of names) {
+          if (!(name[key] instanceof Channel)) throw Object.assign(new TypeError(`The "nameOrChannels.${key}" property must be a Channel`), {code:'ERR_INVALID_ARG_TYPE'})
+          this[key] = name[key]
+        }
+      } else throw Object.assign(new TypeError('The "nameOrChannels" argument must be a string or object'), {code:'ERR_INVALID_ARG_TYPE'})
+    }
+    get hasSubscribers() { return this.start.hasSubscribers || this.end.hasSubscribers || this.asyncStart.hasSubscribers || this.asyncEnd.hasSubscribers || this.error.hasSubscribers }
+    traceSync(fn, context = {}, thisArg, ...args) {
+      if (typeof fn !== 'function') throw Object.assign(new TypeError('The "fn" argument must be a function'), {code:'ERR_INVALID_ARG_TYPE'})
+      const data = context && typeof context === 'object' ? {...context} : {}
+      this.start.publish(data)
+      try {
+        const result = fn.apply(thisArg, args)
+        this.end.publish({...data, result})
+        return result
+      } catch (error) {
+        this.error.publish({...data, error})
+        this.end.publish({...data, error})
+        throw error
+      }
+    }
+    tracePromise(fn, context = {}, thisArg, ...args) {
+      if (typeof fn !== 'function') throw Object.assign(new TypeError('The "fn" argument must be a function'), {code:'ERR_INVALID_ARG_TYPE'})
+      const data = context && typeof context === 'object' ? {...context} : {}
+      this.start.publish(data)
+      let result
+      try { result = fn.apply(thisArg, args) } catch (error) {
+        this.error.publish({...data, error})
+        this.end.publish({...data, error})
+        throw error
+      }
+      this.asyncStart.publish(data)
+      return Promise.resolve(result).then(value => {
+        this.asyncEnd.publish({...data, result:value})
+        this.end.publish({...data, result:value})
+        return value
+      }, error => {
+        this.error.publish({...data, error})
+        this.asyncEnd.publish({...data, error})
+        this.end.publish({...data, error})
+        throw error
+      })
+    }
+    traceCallback(fn, context = {}, thisArg, ...args) {
+      if (typeof fn !== 'function') throw Object.assign(new TypeError('The "fn" argument must be a function'), {code:'ERR_INVALID_ARG_TYPE'})
+      const callback = args[args.length - 1]
+      if (typeof callback !== 'function') throw Object.assign(new TypeError('The "callback" argument must be a function'), {code:'ERR_INVALID_ARG_TYPE'})
+      const data = context && typeof context === 'object' ? {...context} : {}
+      const wrapped = (...values) => {
+        const error = values[0]
+        if (error) this.error.publish({...data, error})
+        else this.asyncEnd.publish({...data, result:values[1]})
+        this.end.publish(error ? {...data, error} : {...data, result:values[1]})
+        return callback.apply(thisArg, values)
+      }
+      this.start.publish(data)
+      this.asyncStart.publish(data)
+      try { return fn.apply(thisArg, [...args.slice(0, -1), wrapped]) } catch (error) {
+        this.error.publish({...data, error})
+        this.asyncEnd.publish({...data, error})
+        this.end.publish({...data, error})
+        throw error
+      }
+    }
+  }
+  const subscribe = (name, subscriber) => channel(name).subscribe(subscriber)
+  const unsubscribe = (name, subscriber) => channel(name).unsubscribe(subscriber)
+  const hasSubscribers = name => channel(name).hasSubscribers
+  const tracingChannel = name => new TracingChannel(name)
+  return Object.freeze({Channel, channel, hasSubscribers, subscribe, unsubscribe, tracingChannel})
+})()
+
+const mobilePerfHooks = (() => {
+  const nativeClock = globalThis.performance
+  const fallbackStart = Date.now()
+  const rawNow = nativeClock && typeof nativeClock.now === 'function' ? () => nativeClock.now() : () => Date.now() - fallbackStart
+  const timeOrigin = nativeClock && Number.isFinite(nativeClock.timeOrigin) ? nativeClock.timeOrigin : fallbackStart
+  let lastNow = 0
+  const now = () => {
+    const value = Number(rawNow())
+    if (Number.isFinite(value)) lastNow = Math.max(lastNow, value, 0)
+    return lastNow
+  }
+  const token = Symbol('performance-entry')
+  const entryData = new WeakMap()
+  const entries = []
+  const observers = new Set()
+  const observerData = new WeakMap()
+  const entryListData = new WeakMap()
+  const invalid = (name, value) => Object.assign(new TypeError(`The "${name}" argument has an invalid type or value`), {code:'ERR_INVALID_ARG_TYPE', received:value})
+  const timestamp = (value, name) => {
+    const number = Number(value)
+    if (!Number.isFinite(number) || number < 0) throw Object.assign(new RangeError(`The "${name}" timestamp must be a finite non-negative number`), {code:'ERR_PERFORMANCE_INVALID_TIMESTAMP'})
+    return number
+  }
+  const ordered = list => list.slice().sort((a, b) => a.startTime - b.startTime)
+  const scheduleObserver = (observer, state) => {
+    if (state.scheduled) return
+    state.scheduled = true
+    Promise.resolve().then(() => {
+      state.scheduled = false
+      if (!state.types.size || !state.queue.length) return
+      const records = ordered(state.queue)
+      state.queue = []
+      observer.callback(new PerformanceObserverEntryList(token, records), observer)
+    })
+  }
+  class PerformanceEntry {
+    constructor(key, name, type, startTime, duration, detail) {
+      if (key !== token) throw Object.assign(new TypeError('Illegal constructor'), {code:'ERR_ILLEGAL_CONSTRUCTOR'})
+      entryData.set(this, {name, type, startTime, duration, detail})
+    }
+    get name() { return entryData.get(this).name }
+    get entryType() { return entryData.get(this).type }
+    get startTime() { return entryData.get(this).startTime }
+    get duration() { return entryData.get(this).duration }
+    get detail() { return entryData.get(this).detail }
+    toJSON() {
+      const data = entryData.get(this)
+      const result = {name:data.name, entryType:data.type, startTime:data.startTime, duration:data.duration}
+      if (data.detail !== undefined) result.detail = data.detail
+      return result
+    }
+  }
+  class PerformanceMark extends PerformanceEntry {
+    constructor(key, name, startTime, detail) { super(key, name, 'mark', startTime, 0, detail) }
+  }
+  class PerformanceMeasure extends PerformanceEntry {
+    constructor(key, name, startTime, duration, detail) { super(key, name, 'measure', startTime, duration, detail) }
+  }
+  class PerformanceResourceTiming extends PerformanceEntry {
+    constructor(key, name, startTime, duration, detail) { super(key, name, 'resource', startTime, duration, detail) }
+  }
+  const enqueue = entry => {
+    entries.push(entry)
+    for (const observer of observers) {
+      const state = observerData.get(observer)
+      if (!state.types.has(entry.entryType)) continue
+      state.queue.push(entry)
+      scheduleObserver(observer, state)
+    }
+    return entry
+  }
+  class PerformanceObserverEntryList {
+    constructor(key, list) {
+      if (key !== token) throw Object.assign(new TypeError('Illegal constructor'), {code:'ERR_ILLEGAL_CONSTRUCTOR'})
+      entryListData.set(this, ordered(list))
+    }
+    getEntries() { return entryListData.get(this).slice() }
+    getEntriesByName(name, type) { return entryListData.get(this).filter(item => item.name === name && (type === undefined || item.entryType === type)) }
+    getEntriesByType(type) { return entryListData.get(this).filter(item => item.entryType === type) }
+  }
+  class PerformanceObserver {
+    constructor(callback) {
+      if (typeof callback !== 'function') throw invalid('callback', callback)
+      this.callback = callback
+      observerData.set(this, {types:new Set(), queue:[], scheduled:false})
+    }
+    observe(options = {}) {
+      if (!options || typeof options !== 'object') throw invalid('options', options)
+      if (options.type !== undefined && options.entryTypes !== undefined) throw Object.assign(new TypeError('Specify either type or entryTypes'), {code:'ERR_INVALID_ARG_VALUE'})
+      let types
+      if (options.type !== undefined) types = [options.type]
+      else if (Array.isArray(options.entryTypes)) types = options.entryTypes
+      else throw Object.assign(new TypeError('An entry type or entryTypes array is required'), {code:'ERR_PERFORMANCE_INVALID_OPTION'})
+      if (!types.length || types.some(type => typeof type !== 'string')) throw Object.assign(new TypeError('Invalid performance entry types'), {code:'ERR_PERFORMANCE_INVALID_OPTION'})
+      const supported = new Set(PerformanceObserver.supportedEntryTypes)
+      const next = new Set(types.filter(type => supported.has(type)))
+      const state = observerData.get(this)
+      state.types = next
+      observers.add(this)
+      if (options.buffered) for (const entry of entries) if (next.has(entry.entryType)) state.queue.push(entry)
+      if (state.queue.length) scheduleObserver(this, state)
+    }
+    disconnect() {
+      const state = observerData.get(this)
+      observers.delete(this)
+      state.types.clear()
+      state.queue = []
+      state.scheduled = false
+    }
+    takeRecords() {
+      const state = observerData.get(this)
+      const result = ordered(state.queue)
+      state.queue = []
+      return result
+    }
+  }
+  Object.defineProperty(PerformanceObserver, 'supportedEntryTypes', {value:Object.freeze(['mark', 'measure', 'function'])})
+  const nodeTiming = Object.freeze({
+    name:'node', entryType:'node', startTime:0,
+    get duration() { return now() },
+    nodeStart:0, v8Start:0, bootstrapComplete:0, environment:0, loopStart:0, loopExit:-1, idleTime:0,
+    toJSON() { return {name:'node', entryType:'node', startTime:0, duration:now(), nodeStart:0, v8Start:0, bootstrapComplete:0, environment:0, loopStart:0, loopExit:-1, idleTime:0} }
+  })
+  const resolveMark = name => {
+    let mark
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (entries[i].entryType === 'mark' && entries[i].name === name) { mark = entries[i]; break }
+    }
+    if (!mark) throw Object.assign(new SyntaxError(`The mark "${String(name)}" does not exist`), {code:12})
+    return mark.startTime
+  }
+  class Performance {
+    constructor(key) {
+      if (key !== token) throw Object.assign(new TypeError('Illegal constructor'), {code:'ERR_ILLEGAL_CONSTRUCTOR'})
+    }
+    now() { return now() }
+    get timeOrigin() { return timeOrigin }
+    get nodeTiming() { return nodeTiming }
+    clearMarks(name) { for (let i = entries.length - 1; i >= 0; i--) if (entries[i].entryType === 'mark' && (name === undefined || entries[i].name === name)) entries.splice(i, 1) }
+    clearMeasures(name) { for (let i = entries.length - 1; i >= 0; i--) if (entries[i].entryType === 'measure' && (name === undefined || entries[i].name === name)) entries.splice(i, 1) }
+    clearResourceTimings() { for (let i = entries.length - 1; i >= 0; i--) if (entries[i].entryType === 'resource') entries.splice(i, 1) }
+    getEntries() { return ordered(entries) }
+    getEntriesByName(name, type) { return ordered(entries).filter(item => item.name === name && (type === undefined || item.entryType === type)) }
+    getEntriesByType(type) { return ordered(entries).filter(item => item.entryType === type) }
+    mark(name, options = {}) {
+      name = String(name)
+      if (options === null || typeof options !== 'object') throw invalid('options', options)
+      const start = options.startTime === undefined ? now() : timestamp(options.startTime, 'startTime')
+      return enqueue(new PerformanceMark(token, name, start, options.detail))
+    }
+    measure(name, startOrOptions, endMark) {
+      if (typeof name !== 'string') throw invalid('name', name)
+      let start = 0, end = now(), detail
+      if (startOrOptions === undefined && endMark !== undefined) end = resolveMark(endMark)
+      if (typeof startOrOptions === 'string') {
+        start = resolveMark(startOrOptions)
+        if (endMark !== undefined) end = resolveMark(endMark)
+      } else if (startOrOptions !== undefined) {
+        if (!startOrOptions || typeof startOrOptions !== 'object') throw invalid('startOrOptions', startOrOptions)
+        const options = startOrOptions
+        detail = options.detail
+        const startValue = options.start !== undefined ? options.start : options.startMark
+        const endValue = options.end !== undefined ? options.end : options.endMark
+        const hasDuration = options.duration !== undefined
+        const duration = hasDuration ? timestamp(options.duration, 'duration') : undefined
+        if (hasDuration && startValue !== undefined && endValue !== undefined) throw Object.assign(new TypeError('Specify at most two of start, end, and duration'), {code:'ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS'})
+        if (startValue !== undefined) start = typeof startValue === 'string' ? resolveMark(startValue) : timestamp(startValue, 'start')
+        if (endValue !== undefined) end = typeof endValue === 'string' ? resolveMark(endValue) : timestamp(endValue, 'end')
+        if (hasDuration && startValue !== undefined) end = start + duration
+        else if (hasDuration && endValue !== undefined) start = end - duration
+      }
+      start = timestamp(start, 'start')
+      end = timestamp(end, 'end')
+      return enqueue(new PerformanceMeasure(token, name, start, end - start, detail))
+    }
+    setResourceTimingBufferSize(size) {
+      if (!Number.isSafeInteger(size) || size < 0) throw Object.assign(new RangeError('Invalid resource timing buffer size'), {code:'ERR_OUT_OF_RANGE'})
+    }
+    markResourceTiming() { throw Object.assign(new Error('Resource timing is unavailable'), {code:'ENOTSUP'}) }
+    eventLoopUtilization(previous) {
+      const current = {idle:0, active:0, utilization:0}
+      if (!previous || typeof previous !== 'object') return current
+      const idle = Math.max(0, current.idle - Number(previous.idle || 0))
+      const active = Math.max(0, current.active - Number(previous.active || 0))
+      return {idle, active, utilization:idle + active ? active / (idle + active) : 0}
+    }
+    timerify(fn, options = {}) {
+      if (typeof fn !== 'function') throw invalid('fn', fn)
+      if (options === null || typeof options !== 'object') throw invalid('options', options)
+      const histogram = options.histogram
+      if (histogram !== undefined && (!histogram || typeof histogram.record !== 'function')) throw invalid('histogram', histogram)
+      const wrapped = function(...args) {
+        const start = now()
+        const record = () => {
+          const duration = Math.max(0, now() - start)
+          enqueue(new PerformanceEntry(token, fn.name || '', 'function', start, duration, args.slice()))
+          if (histogram) histogram.record(Math.max(1, Math.round(duration * 1e6)))
+        }
+        let result
+        try { result = fn.apply(this, args) } catch (error) { record(); throw error }
+        if (result && typeof result.then === 'function') return Promise.resolve(result).then(value => { record(); return value }, error => { record(); throw error })
+        record()
+        return result
+      }
+      try { Object.defineProperty(wrapped, 'name', {value:fn.name, configurable:true}); Object.defineProperty(wrapped, 'length', {value:fn.length, configurable:true}) } catch {}
+      return wrapped
+    }
+    toJSON() { return {timeOrigin} }
+  }
+  if (nativeClock && typeof nativeClock === 'object') {
+    try { Object.setPrototypeOf(Performance.prototype, Object.getPrototypeOf(nativeClock)) } catch {}
+  }
+  const performance = new Performance(token)
+  const createHistogram = (options = {}) => {
+    if (!options || typeof options !== 'object') throw invalid('options', options)
+    const lowest = options.lowest === undefined ? 1 : options.lowest
+    const highest = options.highest === undefined ? Number.MAX_SAFE_INTEGER : options.highest
+    const figures = options.figures === undefined ? 3 : options.figures
+    if (!Number.isSafeInteger(lowest) || lowest < 1) throw Object.assign(new RangeError('lowest must be a positive safe integer'), {code:'ERR_OUT_OF_RANGE'})
+    if (!Number.isSafeInteger(highest) || highest < lowest) throw Object.assign(new RangeError('highest must be a safe integer not less than lowest'), {code:'ERR_OUT_OF_RANGE'})
+    if (!Number.isInteger(figures) || figures < 1 || figures > 5) throw Object.assign(new RangeError('figures must be an integer from 1 through 5'), {code:'ERR_OUT_OF_RANGE'})
+    const values = new Map()
+    const sorted = []
+    let count = 0, mean = 0, m2 = 0, minimum = Infinity, maximum = 0, exceeds = 0
+    let lastRecord = Math.round(now() * 1e6)
+    const locate = value => {
+      let low = 0, high = sorted.length
+      while (low < high) { const mid = (low + high) >>> 1; if (sorted[mid] < value) low = mid + 1; else high = mid }
+      return low
+    }
+    const record = value => {
+      if (typeof value === 'bigint') value = Number(value)
+      if (!Number.isSafeInteger(value) || value < lowest || value > highest) {
+        if (typeof value === 'number' && value > highest) exceeds++
+        throw Object.assign(new RangeError('The recorded value is outside the histogram range'), {code:'ERR_OUT_OF_RANGE'})
+      }
+      count++
+      const delta = value - mean
+      mean += delta / count
+      m2 += delta * (value - mean)
+      minimum = Math.min(minimum, value)
+      maximum = Math.max(maximum, value)
+      let key = value
+      if (!values.has(key) && sorted.length >= 8192) {
+        const index = locate(value)
+        if (index === 0) key = sorted[0]
+        else if (index === sorted.length) key = sorted[index - 1]
+        else key = value - sorted[index - 1] <= sorted[index] - value ? sorted[index - 1] : sorted[index]
+      }
+      if (!values.has(key)) { sorted.splice(locate(key), 0, key); values.set(key, 0) }
+      values.set(key, values.get(key) + 1)
+    }
+    const percentile = percent => {
+      if (typeof percent !== 'number' || !Number.isFinite(percent) || percent <= 0 || percent > 100) throw Object.assign(new RangeError('percentile must be greater than 0 and at most 100'), {code:'ERR_OUT_OF_RANGE'})
+      if (!count) return 0
+      const target = Math.max(1, Math.ceil(percent / 100 * count))
+      let seen = 0
+      for (const key of sorted) { seen += values.get(key); if (seen >= target) return key }
+      return sorted[sorted.length - 1]
+    }
+    const object = {
+      record,
+      recordDelta() { const current = Math.round(now() * 1e6); record(Math.max(1, current - lastRecord)); lastRecord = current },
+      add(other) {
+        if (!other || typeof other.getEntries !== 'function') throw invalid('other', other)
+        for (const [value, occurrences] of other.getEntries()) for (let i = 0; i < occurrences; i++) record(value)
+      },
+      percentile,
+      reset() { values.clear(); sorted.length = 0; count = 0; mean = 0; m2 = 0; minimum = Infinity; maximum = 0; exceeds = 0; lastRecord = Math.round(now() * 1e6) },
+      getEntries() { return sorted.map(value => [value, values.get(value)]) },
+      toJSON() { return {count, min:minimum === Infinity ? Number.MAX_SAFE_INTEGER : minimum, max:maximum, mean:count ? mean : NaN, stddev:count ? Math.sqrt(Math.max(0, m2 / count)) : NaN, exceeds} }
+    }
+    Object.defineProperties(object, {
+      count:{get:() => count}, countBigInt:{get:() => BigInt(count)},
+      min:{get:() => minimum === Infinity ? Number.MAX_SAFE_INTEGER : minimum}, minBigInt:{get:() => BigInt(minimum === Infinity ? Number.MAX_SAFE_INTEGER : minimum)},
+      max:{get:() => maximum}, maxBigInt:{get:() => BigInt(maximum)},
+      mean:{get:() => count ? mean : NaN}, stddev:{get:() => count ? Math.sqrt(Math.max(0, m2 / count)) : NaN},
+      exceeds:{get:() => exceeds}, exceedsBigInt:{get:() => BigInt(exceeds)},
+      percentiles:{get:() => { const result = new Map(); if (!count) result.set(100, 0); else { result.set(0, minimum); for (let p = 50; p < 100; p = 100 - (100 - p) / 2) result.set(p, percentile(p)); result.set(100, percentile(100)) } return result }},
+      percentilesBigInt:{get:() => new Map(Array.from(object.percentiles, ([p, value]) => [p, BigInt(value)]))}
+    })
+    return object
+  }
+  const monitorEventLoopDelay = (options = {}) => {
+    if (!options || typeof options !== 'object') throw invalid('options', options)
+    const resolution = options.resolution === undefined ? 10 : options.resolution
+    if (!Number.isInteger(resolution) || resolution < 1 || resolution > 2147483647) throw Object.assign(new RangeError('resolution must be a positive integer'), {code:'ERR_OUT_OF_RANGE'})
+    const histogram = createHistogram()
+    let enabled = false, handle = null, expected = 0
+    histogram.enable = () => {
+      if (enabled) return false
+      enabled = true
+      expected = now() + resolution
+      handle = mobileTimers.setInterval(() => {
+        const current = now()
+        histogram.record(Math.max(1, Math.round(Math.max(0, current - expected) * 1e6)))
+        expected = current + resolution
+      }, resolution)
+      return true
+    }
+    histogram.disable = () => {
+      if (!enabled) return false
+      enabled = false
+      if (handle !== null) mobileTimers.clearInterval(handle)
+      handle = null
+      return true
+    }
+    return histogram
+  }
+  const constants = Object.freeze({
+    NODE_PERFORMANCE_GC_MAJOR:4, NODE_PERFORMANCE_GC_MINOR:1, NODE_PERFORMANCE_GC_INCREMENTAL:8, NODE_PERFORMANCE_GC_WEAKCB:16,
+    NODE_PERFORMANCE_GC_FLAGS_NO:0, NODE_PERFORMANCE_GC_FLAGS_CONSTRUCT_RETAINED:2, NODE_PERFORMANCE_GC_FLAGS_FORCED:4,
+    NODE_PERFORMANCE_GC_FLAGS_SYNCHRONOUS_PHANTOM_PROCESSING:8, NODE_PERFORMANCE_GC_FLAGS_ALL_AVAILABLE_GARBAGE:16,
+    NODE_PERFORMANCE_GC_FLAGS_ALL_EXTERNAL_MEMORY:32, NODE_PERFORMANCE_GC_FLAGS_SCHEDULE_IDLE:64
+  })
+  try { globalThis.performance = performance } catch {}
+  return Object.freeze({Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList, PerformanceResourceTiming, monitorEventLoopDelay, createHistogram, performance, constants})
+})()
+
 const mobileStrictAssert = (() => {
   class AssertionError extends Error {
     constructor({actual, expected, operator, message}) {
@@ -2153,9 +3792,11 @@ const mobileAssert = (() => {
 const require = (() => {
   const builtins = Object.assign(Object.create(null), {
     crypto, http, fs:mobileFS, 'fs/promises':mobileFSPromises, os:mobileSystem,
-    path:mobilePath, 'path/posix':mobilePath, url:mobileURLModule,
+    path:mobilePath, 'path/posix':mobilePathPosix, 'path/win32':mobilePathWin32, url:mobileURLModule,
     buffer:Object.freeze({Buffer, SlowBuffer:function SlowBuffer(size) { return Buffer.alloc(size) }, constants:Object.freeze({MAX_LENGTH:mobileBufferLimit, MAX_STRING_LENGTH:536870888})}),
-    zlib:mobileZlib, 'stream/web':Object.freeze({ReadableStream:globalThis.ReadableStream,WritableStream:globalThis.WritableStream,TransformStream:globalThis.TransformStream,ByteLengthQueuingStrategy:globalThis.ByteLengthQueuingStrategy,CountQueuingStrategy:globalThis.CountQueuingStrategy,TextEncoderStream:globalThis.TextEncoderStream,TextDecoderStream:globalThis.TextDecoderStream}), 'stream/consumers':mobileStreamConsumers, module:{}, net:mobileNet, util:mobileUtil, 'util/types':mobileUtil.types,
+    console, constants:mobileNodeConstants,
+    diagnostics_channel:mobileDiagnosticsChannel, perf_hooks:mobilePerfHooks,
+    zlib:mobileZlib, stream:mobileNodeStream, 'stream/promises':mobileNodeStreamPromises, 'stream/web':Object.freeze({ReadableStream:globalThis.ReadableStream,WritableStream:globalThis.WritableStream,TransformStream:globalThis.TransformStream,ByteLengthQueuingStrategy:globalThis.ByteLengthQueuingStrategy,CountQueuingStrategy:globalThis.CountQueuingStrategy,TextEncoderStream:globalThis.TextEncoderStream,TextDecoderStream:globalThis.TextDecoderStream}), 'stream/consumers':mobileStreamConsumers, module:{}, net:mobileNet, util:mobileUtil, sys:mobileUtil, punycode:mobilePunycode, 'util/types':mobileUtil.types,
     process, timers:mobileTimers, 'timers/promises':mobileTimersPromises, string_decoder:Object.freeze({StringDecoder:MobileStringDecoder}),
     events:mobileEvents, querystring:mobileQuerystring, assert:mobileAssert, 'assert/strict':mobileStrictAssert
   })

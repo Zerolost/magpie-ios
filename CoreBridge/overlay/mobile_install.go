@@ -1748,9 +1748,9 @@ func IOSCompilePackage(staging, entry, outputName string, files map[string][]byt
 		Write:         false,
 		Format:        format,
 		TsconfigRaw:   "{}",
-		Platform:      api.PlatformNeutral,
+		Platform:      api.PlatformBrowser,
 		Target:        api.ES2020,
-		MainFields:    []string{"module", "main"},
+		MainFields:    []string{"browser", "module", "main"},
 		External:      IOSPluginModules(only),
 		Plugins:       []api.Plugin{pluginFiles},
 	})

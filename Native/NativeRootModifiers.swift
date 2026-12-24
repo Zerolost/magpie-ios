@@ -31,7 +31,6 @@ struct NativeRootPresentationStateModifier: ViewModifier {
   @ObservedObject var model: NativeHostModel
   @Binding var showingImport: Bool
   @Binding var showingRemoteLink: Bool
-  @Binding var showingNotice: Bool
   @Binding var shareItem: NativeShareItem?
 
   func body(content: Content) -> some View {
@@ -41,9 +40,6 @@ struct NativeRootPresentationStateModifier: ViewModifier {
       }
       .magpieOnChange(of: model.pendingRemoteLink?.id, initial: true) { _, value in
         showingRemoteLink = value != nil
-      }
-      .magpieOnChange(of: model.notice != nil && !model.pluginScreenIsVisible && !model.incomingSheetActive, initial: true) { _, visible in
-        showingNotice = visible
       }
       .magpieOnChange(of: model.selectedDocumentURL) { _, value in
         if let value, !model.pluginScreenIsVisible {
@@ -166,9 +162,24 @@ struct NativeRootSheetsModifier: ViewModifier {
 
 struct NativeRootAlertsModifier: ViewModifier {
   @ObservedObject var model: NativeHostModel
-  @Binding var showingNotice: Bool
   @Binding var browserDestination: NativeBrowserDestination?
   var inPluginsScreen = false
+  var noticeSuppressed = false
+
+  private var noticeIsPresented: Binding<Bool> {
+    Binding(get: {
+      isNoticeEligible
+    }, set: { isPresented in
+      if !isPresented && isNoticeEligible { model.clearNotice() }
+    })
+  }
+
+  private var isNoticeEligible: Bool {
+    model.notice != nil &&
+      model.pluginScreenIsVisible == inPluginsScreen &&
+      !model.incomingSheetActive &&
+      !noticeSuppressed
+  }
 
   func body(content: Content) -> some View {
     content
@@ -213,7 +224,7 @@ struct NativeRootAlertsModifier: ViewModifier {
           Text("可在 Magpie 内置浏览器或系统默认浏览器打开。链接中的查询参数不会显示在此处。")
         }
       }
-      .alert("Magpie", isPresented: $showingNotice) {
+      .alert("Magpie", isPresented: noticeIsPresented) {
         Button("知道了") { model.clearNotice() }
       } message: {
         Text(model.notice ?? "")

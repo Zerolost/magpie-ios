@@ -12,11 +12,15 @@ import (
 )
 
 type IOSRuntimeDiagnosticEvent struct {
-	Time     int64  `json:"time"`
-	Stage    string `json:"stage"`
-	Outcome  string `json:"outcome"`
-	Status   int    `json:"status,omitempty"`
-	Duration int64  `json:"duration_ms"`
+	Time          int64  `json:"time"`
+	Stage         string `json:"stage"`
+	Source        string `json:"source,omitempty"`
+	Outcome       string `json:"outcome"`
+	Status        int    `json:"status,omitempty"`
+	Duration      int64  `json:"duration_ms"`
+	Attempt       *int   `json:"attempt,omitempty"`
+	RequestBytes  *int64 `json:"request_bytes,omitempty"`
+	ResponseBytes *int64 `json:"response_bytes,omitempty"`
 }
 
 var iosRuntimeDiagnostics struct {
@@ -77,7 +81,7 @@ func iosBeginDiagnostic(stage string) iosRuntimeSpan {
 		return iosRuntimeSpan{}
 	}
 	switch stage {
-	case "model_directory", "reference_download", "reference_storage", "plugin_storage":
+	case "model_directory", "reference_download", "reference_storage", "plugin_storage", "provider_fetch", "provider_transport", "provider_parser":
 		return iosRuntimeSpan{g, time.Now(), stage}
 	}
 	return iosRuntimeSpan{}
@@ -88,7 +92,7 @@ func (s iosRuntimeSpan) finish(outcome string, status int) {
 		return
 	}
 	switch outcome {
-	case "completed", "http_status", "empty_response", "empty_rejected", "timeout", "cancelled", "dns_failure", "tls_failure", "network_failure", "invalid_response", "storage_failure", "response_failure", "write_rejected", "cache_miss", "rejected":
+	case "completed", "http_status", "empty_response", "empty_rejected", "timeout", "cancelled", "dns_failure", "tls_failure", "network_failure", "invalid_response", "storage_failure", "response_failure", "write_rejected", "cache_miss", "rejected", "html_response", "invalid_json", "compressed_stream":
 	default:
 		return
 	}
@@ -102,7 +106,68 @@ func (s iosRuntimeSpan) finish(outcome string, status int) {
 		status = 0
 	}
 	now := time.Now()
-	d.events[d.next] = IOSRuntimeDiagnosticEvent{now.UnixMilli(), s.stage, outcome, status, now.Sub(s.started).Milliseconds()}
+	d.events[d.next] = IOSRuntimeDiagnosticEvent{Time: now.UnixMilli(), Stage: s.stage, Outcome: outcome, Status: status, Duration: now.Sub(s.started).Milliseconds()}
+	d.next = (d.next + 1) % len(d.events)
+	d.count = min(d.count+1, len(d.events))
+}
+
+func IOSRecordRuntimeDiagnostic(stage, source, outcome string, status, attempt int, requestBytes, responseBytes, durationMS int64) {
+	if stage != "provider_fetch" && stage != "provider_transport" {
+		return
+	}
+	if source != "upstream_transport" && source != "plugin_loader" {
+		return
+	}
+	switch outcome {
+	case "completed", "http_status", "empty_response", "empty_rejected", "timeout", "cancelled", "dns_failure", "tls_failure", "network_failure", "invalid_response", "response_failure":
+	default:
+		return
+	}
+	d := &iosRuntimeDiagnostics
+	d.Lock()
+	defer d.Unlock()
+	if d.generation.Load()&1 == 0 {
+		return
+	}
+	if status < 100 || status > 599 {
+		status = 0
+	}
+	attempt = max(attempt, 0)
+	requestBytes = max(requestBytes, 0)
+	responseBytes = max(responseBytes, 0)
+	durationMS = max(durationMS, 0)
+	now := time.Now()
+	d.events[d.next] = IOSRuntimeDiagnosticEvent{
+		Time: now.UnixMilli(), Stage: stage, Source: source, Outcome: outcome, Status: status,
+		Duration: durationMS, Attempt: &attempt,
+		RequestBytes: &requestBytes, ResponseBytes: &responseBytes,
+	}
+	d.next = (d.next + 1) % len(d.events)
+	d.count = min(d.count+1, len(d.events))
+}
+
+func IOSRecordNotAPIReplyDiagnostic(stage, source, outcome string, status int) {
+	if stage != "provider_parser" || source != "gateway_not_api_reply" {
+		return
+	}
+	switch outcome {
+	case "empty_response", "html_response", "invalid_json", "compressed_stream":
+	default:
+		return
+	}
+	d := &iosRuntimeDiagnostics
+	d.Lock()
+	defer d.Unlock()
+	if d.generation.Load()&1 == 0 {
+		return
+	}
+	if status < 100 || status > 599 {
+		status = 0
+	}
+	now := time.Now()
+	d.events[d.next] = IOSRuntimeDiagnosticEvent{
+		Time: now.UnixMilli(), Stage: stage, Source: source, Outcome: outcome, Status: status,
+	}
 	d.next = (d.next + 1) % len(d.events)
 	d.count = min(d.count+1, len(d.events))
 }

@@ -1,0 +1,248 @@
+name: iOS full acceptance
+
+on:
+  push:
+    paths:
+      - '.github/workflows/ios-acceptance.yml'
+      - 'CoreBridge/**'
+      - 'Native/**'
+      - 'MagpieApp/**'
+      - 'MagpieShare/**'
+      - 'Tests/**'
+      - 'UPSTREAM_SHA'
+      - 'project.yml'
+      - 'project-full.yml'
+      - 'ci/acceptance/**'
+      - 'ci/full/**'
+      - 'ci/test-ios.sh'
+      - 'else/shared-backend-perf/prepare-catalog-sources.py'
+      - 'else/shared-backend-perf/check-catalog-production.py'
+      - 'else/shared-backend-perf/catalog_perf_common.py'
+      - 'else/shared-backend-perf/catalog-workloads.json'
+  pull_request:
+    paths:
+      - '.github/workflows/ios-acceptance.yml'
+      - 'CoreBridge/**'
+      - 'Native/**'
+      - 'MagpieApp/**'
+      - 'MagpieShare/**'
+      - 'Tests/**'
+      - 'UPSTREAM_SHA'
+      - 'project.yml'
+      - 'project-full.yml'
+      - 'ci/acceptance/**'
+      - 'ci/full/**'
+      - 'ci/test-ios.sh'
+      - 'else/shared-backend-perf/prepare-catalog-sources.py'
+      - 'else/shared-backend-perf/check-catalog-production.py'
+      - 'else/shared-backend-perf/catalog_perf_common.py'
+      - 'else/shared-backend-perf/catalog-workloads.json'
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: 'Select the Go test and performance suites'
+        required: true
+        type: choice
+        options:
+          - all
+          - full
+          - modules
+          - performance
+        default: all
+      catalog_baseline:
+        description: 'Catalog performance baseline revision for manual runs'
+        required: true
+        type: string
+        default: HEAD^
+      native_simulator:
+        description: 'Also run the macOS Native simulator suite'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GOTOOLCHAIN: local
+  UPSTREAM_DIR: build/upstream
+  PYTHONUNBUFFERED: '1'
+
+jobs:
+  modules:
+    name: Node and module contract regressions
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'modules' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out complete history without a token
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Node.js 22.23.4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.4
+      - name: Fetch the pinned upstream revision
+        run: bash ci/full/prepare.sh source
+      - name: Install the upstream Go toolchain
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: build/upstream/go.mod
+          check-latest: false
+          cache: false
+      - name: Materialize the iOS Go source and overlays
+        run: python3 CoreBridge/prepare.py
+      - name: Run module differential acceptance
+        run: bash ci/acceptance/modules.sh
+      - name: Upload module evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ios-module-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/acceptance/modules
+            build/core-preparation.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  full-tests:
+    name: Full plugin, gateway, provider, GUI, and library gates
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'full' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out complete history without a token
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Node.js 22.23.4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.4
+      - name: Fetch the pinned upstream revision
+        run: bash ci/full/prepare.sh source
+      - name: Install the upstream Go toolchain
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: build/upstream/go.mod
+          check-latest: false
+          cache: false
+      - name: Materialize the iOS Go source and overlays
+        run: python3 CoreBridge/prepare.py
+      - name: Run the canonical full package acceptance suite
+        run: bash ci/full/test-plugins.sh
+      - name: Upload full package evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ios-full-package-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/full/tests/plugins.jsonl
+            build/full/tests/plugin-summary.json
+            build/core-preparation.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  performance:
+    name: Library and isolated catalog performance gates
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'performance' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out complete history without a token
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Node.js 22.23.4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.4
+      - name: Fetch the pinned upstream revision
+        run: bash ci/full/prepare.sh source
+      - name: Install the upstream Go toolchain
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: build/upstream/go.mod
+          check-latest: false
+          cache: false
+      - name: Materialize the library benchmark source
+        run: python3 CoreBridge/prepare.py
+      - name: Run performance gates with event-selected baseline
+        env:
+          CATALOG_BASELINE: ${{ github.event_name == 'push' && github.event.before || github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.catalog_baseline }}
+        run: bash ci/acceptance/performance.sh
+      - name: Upload performance evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ios-performance-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/acceptance/performance
+            build/full/tests/bench-mobile.json
+            build/full/tests/bench-mobile.log
+            else/shared-backend-perf/runs/ci-catalog-sources-*
+            else/shared-backend-perf/runs/ci-catalog-production-*
+          if-no-files-found: ignore
+          retention-days: 14
+
+  native-static:
+    name: Swift parse and Xcode project static checks
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'full' || inputs.native_simulator }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Check out source without a token
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Parse Swift sources and validate project configuration
+        run: bash ci/acceptance/native-static.sh
+
+  native-simulator:
+    name: Optional Native simulator tests
+    needs: native-static
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.native_simulator }}
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - name: Check out complete history without a token
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the pinned upstream revision
+        run: bash ci/full/prepare.sh source
+      - name: Install the upstream Go toolchain
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: build/upstream/go.mod
+          check-latest: false
+          cache: false
+      - name: Build the core and generate the full Xcode project
+        run: bash ci/full/prepare.sh build
+      - name: Run Native simulator unit and UI tests
+        run: bash ci/test-ios.sh
+      - name: Upload simulator evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ios-native-simulator-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/full/tests
+            build/full/screens
+          if-no-files-found: ignore
+          retention-days: 14

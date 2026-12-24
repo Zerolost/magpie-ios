@@ -1,0 +1,144 @@
+package plugin
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+type iosCatalogCancelContext struct {
+	context.Context
+	cancel   context.CancelFunc
+	checks   atomic.Int32
+	cancelAt int32
+}
+
+func (c *iosCatalogCancelContext) Err() error {
+	if c.checks.Add(1) >= c.cancelAt {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func iosWriteCatalogEntries(t *testing.T, entries []Entry) *IOSCatalog {
+	t.Helper()
+	raw, err := json.Marshal(List{Plugins: entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWhole(ListPath(), raw); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := IOSActiveCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog
+}
+
+func TestIOSCatalogProductionContextCancelsDuringResolution(t *testing.T) {
+	entries := iosCatalogFixture(t, 16)
+	catalog := iosWriteCatalogEntries(t, entries)
+	base, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := &iosCatalogCancelContext{Context: base, cancel: cancel, cancelAt: 4}
+	_, err := catalog.ResolveEntriesContext(ctx, catalog.Entries)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("ResolveEntriesContext error = %v, want context.Canceled", err)
+	}
+}
+
+func TestIOSCatalogProductionResolverMatchesLegacyOutput(t *testing.T) {
+	entries := iosCatalogFixture(t, 16)
+	want, err := IOSWindowPackages(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := &IOSCatalog{}
+	got, err := catalog.ResolveEntriesContext(context.Background(), entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("resolved roots differ from legacy output: got %v want %v", got, want)
+	}
+}
+
+func TestIOSCatalogProductionResolverKeepsFailureIsolation(t *testing.T) {
+	entries := iosCatalogFixture(t, 2)
+	validPath := filepath.Join(t.TempDir(), "path-plugin")
+	if err := os.Mkdir(validPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	badRoot := Target(entries[1].Spec)
+	if err := os.RemoveAll(badRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(badRoot, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	entries = append(entries, Entry{Spec: "file://" + validPath}, Entry{Spec: "@fixture/off", Off: true})
+	catalog := &IOSCatalog{}
+	got, err := catalog.ResolveEntriesContext(context.Background(), entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got[entries[0].Spec]; !ok {
+		t.Fatal("valid package was not isolated from replaced package")
+	}
+	if _, ok := got[entries[1].Spec]; ok {
+		t.Fatal("replaced package was accepted")
+	}
+	if got["file://"+validPath] != validPath {
+		t.Fatalf("valid path = %q, want %q", got["file://"+validPath], validPath)
+	}
+	if _, ok := got[entries[3].Spec]; ok {
+		t.Fatal("off entry was resolved")
+	}
+	link := filepath.Join(t.TempDir(), "path-link")
+	if err := os.Symlink(validPath, link); err != nil {
+		t.Fatal(err)
+	}
+	got, err = (&IOSCatalog{}).ResolveEntriesContext(context.Background(), []Entry{{Spec: "file://" + link}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("symlink path was accepted: %v", got)
+	}
+}
+
+func TestIOSCatalogProductionHostToolFailureIsolation(t *testing.T) {
+	npmEntries := iosCatalogFixture(t, 1)
+	localRoot := filepath.Join(iosPackageBase(), "bundle-"+strings.Repeat("b", 64))
+	if err := os.Mkdir(localRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	localSpec := filepath.Join(localRoot, "path.plugin.js")
+	code, err := PrepareMobile(filepath.Base(localSpec), `import { tool } from "@opencode-ai/plugin"; export default async () => ({tool:{check:tool({args:{},async execute(){return "ready"}})}})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(localSpec, []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	iosWriteCatalogEntries(t, []Entry{{Spec: npmEntries[0].Spec}, {Spec: localSpec}})
+	if err := writeWhole(iosNPMRegistryPath(), []byte(`{"packages":`)); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	loaded, err := mobilePlugins(ctx)
+	if err != nil || len(loaded) != 1 || loaded[0].Spec != localSpec || loaded[0].Error != "" || len(loaded[0].Tools) != 1 || loaded[0].Tools[0].Name != "check" {
+		t.Fatalf("loaded = %+v, err = %v", loaded, err)
+	}
+	answer, err := mobileRunTool(ctx, localSpec, "check", json.RawMessage(`{}`), "test")
+	if err != nil || answer.Text != "ready" {
+		t.Fatalf("tool answer = %+v, err = %v", answer, err)
+	}
+}

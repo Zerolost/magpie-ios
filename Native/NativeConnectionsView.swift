@@ -53,13 +53,13 @@ struct NativeConnectionsScreen: View {
       .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "名称或地址")
       .toolbar {
         ToolbarItem(placement: .principal) {
-          Text("连接").font(.headline).accessibilityAddTraits(.isHeader).magpieToolbarEntrance()
+          Text("连接").font(.headline).accessibilityAddTraits(.isHeader).magpieToolbarEntrance(pair: .principalTitle, page: .connections)
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button {
             showingEditor = true
           } label: {
-            Label("添加远程实例", systemImage: "plus").magpieToolbarEntrance()
+            Label("添加远程实例", systemImage: "plus").magpieToolbarEntrance(pair: .trailingConnectionAdd, page: .connections)
           }
           .disabled(model.isUITest)
         }

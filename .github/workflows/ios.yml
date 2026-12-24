@@ -13,15 +13,21 @@ on:
         type: boolean
         default: false
       export_method:
-        description: Export method for the signed IPA
+        description: Export method override; auto infers it from provisioning profiles
         required: false
         type: choice
         options:
+          - auto
           - ad-hoc
           - app-store
           - development
           - enterprise
-        default: ad-hoc
+        default: auto
+      ota_base_url:
+        description: Optional HTTPS base URL for enterprise OTA artifacts
+        required: false
+        type: string
+        default: ''
 
 concurrency:
   group: ios-package-${{ github.ref }}
@@ -234,7 +240,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     env:
-      EXPORT_METHOD: ${{ inputs.export_method || 'ad-hoc' }}
+      REQUESTED_EXPORT_METHOD: ${{ inputs.export_method || 'auto' }}
+      OTA_BASE_URL: ${{ inputs.ota_base_url || '' }}
       IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
       IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
       IOS_APP_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_APP_PROVISIONING_PROFILE_BASE64 }}
@@ -325,7 +332,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$IOS_TEAM_ID" in
-            ""|*[!A-Za-z0-9]*) exit 1 ;;
+            ""|*[!A-Za-z0-9]*) echo "ERROR: IOS_TEAM_ID must contain only letters and digits" >&2; exit 1 ;;
           esac
           certificate_path="$RUNNER_TEMP/magpie-signing.p12"
           app_profile_path="$RUNNER_TEMP/magpie-app.mobileprovision"
@@ -342,12 +349,77 @@ jobs:
           share_profile_uuid=$(/usr/bin/plutil -extract UUID raw -o - "$share_profile_plist")
           case "$app_profile_uuid" in
             ????????-????-????-????-????????????) ;;
-            *) exit 1 ;;
+            *) echo "ERROR: app provisioning profile has an invalid UUID: $app_profile_uuid" >&2; exit 1 ;;
           esac
           case "$share_profile_uuid" in
             ????????-????-????-????-????????????) ;;
-            *) exit 1 ;;
+            *) echo "ERROR: Share Extension provisioning profile has an invalid UUID: $share_profile_uuid" >&2; exit 1 ;;
           esac
+          profile_metadata=$(python3 - "$app_profile_plist" "$share_profile_plist" "$IOS_TEAM_ID" "$REQUESTED_EXPORT_METHOD" <<'PY'
+          import plistlib
+          import sys
+          from pathlib import Path
+
+          app_path, share_path, team, requested = sys.argv[1:]
+          expected = {
+              "app": f"{team}.com.magpie.client",
+              "share": f"{team}.com.magpie.client.share",
+          }
+
+          def fail(scope, message):
+              raise SystemExit(f"ERROR: {scope}: {message}")
+
+          def values(value):
+              if isinstance(value, list):
+                  return [str(item) for item in value]
+              if value is None:
+                  return []
+              return [str(value)]
+
+          def inspect(path, scope, expected_application_id):
+              try:
+                  with Path(path).open("rb") as stream:
+                      profile = plistlib.load(stream)
+              except Exception as error:
+                  fail(scope, f"cannot read decoded provisioning profile plist: {error}")
+              entitlements = profile.get("Entitlements")
+              if not isinstance(entitlements, dict):
+                  fail(scope, "missing Entitlements dictionary")
+              application_id = entitlements.get("application-identifier")
+              if application_id != expected_application_id:
+                  fail(scope, f"application-identifier is {application_id!r}, expected {expected_application_id!r}")
+              profile_teams = values(profile.get("TeamIdentifier"))
+              if team not in profile_teams:
+                  fail(scope, f"TeamIdentifier is {profile_teams!r}, expected {team!r}")
+              entitlement_team = entitlements.get("com.apple.developer.team-identifier")
+              if entitlement_team != team:
+                  fail(scope, f"com.apple.developer.team-identifier is {entitlement_team!r}, expected {team!r}")
+              groups = values(entitlements.get("com.apple.security.application-groups"))
+              if "group.com.magpie.client" not in groups:
+                  fail(scope, f"App Group group.com.magpie.client is missing; found {groups!r}")
+              if profile.get("ProvisionsAllDevices") is True:
+                  profile_type = "enterprise"
+              elif "ProvisionedDevices" in profile:
+                  profile_type = "development" if entitlements.get("get-task-allow") is True else "ad-hoc"
+              else:
+                  profile_type = "app-store"
+              return profile_type
+
+          app_type = inspect(app_path, "main App profile", expected["app"])
+          share_type = inspect(share_path, "Share Extension profile", expected["share"])
+          if app_type != share_type:
+              fail("profile type", f"main App is {app_type}, Share Extension is {share_type}; both profiles must match")
+          if requested not in {"auto", "ad-hoc", "app-store", "development", "enterprise"}:
+              fail("export method", f"unsupported override {requested!r}")
+          if requested != "auto" and requested != app_type:
+              fail("export method", f"requested {requested!r} but provisioning profiles require {app_type!r}")
+          print(f"APP_PROFILE_TYPE={app_type}")
+          print(f"SHARE_PROFILE_TYPE={share_type}")
+          print(f"PROFILE_TYPE={app_type}")
+          print(f"EXPORT_METHOD={app_type}")
+          PY
+          )
+          printf '%s\n' "$profile_metadata" >> "$GITHUB_ENV"
           profiles_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
           mkdir -p "$profiles_dir"
           cp "$app_profile_path" "$profiles_dir/$app_profile_uuid.mobileprovision"
@@ -359,16 +431,39 @@ jobs:
           security list-keychains -d user -s "$keychain_path" login.keychain-db
           security default-keychain -s "$keychain_path"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$IOS_KEYCHAIN_PASSWORD" "$keychain_path"
+          security find-identity -v -p codesigning > "$RUNNER_TEMP/magpie-codesigning-identities.txt"
+          signing_identity=$(python3 - "$EXPORT_METHOD" "$RUNNER_TEMP/magpie-codesigning-identities.txt" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          export_method = sys.argv[1]
+          identities = []
+          for line in Path(sys.argv[2]).read_text().splitlines():
+              match = re.match(r'^\s*\d+\)\s+[0-9A-Fa-f]{40}\s+"([^"]+)"\s*$', line)
+              if match:
+                  identities.append(match.group(1))
+          marker = "Developer:" if export_method == "development" else "Distribution:"
+          candidates = [identity for identity in identities if marker in identity]
+          if not candidates:
+              kind = "development" if export_method == "development" else "distribution"
+              raise SystemExit(f"ERROR: no valid {kind} code-signing identity is available; security find-identity returned: {identities!r}")
+          print(candidates[0])
+          PY
+          )
           printf 'APP_PROFILE_UUID=%s\n' "$app_profile_uuid" >> "$GITHUB_ENV"
           printf 'SHARE_PROFILE_UUID=%s\n' "$share_profile_uuid" >> "$GITHUB_ENV"
           printf 'SIGNING_KEYCHAIN_PATH=%s\n' "$keychain_path" >> "$GITHUB_ENV"
+          printf 'CODE_SIGN_IDENTITY=%s\n' "$signing_identity" >> "$GITHUB_ENV"
+          printf 'SIGNING_IDENTITY_KIND=%s\n' "$EXPORT_METHOD" >> "$GITHUB_ENV"
 
       - name: Generate signing project
         shell: bash
         run: |
           set -euo pipefail
-          python3 - "$GITHUB_WORKSPACE/project-signing.yml" "$IOS_TEAM_ID" "$APP_PROFILE_UUID" "$SHARE_PROFILE_UUID" <<'PY'
+          python3 - "$GITHUB_WORKSPACE/project-signing.yml" "$IOS_TEAM_ID" "$APP_PROFILE_UUID" "$SHARE_PROFILE_UUID" "$CODE_SIGN_IDENTITY" "$EXPORT_METHOD" <<'PY'
           from pathlib import Path
+          import json
           import sys
 
           source = Path('project.yml').read_text()
@@ -376,12 +471,14 @@ jobs:
           team = sys.argv[2]
           app_profile = sys.argv[3]
           share_profile = sys.argv[4]
+          identity = json.dumps(sys.argv[5])
+          export_method = json.dumps(sys.argv[6])
           app_old = '        CODE_SIGN_STYLE: Automatic\n    dependencies:'
-          app_new = f'        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: "Apple Distribution"\n        DEVELOPMENT_TEAM: "{team}"\n        PROVISIONING_PROFILE_SPECIFIER: "{app_profile}"\n    dependencies:'
+          app_new = f'        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: {identity}\n        DEVELOPMENT_TEAM: {json.dumps(team)}\n        PROVISIONING_PROFILE_SPECIFIER: {json.dumps(app_profile)}\n        MAGPIE_EXPORT_METHOD: {export_method}\n    dependencies:'
           share_old = '        CODE_SIGN_STYLE: Automatic\nschemes:'
-          share_new = f'        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: "Apple Distribution"\n        DEVELOPMENT_TEAM: "{team}"\n        PROVISIONING_PROFILE_SPECIFIER: "{share_profile}"\nschemes:'
-          assert source.count(app_old) == 1
-          assert source.count(share_old) == 1
+          share_new = f'        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: {identity}\n        DEVELOPMENT_TEAM: {json.dumps(team)}\n        PROVISIONING_PROFILE_SPECIFIER: {json.dumps(share_profile)}\n        MAGPIE_EXPORT_METHOD: {export_method}\nschemes:'
+          if source.count(app_old) != 1 or source.count(share_old) != 1:
+              raise SystemExit('ERROR: project.yml signing insertion points are not unique')
           destination.write_text(source.replace(app_old, app_new).replace(share_old, share_new))
           PY
           xcodegen generate --spec "$GITHUB_WORKSPACE/project-signing.yml" | tee build/logs/xcodegen-signing.log
@@ -407,37 +504,33 @@ jobs:
             -derivedDataPath "$GITHUB_WORKSPACE/build/DerivedData-signed" \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGNING_REQUIRED=YES \
+            CODE_SIGN_IDENTITY="$CODE_SIGN_IDENTITY" \
+            DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
             | tee build/logs/xcodebuild-archive-signed.log
 
       - name: Export signed IPA
         shell: bash
         run: |
           set -euo pipefail
-          case "$EXPORT_METHOD" in
-            ad-hoc|app-store|development|enterprise) ;;
-            *) exit 1 ;;
-          esac
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-              <key>method</key>
-              <string>$EXPORT_METHOD</string>
-              <key>signingStyle</key>
-              <string>manual</string>
-              <key>teamID</key>
-              <string>$IOS_TEAM_ID</string>
-              <key>provisioningProfiles</key>
-              <dict>
-                  <key>com.magpie.client</key>
-                  <string>$APP_PROFILE_UUID</string>
-                  <key>com.magpie.client.share</key>
-                  <string>$SHARE_PROFILE_UUID</string>
-              </dict>
-          </dict>
-          </plist>
-          PLIST
+          python3 - "$RUNNER_TEMP/ExportOptions.plist" "$EXPORT_METHOD" "$IOS_TEAM_ID" "$CODE_SIGN_IDENTITY" "$APP_PROFILE_UUID" "$SHARE_PROFILE_UUID" <<'PY'
+          import plistlib
+          import sys
+          from pathlib import Path
+
+          destination, method, team, identity, app_profile, share_profile = sys.argv[1:]
+          options = {
+              "method": method,
+              "signingStyle": "manual",
+              "signingCertificate": identity,
+              "teamID": team,
+              "provisioningProfiles": {
+                  "com.magpie.client": app_profile,
+                  "com.magpie.client.share": share_profile,
+              },
+          }
+          with Path(destination).open("wb") as stream:
+              plistlib.dump(options, stream, fmt=plistlib.FMT_XML, sort_keys=False)
+          PY
           plutil -lint "$RUNNER_TEMP/ExportOptions.plist"
           rm -rf build/export build/Magpie-signed.ipa
           xcodebuild -exportArchive \
@@ -451,7 +544,7 @@ jobs:
 
           paths = sorted(Path(sys.argv[1]).glob('*.ipa'))
           if len(paths) != 1:
-              raise SystemExit(1)
+              raise SystemExit("ERROR: signed export must contain exactly one IPA")
           print(paths[0])
           PY
           )
@@ -468,7 +561,54 @@ jobs:
           ipa = Path(sys.argv[1])
           with zipfile.ZipFile(ipa) as archive:
               names = set(archive.namelist())
-          assert 'Payload/Magpie.app/PlugIns/MagpieShare.appex/Info.plist' in names
+          if 'Payload/Magpie.app/PlugIns/MagpieShare.appex/Info.plist' not in names:
+              raise SystemExit("ERROR: exported IPA is missing MagpieShare.appex")
+          PY
+
+      - name: Generate enterprise OTA manifest and instructions
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$PROFILE_TYPE" != "enterprise" ]; then
+            exit 0
+          fi
+          mkdir -p build/enterprise
+          python3 - "$GITHUB_WORKSPACE/build/enterprise/manifest.plist" "$GITHUB_WORKSPACE/build/enterprise/OTA-INSTALL.md" "$OTA_BASE_URL" <<'PY'
+          import plistlib
+          import sys
+          from pathlib import Path
+          from urllib.parse import urlparse
+
+          manifest_path, instructions_path, base_url = sys.argv[1:]
+          base_url = base_url.strip().rstrip('/')
+          if base_url:
+              parsed = urlparse(base_url)
+              if parsed.scheme != 'https' or not parsed.netloc:
+                  raise SystemExit('ERROR: ota_base_url must be an HTTPS URL with a host')
+              ipa_url = f'{base_url}/Magpie-signed.ipa'
+              manifest_url = f'{base_url}/manifest.plist'
+              state = f'ota_base_url was provided. Host both files at {base_url}/.'
+              install_url = f'itms-services://?action=download-manifest&url={manifest_url}'
+          else:
+              ipa_url = '__OTA_BASE_URL__/Magpie-signed.ipa'
+              state = 'ota_base_url was not provided. The manifest contains a placeholder and is not installable until it is replaced with the real HTTPS base URL.'
+              install_url = 'Replace __OTA_BASE_URL__ in manifest.plist before creating the itms-services link.'
+          manifest = {
+              'items': [{
+                  'assets': [{'kind': 'software-package', 'url': ipa_url}],
+                  'metadata': {
+                      'bundle-identifier': 'com.magpie.client',
+                      'bundle-version': '1.0',
+                      'kind': 'software',
+                      'title': 'Magpie',
+                  },
+              }],
+          }
+          with Path(manifest_path).open('wb') as stream:
+              plistlib.dump(manifest, stream, fmt=plistlib.FMT_XML, sort_keys=False)
+          instructions = "# Enterprise installation\\n\\n" + state + "\\n\\nHost `Magpie-signed.ipa` and `manifest.plist` over HTTPS. Then open:\\n\\n`" + install_url + "`\\n\\nThe workflow does not invent a public URL. Verify the hosted manifest and IPA before distributing the link.\\n"
+          Path(instructions_path).write_text(instructions)
           PY
 
       - name: Upload signed IPA, archive, and logs
@@ -482,6 +622,14 @@ jobs:
             build/Magpie-signed.ipa
             build/Magpie-signed.xcarchive
             build/logs
+
+      - name: Upload enterprise OTA artifacts
+        if: ${{ always() && env.PROFILE_TYPE == 'enterprise' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: magpie-ios-enterprise-ota
+          if-no-files-found: warn
+          path: build/enterprise
 
       - name: Clean up signing keychain
         if: always()

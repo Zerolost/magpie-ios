@@ -109,6 +109,55 @@ def prepare(source: Path | None) -> None:
     }
     if err := access.ConfigureLAN(in.On, in.NewKey); err != nil {''')
   write("internal/provider/ios_mobile_login.go", (REPOSITORY / "CoreBridge" / "overlay" / "mobile_login.go").read_text())
+  provider_diagnostics: Path = REPOSITORY / "CoreBridge" / "overlay" / "ios_provider_diagnostics.go"
+  write("internal/provider/ios_provider_diagnostics.go", provider_diagnostics.read_text())
+  provider_diagnostics_test: Path = REPOSITORY / "CoreBridge" / "overlay" / "ios_provider_diagnostics_test.go"
+  write("internal/provider/ios_provider_diagnostics_test.go", provider_diagnostics_test.read_text())
+  notapi: str = "internal/provider/notapi.go"
+  replace(notapi, """\tif res == nil || res.StatusCode < 200 || res.StatusCode >= 300 || res.StatusCode == http.StatusNoContent || res.Body == nil {
+\t\treturn res
+\t}
+\tct := strings.ToLower(res.Header.Get(\"Content-Type\"))
+\tif strings.HasPrefix(ct, \"text/html\") {
+\t\treturn asBadGateway(res, name, servedPage(res, ct))
+\t}""", """\tif res == nil || res.StatusCode < 200 || res.StatusCode >= 300 || res.StatusCode == http.StatusNoContent {
+\t\treturn res
+\t}
+\tif res.Body == nil {
+\t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserEmptyOutcome)
+\t\treturn res
+\t}
+\tct := strings.ToLower(res.Header.Get(\"Content-Type\"))
+\tif strings.HasPrefix(ct, \"text/html\") {
+\t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserHTMLOutcome)
+\t\treturn asBadGateway(res, name, servedPage(res, ct))
+\t}""")
+  replace(notapi, """\tif _, err := br.Peek(1); err == io.EOF {
+\t\treturn asBadGateway(res, name, \"answered \"+res.Status+\" with nothing in it, not an API reply\")
+\t} else if err != nil {
+\t\treturn res
+\t}
+\tif ce := res.Header.Get(\"Content-Encoding\"); ce != \"\" && ce != \"identity\" {
+\t\treturn res // compressed: its first bytes say nothing of what it is
+\t}""", """\tif _, err := br.Peek(1); err == io.EOF {
+\t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserEmptyOutcome)
+\t\treturn asBadGateway(res, name, \"answered \"+res.Status+\" with nothing in it, not an API reply\")
+\t} else if err != nil {
+\t\treturn res
+\t}
+\tif ce := res.Header.Get(\"Content-Encoding\"); ce != \"\" && ce != \"identity\" {
+\t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserStreamOutcome)
+\t\treturn res // compressed: its first bytes say nothing of what it is
+\t}""")
+  replace(notapi, """\tcase HTMLStart.Match(head) && !strings.Contains(ct, \"xml\"):
+\t\treturn asBadGateway(res, name, servedPage(res, ct))
+\tcase strings.Contains(ct, \"json\") && len(head) > 0 && head[0] != '{' && head[0] != '[' && !EventsStart(head):
+\t\tb, _ := io.ReadAll(io.LimitReader(res.Body, 1<<10))""", """\tcase HTMLStart.Match(head) && !strings.Contains(ct, \"xml\"):
+\t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserHTMLOutcome)
+\t\treturn asBadGateway(res, name, servedPage(res, ct))
+\tcase strings.Contains(ct, \"json\") && len(head) > 0 && head[0] != '{' && head[0] != '[' && !EventsStart(head):
+\t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserJSONOutcome)
+\t\tb, _ := io.ReadAll(io.LimitReader(res.Body, 1<<10))""")
   replace("internal/gui/web.go", '\tkey                 string\n', '\tkey                 string\n\tiosPage             http.Handler\n')
   replace("internal/gui/web.go", '\tw.srv = &http.Server{\n\t\tHandler:           webServed(port, key, where, box, Handler(webHost{quit}, startBackend())),\n', '\tpage := Handler(webHost{quit}, startBackend())\n\tw.iosPage = page\n\tw.srv = &http.Server{\n\t\tHandler:           webServed(port, key, where, box, page),\n')
   write("internal/gui/ios_web_share.go", (REPOSITORY / "CoreBridge" / "overlay" / "ios_web_share.go").read_text())
@@ -151,7 +200,9 @@ def prepare(source: Path | None) -> None:
   install_proxy(DESTINATION)
   install_legacy(DESTINATION)
   from mobile_copy import apply as install_mobile_copy
+  from mobile_moejs import apply as install_moejs_priority
   install_mobile_copy(DESTINATION)
+  install_moejs_priority(DESTINATION)
   app_script: str = "internal/gui/assets/app.js"
   replace(app_script, '  if (await copyQuietly(text) || copyByCommand(text)) return done();', """  const login = !!btn?.closest?.('.signlink');
   if (btn && navigator.userActivation?.isActive !== false) {

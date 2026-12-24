@@ -58,6 +58,8 @@ struct NativeSettingsScreen: View {
       NativeUpdatesView(center: updates)
     case .about:
       NativeAboutScreen(version: updates.currentVersion)
+    case .appearance:
+      NativeSettingsAppearanceView()
     }
   }
 }
@@ -104,7 +106,7 @@ private struct NativeSettingsList: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .principal) {
-        Text("设置").font(.headline).accessibilityAddTraits(.isHeader).magpieToolbarEntrance()
+        Text("设置").font(.headline).accessibilityAddTraits(.isHeader).magpieToolbarEntrance(pair: .principalTitle, page: .settings)
       }
     }
     .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索设置")
@@ -166,7 +168,7 @@ private struct NativeSettingsList: View {
     case .gateway: return localState == .running ? (gatewayEnabled ? "已共享" : "仅本机") : nil
     case .webShare: return webShare.info.enabled ? "已开启" : "已关闭"
     case .about: return version
-    case .files, .storage, .diagnostics, .updates: return nil
+    case .files, .storage, .diagnostics, .updates, .appearance: return nil
     }
   }
 }

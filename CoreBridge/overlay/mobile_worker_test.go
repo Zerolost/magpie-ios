@@ -44,7 +44,11 @@ func TestIOSNPMWorkerExecution(t *testing.T) {
 	iosWorkerFile(t, root, "node_modules/sample-text/package.json", `{"main":"message.cjs"}`)
 	iosWorkerFile(t, root, "node_modules/sample-text/message.cjs", `module.exports='Hello '`)
 	iosWorkerFile(t, root, "helper.js", `import prefix from 'sample-text'; export const text=arg=>prefix+arg`)
-	iosWorkerFile(t, root, "job.ts", `import {text} from './helper.js'; const arg:string=process.argv[2]; process.stdout.write(text(arg))`)
+	if err := os.MkdirAll(filepath.Join(root, "nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	iosWorkerFile(t, root, "nested/bridge.js", `export {text} from '../helper.js'`)
+	iosWorkerFile(t, root, "job.ts", `import {text} from './nested/bridge.js'; const arg:string=process.argv[2]; process.stdout.write(text(arg))`)
 	answer, err := mobileRunTool(context.Background(), root, "run", json.RawMessage(`{}`), "test")
 	if err != nil || answer.Text != "Hello 世界" {
 		t.Fatalf("worker: %q, %v", answer.Text, err)
@@ -125,6 +129,14 @@ func TestIOSNPMWorkerLoopback(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("listener survived disable")
+}
+
+func TestIOSNPMTimersPromisesSharedRuntime(t *testing.T) {
+	root, _ := iosWorkerFixture(t, `const timers=require('node:timers/promises');const nodeTimers=require('node:timers');const same=timers===require('timers/promises')&&timers===nodeTimers.promises;const value=await timers.setTimeout(1,'ready');return {output:value+':'+same}`)
+	answer, err := mobileRunTool(context.Background(), root, "run", json.RawMessage(`{}`), "test")
+	if err != nil || answer.Text != "ready:true" {
+		t.Fatalf("timers/promises: want %q, got %q, %v", "ready:true", answer.Text, err)
+	}
 }
 
 func TestIOSNPMWorkerBoundaries(t *testing.T) {

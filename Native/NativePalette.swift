@@ -105,11 +105,11 @@ enum NativePageTheme: String {
     const root = document.documentElement
     if (!root || !document.body?.matches('body.web.window')) return
     const report = () => {
-      const theme = root.dataset.theme
+      const theme = root.getAttribute('data-magpie-web-theme') ?? root.dataset.theme
       window.webkit.messageHandlers.magpiePageAppearance.postMessage(theme === 'dark' || theme === 'light' ? theme : 'system')
     }
     const observer = new MutationObserver(report)
-    observer.observe(root, {attributes: true, attributeFilter: ['data-theme']})
+    observer.observe(root, {attributes: true, attributeFilter: ['data-theme', 'data-magpie-web-theme']})
     report()
     window.addEventListener('pageshow', report)
   })()
