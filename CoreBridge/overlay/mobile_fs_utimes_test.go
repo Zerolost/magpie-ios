@@ -67,6 +67,7 @@ const base=process.argv[2]||'/data/fs-utimes';
 const syncFile=path.join(base,'sync.bin');
 const asyncFile=path.join(base,'async.bin');
 const negativeFile=path.join(base,'negative.bin');
+const callbackFile=path.join(base,'callback.bin');
 const dir=path.join(base,'directory');
 const code=operation=>{try{operation();return 'ok'}catch(error){return error.code||error.name}};
 const asyncCode=async operation=>{try{await operation();return 'ok'}catch(error){return error.code||error.name}};
@@ -75,6 +76,7 @@ await p.mkdir(dir);
 fs.writeFileSync(syncFile,'sync');
 fs.writeFileSync(asyncFile,'async');
 fs.writeFileSync(negativeFile,'negative');
+fs.writeFileSync(callbackFile,'callback');
 fs.utimesSync(negativeFile,0,0);
 const syncReturn=fs.utimesSync(Buffer.from(syncFile),new Date(1700000000001),1700000000.123);
 const syncStat=fs.statSync(syncFile);
@@ -86,13 +88,24 @@ const pending=p.utimes(Buffer.from(asyncFile),1700000000.125,new Date(1700000000
 const promiseReturn=pending instanceof Promise;
 const asyncReturn=await pending;
 const asyncStat=fs.statSync(asyncFile);
+const callbackReturn=await new Promise((resolve,reject)=>{
+  const returned=fs.utimes(callbackFile,new Date(1700000000789),1700000000.987,error=>error?reject(error):resolve(undefined));
+  if(returned!==undefined) reject(Error('callback API returned a value'));
+});
+const callbackStat=fs.statSync(callbackFile);
+const callbackError=await new Promise(resolve=>fs.utimes(path.join(base,'missing'),1,2,error=>resolve(error?.code||'ok')));
 fs.utimesSync(dir,new Date(1700000000789),new Date(1700000000987));
 const directoryStat=fs.statSync(dir);
 return {
-  methods:typeof fs.utimesSync==='function'&&typeof p.utimes==='function',
+  methods:typeof fs.utimes==='function'&&typeof fs.utimesSync==='function'&&typeof p.utimes==='function',
   syncReturn:syncReturn===undefined,
   promiseReturn,
   asyncReturn:asyncReturn===undefined,
+  callbackReturn:callbackReturn===undefined,
+  callbackError,
+  callbackAtime:callbackStat.atimeMs??null,
+  callbackMtime:callbackStat.mtimeMs,
+  callbackWithoutFunction:code(()=>fs.utimes(syncFile,1,2,null)),
   syncAtime:syncStat.atimeMs??null,
   syncMtime:syncStat.mtimeMs,
   asyncAtime:asyncStat.atimeMs??null,
@@ -131,6 +144,7 @@ return {
 	}
 	actual["syncAtime"], _ = iosUtimesNativeTimes(t, bundle, "fs-utimes/sync.bin")
 	actual["asyncAtime"], _ = iosUtimesNativeTimes(t, bundle, "fs-utimes/async.bin")
+	actual["callbackAtime"], _ = iosUtimesNativeTimes(t, bundle, "fs-utimes/callback.bin")
 	negativeAtime, _ := iosUtimesNativeTimes(t, bundle, "fs-utimes/negative.bin")
 	actual["negativeAtimeRecent"] = negativeAtime >= float64(time.Now().Add(-5*time.Second).UnixMilli())
 	if !reflect.DeepEqual(expected, actual) {

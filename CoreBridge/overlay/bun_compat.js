@@ -845,6 +845,67 @@ const mobileCipherStream = (action, algorithm, key, iv, options = {}) => {
     }
   }
 }
+const mobileP256KeyMeta = new WeakMap()
+const mobileP256PEMBytes = value => {
+  if (typeof value !== 'string') throw new TypeError('Invalid P-256 PEM key')
+  const match = /^-----BEGIN (PUBLIC KEY|PRIVATE KEY)-----\r?\n([A-Za-z0-9+/=\r\n]+)-----END \1-----\r?\n?$/.exec(value)
+  if (!match) throw new TypeError('Invalid P-256 PEM key')
+  const bytes = Buffer.from(match[2].replace(/\s/g,''),'base64')
+  if (!bytes.length) throw new TypeError('Invalid P-256 PEM key')
+  return bytes
+}
+const mobileP256Export = (key, settings = {}) => {
+  const meta = mobileP256KeyMeta.get(key)
+  if (!meta || !settings || typeof settings !== 'object') throw new TypeError('Invalid P-256 key export options')
+  const expected = meta.type === 'public' ? 'spki' : 'pkcs8'
+  if (settings.type !== expected || settings.format !== 'pem' && settings.format !== 'der' || settings.cipher !== undefined || settings.passphrase !== undefined) throw new Error('Unsupported P-256 key encoding')
+  return settings.format === 'pem' ? meta.pem : mobileP256PEMBytes(meta.pem)
+}
+const mobileP256KeyObject = (type, pem) => {
+  const key = Object.freeze({type, asymmetricKeyType:'ec', export(settings) { return mobileP256Export(key,settings) }})
+  mobileP256KeyMeta.set(key,{type,pem})
+  return key
+}
+const mobileP256KeyPEM = value => {
+  if (typeof value === 'string') return value
+  if (value instanceof ArrayBuffer) return Buffer.from(new Uint8Array(value)).toString('utf8')
+  if (ArrayBuffer.isView(value)) return Buffer.from(new Uint8Array(value.buffer,value.byteOffset,value.byteLength)).toString('utf8')
+  throw new TypeError('Expected a P-256 PEM string or byte array')
+}
+const mobileP256KeyOption = value => {
+  if (value && typeof value === 'object' && !mobileP256KeyMeta.has(value) && !ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer) && 'key' in value) {
+    if (value.dsaEncoding !== undefined && value.dsaEncoding !== 'der' || value.format !== undefined && value.format !== 'pem' || value.type !== undefined && value.type !== 'pkcs8' && value.type !== 'spki' || value.cipher !== undefined || value.passphrase !== undefined) throw new Error('Unsupported P-256 key options')
+    value = value.key
+  }
+  const meta = mobileP256KeyMeta.get(value)
+  return meta || {pem:mobileP256KeyPEM(value),type:''}
+}
+const mobileP256Digest = algorithm => {
+  if (typeof algorithm !== 'string' || algorithm.toLowerCase() !== 'sha256') throw new Error('iOS P-256 supports sha256 only')
+  return 'sha256'
+}
+const mobileP256GenerateKeyPair = options => {
+  if (!options || options.namedCurve !== 'prime256v1') throw new Error('iOS P-256 requires prime256v1')
+  const pair = JSON.parse(mobileIO('p256Generate'))
+  if (typeof pair?.publicKeyPem !== 'string' || typeof pair?.privateKeyPem !== 'string' || pair.publicKeyPem.length > 2048 || pair.privateKeyPem.length > 2048) throw new Error('Invalid native P-256 key response')
+  const publicKey = mobileP256KeyObject('public',pair.publicKeyPem)
+  const privateKey = mobileP256KeyObject('private',pair.privateKeyPem)
+  return {
+    publicKey:options.publicKeyEncoding === undefined ? publicKey : mobileP256Export(publicKey,options.publicKeyEncoding),
+    privateKey:options.privateKeyEncoding === undefined ? privateKey : mobileP256Export(privateKey,options.privateKeyEncoding)
+  }
+}
+const mobileP256Sign = (algorithm, data, key) => {
+  const digest = mobileP256Digest(algorithm)
+  const material = mobileP256KeyOption(key)
+  if (material.type === 'public') throw new TypeError('Signing requires a private P-256 key')
+  return Buffer.from(mobileIO('p256Sign',digest,material.pem,mobileCryptoHex(mobileToBytes(data))),'hex')
+}
+const mobileP256Verify = (algorithm, data, key, signature) => {
+  const digest = mobileP256Digest(algorithm)
+  const material = mobileP256KeyOption(key)
+  return Boolean(mobileIO('p256Verify',digest,material.pem,mobileCryptoHex(mobileToBytes(data)),mobileCryptoHex(mobileToBytes(signature),128)))
+}
 const crypto = Object.freeze({
   constants:Object.freeze({RSA_PKCS1_OAEP_PADDING:4,RSA_NO_PADDING:3}),
   webcrypto: mobileWebCrypto,
@@ -922,7 +983,10 @@ const crypto = Object.freeze({
   },
   getHashes() { return ['md5', 'sha1', 'sha256', 'sha384', 'sha512'] },
   getCiphers() { return ['aes-128-gcm','aes-192-gcm','aes-256-gcm','aes-128-cbc','aes-192-cbc','aes-256-cbc','aes-128-ctr','aes-192-ctr','aes-256-ctr'] },
+  sign(algorithm, data, key) { return mobileP256Sign(algorithm,data,key) },
+  verify(algorithm, data, key, signature) { return mobileP256Verify(algorithm,data,key,signature) },
   generateKeyPairSync(algorithm, options = {}) {
+    if (algorithm === 'ec') return mobileP256GenerateKeyPair(options)
     if (algorithm !== 'rsa' || Number(options.modulusLength || 2048) !== 2048) throw new Error('iOS supports RSA-2048 plugin sign-in keys')
     const pair = JSON.parse(mobileIO('rsaGenerate','2048'))
     mobileCryptoKeyIDs.add(String(pair.id))
@@ -1578,7 +1642,15 @@ const mobileFSUtimesSync = (value, atime, mtime) => {
   const m = mobileFSUtimesSeconds(mtime)
   const f = mobileFSUtimesPath(value)
   if (f.dataRel === undefined) throw mobilePathError('EROFS')
-  return mobileFSCheck(mobileIO('dataSync', f.dataRel, 'utimes', a, m))
+  mobileFSCheck(mobileIO('dataSync', f.dataRel, 'utimes', a, m))
+}
+const mobileFSUtimes = (value, atime, mtime, callback) => {
+  if (typeof callback !== 'function') {
+    const error = new TypeError('The "callback" argument must be of type function.')
+    error.code = 'ERR_INVALID_ARG_TYPE'
+    throw error
+  }
+  mobileFSPromises.utimes(value, atime, mtime).then(() => callback(null), error => callback(error))
 }
 const mobileFSStat = value => {
   const f = mobileFSPath(value)
@@ -2126,6 +2198,7 @@ const mobileFSCreateWriteStream = (value, rawOptions = {}) => {
 
 const mobileFS = Object.freeze({
   constants: mobileFSConstants,
+  utimes:mobileFSUtimes,
   utimesSync:mobileFSUtimesSync,
   existsSync(value) { try { mobileFSStat(value); return true } catch { return false } },
   accessSync(value, mode = 0) {
