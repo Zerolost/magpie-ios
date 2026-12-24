@@ -129,6 +129,13 @@ def copy_writable(source: str, destination: str) -> str:
   return copied
 
 
+def make_tree_writable(root: Path) -> None:
+  paths: list[Path] = [root, *root.rglob("*")]
+  for path in paths:
+    if path.is_dir():
+      os.chmod(path, os.stat(path, follow_symlinks=False).st_mode | 0o700, follow_symlinks=False)
+
+
 def apply(destination: Path) -> None:
   go = os.environ.get("GO_BINARY", "go")
   download = subprocess.run([go, "mod", "download", "-json", f"{MODULE}@{VERSION}"], cwd=destination, check=True, text=True, stdout=subprocess.PIPE)
@@ -137,6 +144,7 @@ def apply(destination: Path) -> None:
   if target.exists():
     shutil.rmtree(target)
   shutil.copytree(source, target, ignore=shutil.ignore_patterns(".git"), copy_function=copy_writable)
+  make_tree_writable(target)
   patch_source(target)
   subprocess.run([go, "mod", "edit", f"-replace={MODULE}=../moejs-priority"], cwd=destination, check=True)
   print(f"Installed priority-job hook for {MODULE}@{VERSION}")
