@@ -76,7 +76,7 @@ func TestIOSNode22ProcessNextTickExitCodeDifferential(t *testing.T) {
 		t.Fatalf("Node 22 main process mismatch: Node=%s iPhone=%s", want, mainResult.Body)
 	}
 	root, _ := iosWorkerFixture(t, `const output=execFileSync('node',['./process-nexttick.mjs'],{encoding:'utf8'});return {output}`)
-	workerSource := `const result=await (async()=>{` + iosProcessNextTickProbe + `})();` + versionCheck + `process.stdout.write(JSON.stringify(result))`
+	workerSource := `try{const result=await (async()=>{` + iosProcessNextTickProbe + `})();` + versionCheck + `process.stdout.write(JSON.stringify(result))}catch(error){process.stdout.write(JSON.stringify({workerError:String(error),name:error?.name,code:error?.code,stack:error?.stack}))}`
 	iosWorkerFile(t, root, "process-nexttick.mjs", workerSource)
 	answer, err := mobileRunTool(ctx, root, "run", json.RawMessage(`{}`), "test")
 	if err != nil {

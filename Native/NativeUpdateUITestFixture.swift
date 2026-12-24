@@ -93,7 +93,7 @@ final class NativeUpdateUITestFixture {
     return NativeUpdateCenter(
       currentVersion: "2.0.16", isUITest: false, defaults: defaults,
       client: NativeUpdateClient { request in try transport.response(request) },
-      now: { date }
+      now: { self.date }
     )
   }
 

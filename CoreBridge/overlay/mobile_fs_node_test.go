@@ -73,6 +73,7 @@ const names=(await p.readdir(dir)).sort();
 const dirents=(await p.readdir(dir,{withFileTypes:true})).map(entry=>({name:entry.name,file:entry.isFile(),directory:entry.isDirectory(),link:entry.isSymbolicLink()})).sort((a,b)=>a.name.localeCompare(b.name));
 await p.rmdir(path.join(base,'empty'));
 const emptyRemoved=await (async()=>{try{await p.lstat(path.join(base,'empty'));return 'present'}catch(error){return error.code||error.name}})();
+const canonicalBase=await p.realpath(base);
 const result={
   aliases:p===fs.promises&&p===require('fs/promises'),
   methods:methods.every(name=>typeof p[name]==='function'),
@@ -84,7 +85,7 @@ const result={
   stat:{file:stat.isFile(),directory:stat.isDirectory(),size:stat.size,lstatFile:lstat.isFile()},
   names,
   dirents,
-  realpath:path.relative(base,await p.realpath(file)),
+  realpath:path.relative(canonicalBase,await p.realpath(file)),
   emptyRemoved,
   absentAfterUnlink:await (async()=>{await p.unlink(renamed);try{await p.lstat(renamed);return 'present'}catch(error){return error.code||error.name}})()
 };
