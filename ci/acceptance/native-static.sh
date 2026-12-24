@@ -6,10 +6,7 @@ cd "$ROOT"
 
 swift_list="$(mktemp)"
 trap 'rm -f "$swift_list"' EXIT
-swift_sources=()
-while IFS= read -r swift_file; do
-  swift_sources+=("$swift_file")
-done < <(python3 - <<'PY'
+python3 > "$swift_list" <<'PY'
 from pathlib import Path
 for root in ("Native", "MagpieApp", "MagpieShare", "Tests"):
   for path in sorted(Path(root).rglob("*.swift")):
@@ -17,7 +14,10 @@ for root in ("Native", "MagpieApp", "MagpieShare", "Tests"):
       continue
     print(path.as_posix())
 PY
-)
+swift_sources=()
+while IFS= read -r swift_file; do
+  swift_sources+=("$swift_file")
+done < "$swift_list"
 if [[ "${#swift_sources[@]}" -eq 0 ]]; then
   printf '%s\n' 'No Swift sources were discovered' >&2
   exit 1

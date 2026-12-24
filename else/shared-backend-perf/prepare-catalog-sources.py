@@ -112,7 +112,7 @@ def run_prepare(stage: Path, upstream: Path, log_path: Path, side: str) -> None:
       raise ValueError(f"blocked: generated source does not contain staged caller {filename}")
     original_bytes = original.read_bytes()
     generated_bytes = generated.read_bytes()
-    if side == "baseline":
+    if side == "baseline" and filename == "mobile_host.go":
       wrapper = b"\nconst mobileWrapper = "
       matches = generated_bytes.startswith(original_bytes) and wrapper in generated_bytes[len(original_bytes):]
     else:

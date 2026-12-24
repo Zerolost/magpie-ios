@@ -4,10 +4,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
-REPORT="build/acceptance/modules"
+REPORT="$ROOT/build/acceptance/modules"
 LOG="$REPORT/go-test.jsonl"
 mkdir -p "$REPORT"
-test -d build/core/source
+test -d "$ROOT/build/core/source"
 
 action_sha="${GITHUB_SHA:-$(git rev-parse HEAD)}"
 test -n "$action_sha"
@@ -15,8 +15,9 @@ test -n "$action_sha"
 TEST_REGEX='^(TestIOSNode22(Exports|CoreModule|BuiltinInventory|LowCost|Diagnostics|FSPromises|ProcessNextTick|Package)|TestIOSNPMNode22|TestIOSNPMFSPromises|TestIOSProcessNextTick|TestIOSWorkerPathWin32|TestIOSNPMNodePath|TestMobileProvider)'
 
 printf 'Running module acceptance selector: %s\n' "$TEST_REGEX"
-printf 'Generated source: %s\n' "$PWD/build/core/source"
+printf 'Generated source: %s\n' "$ROOT/build/core/source"
 
+cd "$ROOT/build/core/source"
 set +e
 go test -json -count=1 -timeout 10m -tags nogui \
   -run "$TEST_REGEX" ./internal/plugin 2>&1 | tee "$LOG"
