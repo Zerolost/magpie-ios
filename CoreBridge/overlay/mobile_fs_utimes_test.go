@@ -129,9 +129,9 @@ return {
 	if err := json.Unmarshal([]byte(want), &expected); err != nil {
 		t.Fatalf("decode Node 22 reference %q: %v", want, err)
 	}
-	actual["syncAtime"], _ = iosUtimesNativeTimes(t, bundle, "sync.bin")
-	actual["asyncAtime"], _ = iosUtimesNativeTimes(t, bundle, "async.bin")
-	negativeAtime, _ := iosUtimesNativeTimes(t, bundle, "negative.bin")
+	actual["syncAtime"], _ = iosUtimesNativeTimes(t, bundle, "fs-utimes/sync.bin")
+	actual["asyncAtime"], _ = iosUtimesNativeTimes(t, bundle, "fs-utimes/async.bin")
+	negativeAtime, _ := iosUtimesNativeTimes(t, bundle, "fs-utimes/negative.bin")
 	actual["negativeAtimeRecent"] = negativeAtime >= float64(time.Now().Add(-5*time.Second).UnixMilli())
 	if !reflect.DeepEqual(expected, actual) {
 		t.Fatalf("Node 22 fs.utimes mismatch: Node=%v iPhone=%v", expected, actual)
@@ -202,5 +202,5 @@ func iosUtimesRuntimeTimes(t *testing.T) (float64, float64) {
 	if result.Body != "ok" {
 		t.Fatalf("unexpected utimes result: %s", result.Body)
 	}
-	return iosUtimesNativeTimes(t, root, "precision/file")
+	return iosUtimesNativeTimes(t, root, "fs-utimes-precision/file")
 }
