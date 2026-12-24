@@ -594,11 +594,37 @@ final class NativeSmokeTests: XCTestCase {
   func testSettingsDestinationsAreAccessibleOffline() {
     let app: XCUIApplication = launchProviders("dark")
     app.tabBars.buttons["设置"].tap()
+    let list: XCUIElement = app.tables.firstMatch
+    let tabBar: XCUIElement = app.tabBars.firstMatch
+    XCTAssertTrue(list.waitForExistence(timeout: 8))
+    XCTAssertTrue(tabBar.waitForExistence(timeout: 8))
     for (key, title) in [("about", "关于 Magpie"), ("updates", "版本更新")] {
       let link: XCUIElement = app.descendants(matching: .any)["magpie.settings." + key].firstMatch
-      for _ in 0..<8 where !link.isHittable { app.swipeUp() }
-      XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 6))
-      link.tap()
+      let text: XCUIElement = app.staticTexts[title].firstMatch
+      XCTAssertTrue(link.waitForExistence(timeout: 8))
+      XCTAssertTrue(link.label.contains(title))
+      func labelFrame() -> CGRect {
+        let row: CGRect = link.frame
+        if text.exists {
+          let visibleText: CGRect = text.frame.intersection(row)
+          if !visibleText.isEmpty { return visibleText }
+        }
+        return CGRect(x: row.minX + row.width * 0.16, y: row.midY - 12, width: row.width * 0.30, height: 24)
+      }
+      for _ in 0..<8 {
+        let visibleLabel: CGRect = labelFrame()
+        if !visibleLabel.isEmpty && visibleLabel.minY >= list.frame.minY && visibleLabel.maxY + 4 <= tabBar.frame.minY { break }
+        list.swipeUp()
+      }
+      let row: CGRect = link.frame
+      let visibleLabel: CGRect = labelFrame()
+      XCTAssertGreaterThan(row.width, 0)
+      XCTAssertGreaterThan(row.height, 0)
+      XCTAssertFalse(visibleLabel.isEmpty)
+      XCTAssertTrue(list.frame.contains(CGPoint(x: visibleLabel.midX, y: visibleLabel.midY)))
+      XCTAssertLessThanOrEqual(visibleLabel.maxY + 4, tabBar.frame.minY)
+      let offset: CGVector = CGVector(dx: (visibleLabel.midX - row.minX) / row.width, dy: (visibleLabel.midY - row.minY) / row.height)
+      link.coordinate(withNormalizedOffset: offset).tap()
       let bar: XCUIElement = app.navigationBars[title].firstMatch
       XCTAssertTrue(bar.waitForExistence(timeout: 8))
       if key == "about" {
