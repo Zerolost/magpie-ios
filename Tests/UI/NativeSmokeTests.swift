@@ -253,9 +253,18 @@ final class NativeSmokeTests: XCTestCase {
     func advance() {
       start.press(forDuration: 0.02, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
     }
+    func contentScrolledPastTop(timeout: TimeInterval) -> Bool {
+      let scrolled: XCTNSPredicateExpectation = XCTNSPredicateExpectation(
+        predicate: NSPredicate { _, _ in first.frame.maxY <= visible.minY && add.frame.maxY <= visible.minY },
+        object: first
+      )
+      return XCTWaiter.wait(for: [scrolled], timeout: timeout) == .completed
+    }
     advance()
-    if first.exists && first.isHittable { web.swipeUp(velocity: .slow) }
-    XCTAssertFalse(first.exists && first.isHittable)
+    if !contentScrolledPastTop(timeout: 5) { web.swipeUp(velocity: .slow) }
+    XCTAssertTrue(contentScrolledPastTop(timeout: 15))
+    XCTAssertLessThanOrEqual(first.frame.maxY, visible.minY)
+    XCTAssertLessThanOrEqual(add.frame.maxY, visible.minY)
     XCTAssertFalse(last.exists && last.isHittable)
     XCTAssertFalse(add.exists && add.isHittable, "添加供应商不应悬浮在列表中间")
     capture(app, "Magpie-Providers-Mid-List")
