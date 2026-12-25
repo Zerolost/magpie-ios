@@ -9,10 +9,12 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
     let settings: XCUIElement = app.tabBars.buttons["设置"].firstMatch
     XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 45))
     settings.tap()
-    let entry: XCUIElement = app.descendants(matching: .any)["magpie.settings.diagnostics"].firstMatch
-    for _ in 0..<3 where !entry.wait(for: \.isHittable, toEqual: true, timeout: 2) { app.swipeUp() }
-    XCTAssertTrue(entry.isHittable)
-    entry.tap()
+    let entryLabel: XCUIElement = app.staticTexts["诊断模式"].firstMatch
+    let tabs: XCUIElement = app.tabBars.firstMatch
+    for _ in 0..<4 where !entryLabel.exists || entryLabel.frame.maxY > tabs.frame.minY { app.swipeUp() }
+    XCTAssertTrue(entryLabel.exists)
+    XCTAssertLessThanOrEqual(entryLabel.frame.maxY, tabs.frame.minY)
+    entryLabel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     XCTAssertTrue(app.navigationBars["诊断模式"].waitForExistence(timeout: 8))
     let panel: XCUIElement = app.descendants(matching: .any)["magpie.diagnostics.readout"].firstMatch
     func toggle(_ name: String) {

@@ -249,13 +249,9 @@ final class NativeSmokeTests: XCTestCase {
     XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 15))
     XCTAssertLessThanOrEqual(add.frame.maxY, first.frame.minY)
     XCTAssertLessThanOrEqual(add.frame.maxY, tab.frame.minY)
-    let origin: XCUICoordinate = app.coordinate(withNormalizedOffset: .zero)
     let visible: CGRect = web.frame.intersection(app.frame)
-    let dragX: CGFloat = visible.minX + visible.width * 0.7
-    let start: XCUICoordinate = origin.withOffset(CGVector(dx: dragX, dy: visible.minY + visible.height * 0.68))
-    let end: XCUICoordinate = origin.withOffset(CGVector(dx: dragX, dy: visible.minY + visible.height * 0.28))
     func advance() {
-      start.press(forDuration: 0.02, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
+      web.swipeUp(velocity: .slow)
     }
     func contentScrolledPastTop(timeout: TimeInterval) -> Bool {
       let scrolled: XCTNSPredicateExpectation = XCTNSPredicateExpectation(
