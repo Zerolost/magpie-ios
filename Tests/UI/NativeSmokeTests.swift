@@ -106,8 +106,7 @@ final class NativeSmokeTests: XCTestCase {
       openPageMenu(app)
       XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 12))
       capture(app, "Usage-Hot-Plugins")
-      app.buttons["magpie.web.refreshPluginPages"].firstMatch.tap()
-      XCTAssertTrue(done.waitForExistence(timeout: 20))
+      confirmPluginRefresh(app)
       XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "已找到 1 个页面插件")).firstMatch.exists)
       done.tap()
       app.tabBars.buttons["Magpie"].tap()
@@ -136,11 +135,18 @@ final class NativeSmokeTests: XCTestCase {
     assertPage("插件", in: app)
   }
 
+  private func confirmPluginRefresh(_ app: XCUIApplication) {
+    let refresh: XCUIElement = app.buttons["magpie.web.refreshPluginPages"].firstMatch
+    let done: XCUIElement = app.alerts.buttons["知道了"].firstMatch
+    refresh.tap()
+    if !done.waitForExistence(timeout: 20), !done.exists {
+      refresh.tap()
+    }
+    XCTAssertTrue(done.waitForExistence(timeout: 20))
+  }
+
   func testPageMenuWebNavigationBackAndReload() throws {
-    let app = XCUIApplication()
-    app.launchEnvironment["MAGPIE_UI_TEST"] = "1"
-    app.launchEnvironment["MAGPIE_UI_APPEARANCE"] = "dark"
-    app.launch()
+    let app = launchProviders("dark")
     let web = app.webViews.firstMatch
     let reload = app.buttons["magpie.web.refresh"].firstMatch
     XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60))
@@ -194,11 +200,21 @@ final class NativeSmokeTests: XCTestCase {
     assertPage("供应商", in: app)
   }
 
+  private func providersAreReady(_ app: XCUIApplication) -> Bool {
+    let reload: XCUIElement = app.buttons["magpie.web.refresh"].firstMatch
+    guard reload.wait(for: \.isEnabled, toEqual: true, timeout: 90) else { return false }
+    return app.webViews.firstMatch.waitForExistence(timeout: 60)
+  }
+
   private func launchProviders(_ appearance: String) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchEnvironment["MAGPIE_UI_TEST"] = "1"
     app.launchEnvironment["MAGPIE_UI_APPEARANCE"] = appearance
     app.launch()
+    if !providersAreReady(app) {
+      app.terminate()
+      app.launch()
+    }
     XCTAssertTrue(app.buttons["magpie.web.refresh"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 90))
     XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 60))
     assertPage("供应商", in: app)

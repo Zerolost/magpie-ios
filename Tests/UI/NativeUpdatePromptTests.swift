@@ -36,7 +36,16 @@ final class NativeUpdatePromptTests: XCTestCase {
     XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 8))
     search.tap()
     search.typeText("自动检查更新")
+    if app.keyboards.firstMatch.exists {
+      let submit: XCUIElement = app.keyboards.buttons.matching(NSPredicate(format: "label IN %@", ["搜索", "Search", "return", "换行", "完成"])).firstMatch
+      if submit.exists { submit.tap() }
+    }
     let entry: XCUIElement = app.descendants(matching: .any)["magpie.settings.updates"].firstMatch
+    XCTAssertTrue(entry.waitForExistence(timeout: 8))
+    for _ in 0..<5 {
+      if entry.isHittable { break }
+      app.swipeUp()
+    }
     XCTAssertTrue(entry.wait(for: \.isHittable, toEqual: true, timeout: 8))
     entry.tap()
     XCTAssertTrue(app.navigationBars["版本更新"].waitForExistence(timeout: 8))
