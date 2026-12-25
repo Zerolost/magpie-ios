@@ -33,7 +33,7 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
       }
       XCTAssertTrue(exposed(), name)
       let expected: String = control.value as? String == "1" ? "0" : "1"
-      control.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
+      control.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.25)).tap()
       let changed: XCTNSPredicateExpectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: control)
       XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed, name)
     }

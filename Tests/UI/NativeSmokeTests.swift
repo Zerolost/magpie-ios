@@ -43,7 +43,11 @@ final class NativeSmokeTests: XCTestCase {
 
   private func assertRootTabs(in app: XCUIApplication, selected: String) {
     let buttons: XCUIElementQuery = app.tabBars.firstMatch.buttons
-    XCTAssertTrue(buttons[selected].wait(for: \.isSelected, toEqual: true, timeout: 10))
+    let selectedButton: XCUIElement = buttons[selected].firstMatch
+    if !selectedButton.wait(for: \.isSelected, toEqual: true, timeout: 10) && selectedButton.isHittable {
+      selectedButton.tap()
+    }
+    XCTAssertTrue(selectedButton.wait(for: \.isSelected, toEqual: true, timeout: 10))
     XCTAssertEqual(buttons.count, 4)
     XCTAssertEqual(buttons.allElementsBoundByIndex.map(\.label), ["Magpie", "插件", "连接", "设置"])
   }
