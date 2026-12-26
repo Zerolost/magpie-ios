@@ -19,6 +19,8 @@ func mobilePageInstalled(dir string) bool {
 	return err == nil && filepath.IsLocal(rel) && strings.HasPrefix(rel, "bundle-")
 }
 
+const mobileFingerprintShell = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>Fingerprint</title></head><body><p role="status" data-service-status>正在加载 Fingerprint…</p><script src="./_runtime.js"></script></body></html>`
+
 func mobilePageService(w http.ResponseWriter, r *http.Request, p *pluginPage, rel string) bool {
 	if !mobilePageInstalled(p.dir) || !strings.HasPrefix(rel, pageServicePath) {
 		return false
@@ -107,6 +109,11 @@ func mobilePageService(w http.ResponseWriter, r *http.Request, p *pluginPage, re
 		file, ok := plugin.FileIn(ui, "index.html")
 		if !ok {
 			http.NotFound(w, r)
+			return true
+		}
+		if plugin.IOSFingerprintVerified(root) {
+			h.Set("Content-Type", "text/html; charset=utf-8")
+			io.WriteString(w, mobileFingerprintShell)
 			return true
 		}
 		data, err := os.ReadFile(file)
@@ -232,6 +239,24 @@ func mobilePageGateway(w http.ResponseWriter, r *http.Request, root, endpoint st
 		w.Header().Set(key, resp.Header.Get(key))
 	}
 	w.Header().Set("Access-Control-Expose-Headers", "X-Magpie-Provider,X-Magpie-Model")
+	if modelDirectory && resp.StatusCode == http.StatusOK {
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, (8<<20)+1))
+		var catalog struct {
+			Data []json.RawMessage `json:"data"`
+		}
+		if err != nil || len(raw) > 8<<20 || json.Unmarshal(raw, &catalog) != nil || catalog.Data == nil {
+			modelOutcome = "invalid_response"
+			http.Error(w, "invalid model directory", http.StatusBadGateway)
+			return
+		}
+		if len(catalog.Data) == 0 {
+			modelOutcome = "empty_response"
+		}
+		if _, err := w.Write(raw); err != nil {
+			modelOutcome = "response_failure"
+		}
+		return
+	}
 	w.WriteHeader(resp.StatusCode)
 	if _, err := io.Copy(w, io.LimitReader(resp.Body, 8<<20)); err != nil && modelDirectory {
 		modelOutcome = "response_failure"
@@ -240,7 +265,12 @@ func mobilePageGateway(w http.ResponseWriter, r *http.Request, root, endpoint st
 
 const mobilePageRuntime = `
 const mod={exports:{}}, nativeFetch=window.fetch.bind(window), base=new URL('./',location.href), servers=new Map(), files=new Map(), process={env:options.env||{},platform:'ios',cwd:()=>'/data',argv:['node']}, enc=new TextEncoder(), dec=new TextDecoder()
-const fail=err=>{const el=document.createElement('p');el.textContent='页面服务不可用: '+err.message;document.documentElement.append(el)}
+const fail=err=>{
+  const status=document.querySelector?.('[data-service-status]')||document.createElement('p')
+  status.setAttribute?.('role','alert')
+  status.textContent='页面服务不可用：'+(err?.message||'请重新打开页面')
+  if(!status.isConnected)document.documentElement.append(status)
+}
 if(!globalThis.AbortController){globalThis.AbortController=class{constructor(){const signal={aborted:false,reason:undefined,listeners:[],addEventListener(name,fn){if(name==='abort')this.listeners.push(fn)},removeEventListener(name,fn){if(name==='abort')this.listeners=this.listeners.filter(item=>item!==fn)}};this.signal=signal}abort(reason){if(this.signal.aborted)return;this.signal.aborted=true;this.signal.reason=reason||new Error('Aborted');for(const fn of this.signal.listeners)fn({type:'abort',target:this.signal})}}}
 if(!globalThis.AbortSignal)globalThis.AbortSignal={timeout(ms){const controller=new AbortController();setTimeout(()=>controller.abort(new Error('Timed out')),ms);return controller.signal}}
 else if(typeof AbortSignal.timeout!=='function')AbortSignal.timeout=ms=>{const controller=new AbortController();setTimeout(()=>controller.abort(new Error('Timed out')),ms);return controller.signal}
@@ -256,8 +286,7 @@ class Buffer extends Uint8Array {
  writeUInt32LE(n,p=0){new DataView(this.buffer,this.byteOffset).setUint32(p,n,true)}
 }
 const packageFiles=new Map(Object.entries(options.files||{}).map(([name,value])=>['/package/'+name,Buffer.from(value,'base64')]))
-const token=crypto.getRandomValues(new Buffer(32)).toString('hex'), rand=n=>crypto.getRandomValues(new Buffer(n)), query=new URLSearchParams(location.search)
-window.__FINGERPRINT__={token,initialProvider:query.get('provider')||'',theme:query.get('theme')||'',lang:query.get('lang')||''}
+const rand=n=>crypto.getRandomValues(new Buffer(n))
 const path={join:(...xs)=>{const out=[];for(const part of xs.join('/').split('/')){if(!part||part==='.')continue;if(part==='..')out.pop();else out.push(part)}return (xs.join('/').startsWith('/')?'/':'')+out.join('/')},dirname:x=>{const value=String(x),i=value.lastIndexOf('/');return i<0?'.':value.slice(0,i)||'/'},basename:x=>String(x).slice(String(x).lastIndexOf('/')+1),extname:x=>{const name=String(x).slice(String(x).lastIndexOf('/')+1),i=name.lastIndexOf('.');return i<0?'':name.slice(i)},isAbsolute:x=>String(x).startsWith('/'),relative:(a,b)=>String(b).slice(String(a).length+1),sep:'/'}
 path.resolve=(...xs)=>path.join(...xs)
 const packageRead=p=>{const key=String(p);if(!packageFiles.has(key))throw Object.assign(Error('Missing package file'),{code:'ENOENT'});return packageFiles.get(key)}
@@ -317,7 +346,6 @@ const load=id=>{
  default:throw Error('不支持的页面模块: '+id)
  }
 }
-let serviceToken=token
 class PageCryptoHasher {constructor(algorithm){this.hash=serviceHash(algorithm)}update(value){this.hash.update(value);return this}digest(encoding){return this.hash.digest(encoding)}}
 const pageBunFile=p=>{const value=String(p instanceof URL?p.pathname:p),data=packageRead(value),file=new Blob([data],{type:({'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'}[path.extname(value)]||'application/octet-stream')});file.exists=async()=>true;file.bytes=async()=>new Uint8Array(data);file.text=async()=>dec.decode(data);file.json=async()=>JSON.parse(await file.text());return file}
 const Bun={sleep:n=>new Promise(r=>setTimeout(r,n)),file:pageBunFile,CryptoHasher:PageCryptoHasher,env:process.env,serve:cfg=>{const port=cfg.port===0?servicePort:(cfg.port||servicePort||48000+servers.size);servers.set(port,cfg.fetch);return {port,url:new URL('http://127.0.0.1:'+port),stop:()=>servers.delete(port)}}}
@@ -377,9 +405,22 @@ async function render(){
  if(!response.ok)throw Error('页面服务返回 HTTP '+response.status)
  const html=await response.text()
  const fingerprint=html.match(/window[.]__FINGERPRINT__=({[^]*?})<[/]script>/)
- if(fingerprint){try{window.__FINGERPRINT__=JSON.parse(fingerprint[1])}catch{}}
+ if(options.reference&&!fingerprint)throw Error('Fingerprint 页面缺少服务初始化数据')
+ if(fingerprint){
+   let config
+   try{config=JSON.parse(fingerprint[1])}catch{throw Error('Fingerprint 服务初始化数据无效')}
+   if(typeof config.token!=='string'||!config.token)throw Error('Fingerprint 页面未获得服务授权')
+   window.__FINGERPRINT__=config
+ }
  const safeHTML=fingerprint?html.replace(/<script[^>]*>window[.]__FINGERPRINT__=({[^]*?})<[/]script>/,''):html
- if(typeof document.open==='function'&&typeof document.write==='function'){document.open();document.write(safeHTML);document.close()}
+ if(typeof document.open==='function'&&typeof document.write==='function'){
+   document.open()
+   if(options.reference)document.addEventListener('error',event=>{
+     if(event.target?.tagName==='SCRIPT')fail(Error('Fingerprint 界面资源加载失败，请重新打开页面'))
+   },true)
+   document.write(safeHTML)
+   document.close()
+ }
  else if(document.documentElement&&'innerHTML' in document.documentElement)document.documentElement.innerHTML=safeHTML
  return html
 }

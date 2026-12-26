@@ -328,6 +328,10 @@ func TestMobileMarketPageFingerprintGatewayHTTP(t *testing.T) {
 		calls++
 		switch r.URL.Path {
 		case "/v1/models", "/v1/magpie/quotas":
+			if r.URL.RawQuery == "invalid=1" {
+				io.WriteString(w, `{"error":"catalog unavailable"}`)
+				return
+			}
 			if r.URL.RawQuery != "kept=1" {
 				http.Error(w, "query missing", 400)
 				return
@@ -371,6 +375,9 @@ func TestMobileMarketPageFingerprintGatewayHTTP(t *testing.T) {
 	if calls != before+1 {
 		t.Fatalf("models calls: %d", calls-before)
 	}
+	if w := call(http.MethodGet, "v1/models?invalid=1", ""); w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "catalog unavailable") {
+		t.Fatalf("malformed model catalog was accepted or leaked: %d", w.Code)
+	}
 	if w := call(http.MethodGet, "v1/magpie/quotas?kept=1", ""); w.Code != 200 || w.Body.Len() == 0 {
 		t.Fatalf("quotas: %d %s", w.Code, w.Body.String())
 	}
@@ -402,14 +409,24 @@ func mobileRunPage(t *testing.T, root, checks string) (http.Handler, string) {
 	page := listed(t, h)
 	base := strings.TrimSuffix(page.URL, "index.html") + page.Service
 	mobilePageResponse(t, h, page.URL, "", 200)
-	mobilePageResponse(t, h, base+"?lang=zh&provider=fixture", "", 200)
+	first := mobilePageResponse(t, h, base+"?lang=zh&provider=fixture", "", 200)
+	if plugin.IOSFingerprintVerified(root) {
+		html := first.Body.String()
+		if strings.Count(html, "<script") != 1 || !strings.Contains(html, `src="./_runtime.js"`) || !strings.Contains(html, `role="status"`) || strings.Contains(html, `id="root"`) {
+			t.Fatal("Fingerprint UI must mount only after the service has loaded history and issued the page token")
+		}
+	}
 	runtime := mobilePageResponse(t, h, base+"_runtime.js", "null", 200).Body.String()
 	server := httptest.NewServer(h)
 	defer server.Close()
 	setup := `const assert = require('node:assert/strict')
 const crypto = require('node:crypto').webcrypto
 const location = new URL(process.argv[2])
-const document = {createElement:()=>({}), documentElement:{append:el=>assert.fail(el.textContent)}}
+const document = {
+  writes:[],createElement:()=>({}),documentElement:{append:el=>assert.fail(el.textContent)},
+  open(){assert.equal(this.writes.length,0)},addEventListener(){},
+  write(html){this.writes.push(html)},close(){}
+}
 const window = {setInterval:(...args)=>setInterval(...args).unref(),fetch:(url,init)=>{
   assert.equal(new URL(url).origin,location.origin)
   assert.equal(init.credentials,'omit')
@@ -463,8 +480,12 @@ assert.match(html,/window\.__FINGERPRINT__=/)
 const bootstrap=JSON.parse(html.match(/window\.__FINGERPRINT__=(.+?)<\/script>/)[1])
 assert.equal(bootstrap.initialProvider,'fixture')
 assert.equal(bootstrap.lang,'zh')
+assert.equal(document.writes.length,1)
+assert.match(document.writes[0],/<div id="root">/)
+assert.equal(document.writes[0].match(/<script type="module"/g)?.length,1)
+assert.doesNotMatch(document.writes[0],/window\.__FINGERPRINT__=|_runtime\.js/)
 assert.equal((await window.fetch('api/bootstrap',{headers:{Authorization:'Bearer invalid'}})).status,401)
-const fetchCatalog=async()=> (await window.fetch(new URL('api/bootstrap',location),{headers:{authorization:'Bearer '+bootstrap.token}})).json()
+const fetchCatalog=async()=> (await window.fetch(new URL('api/bootstrap',location),{headers:{authorization:'Bearer '+window.__FINGERPRINT__.token}})).json()
 const result=await fetchCatalog()
 assert.equal(result.gateway.reachable,true,result.gateway.error)
 assert.equal(result.models[0]?.id,'fixture/text')
