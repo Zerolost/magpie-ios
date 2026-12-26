@@ -394,12 +394,22 @@ final class NativeSmokeTests: XCTestCase {
     let id: UUID = try loadedDocument("插件", in: app)
     let field: XCUIElement = web.textFields.matching(NSPredicate(format: "placeholderValue CONTAINS[c] 'npm' OR label == 'Plugin' OR label == '插件' OR identifier == 'magpie-plugins-manual'")).firstMatch
     let height: CGFloat = web.frame.height
-    for _ in 0..<18 {
-      if field.exists && field.isHittable { break }
-      web.swipeUp()
+    let tabs: XCUIElement = app.tabBars.firstMatch
+    func fieldVisible() -> Bool {
+      guard field.exists, field.isHittable, tabs.exists else { return false }
+      let viewport: CGRect = web.frame.intersection(app.frame)
+      let bounds: CGRect = field.frame
+      return !bounds.isEmpty && viewport.contains(bounds) && bounds.maxY <= tabs.frame.minY
     }
-    guard field.wait(for: \.isHittable, toEqual: true, timeout: 8) else { capture(app, "Magpie-Manual-Missing"); XCTFail("没找到安装输入框"); return }
-    field.tap()
+    func revealField() -> Bool {
+      for _ in 0..<18 {
+        if fieldVisible() { break }
+        web.swipeUp()
+      }
+      return field.wait(for: \.isHittable, toEqual: true, timeout: 8) && fieldVisible()
+    }
+    guard revealField() else { capture(app, "Magpie-Manual-Missing"); XCTFail("安装输入框未完整显示在底栏上方"); return }
+    field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     let keyboard: XCUIElement = app.keyboards.firstMatch
     XCTAssertTrue(keyboard.waitForExistence(timeout: 8))
     capture(app,"Magpie-Manual-Keyboard")
@@ -413,11 +423,7 @@ final class NativeSmokeTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(web.frame.height, height - 4)
     XCTAssertTrue(discover.wait(for: \.isHittable, toEqual: true, timeout: 8))
     XCTAssertLessThan(discover.frame.minY-web.frame.minY, 120)
-    for _ in 0..<18 {
-      if field.exists && field.isHittable { break }
-      web.swipeUp()
-    }
-    XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    XCTAssertTrue(revealField())
     XCTAssertGreaterThan(field.frame.midY, web.frame.minY + height * 0.52)
     capture(app,"Magpie-Manual-Restored")
   }
