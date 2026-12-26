@@ -1,0 +1,52 @@
+package gui
+
+import (
+  "bytes"
+  "io/fs"
+  "net/http"
+  "net/http/httptest"
+  "os"
+  "strings"
+  "testing"
+)
+
+func TestIOSWebShareHandlerPackedAssets(t *testing.T) {
+  var handler http.Handler = revalidated(http.FileServer(http.FS(staticFS())))
+  var fetch = func(name, span, etag string) *httptest.ResponseRecorder {
+    var request *http.Request = httptest.NewRequest(http.MethodGet, "/"+name, nil)
+    request.Header.Set("Range", span)
+    request.Header.Set("If-None-Match", etag)
+    var response *httptest.ResponseRecorder = httptest.NewRecorder()
+    handler.ServeHTTP(response, request)
+    return response
+  }
+  for _, name := range []string{"app.js", "plugins/redact/xq_light.webm", "i18n.js"} {
+    data, err := fs.ReadFile(staticFS(), name)
+    if err != nil || len(data) < 200 {
+      t.Fatalf("%s read failed: %v", name, err)
+    }
+    var part *httptest.ResponseRecorder = fetch(name, "bytes=100-199", "")
+    var tag string = part.Header().Get("ETag")
+    if part.Code != http.StatusPartialContent || tag == "" || !bytes.Equal(part.Body.Bytes(), data[100:200]) {
+      t.Fatalf("%s range returned %d, ETag %q", name, part.Code, tag)
+    }
+    var same *httptest.ResponseRecorder = fetch(name, "", tag)
+    if same.Code != http.StatusNotModified || same.Body.Len() != 0 {
+      t.Fatalf("%s revalidation returned %d", name, same.Code)
+    }
+  }
+  for _, name := range wordsFiles(t) {
+    raw, err := os.ReadFile("assets/"+name)
+    if err != nil {
+      t.Fatal(err)
+    }
+    for _, lang := range append([]string{"en"}, wordLangs...) {
+      var sum string = wordsHash(inOneLang(raw, lang))
+      var link string = `src="` + name + `?v=` + sum + `&l=` + lang + `"`
+      var page []byte = spokenPage([]byte(`src="` + name + `"`), lang)
+      if iosSizeWords[name+":"+lang] != sum || !strings.Contains(string(page), link) {
+        t.Fatalf("%s hash mismatch for %s", name, lang)
+      }
+    }
+  }
+}

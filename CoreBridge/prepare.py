@@ -230,6 +230,10 @@ def prepare(source: Path | None) -> None:
     status(t("Couldn't copy. Select it here and copy it yourself: {text}", {text: ''}).replace(/[:：] *$/, ''), 'err');
     return;
   }""")
+  from mobile_tail import apply as install_tail
+  from mobile_size import apply as pack_assets
+  pack_assets(DESTINATION)
+  install_tail(DESTINATION)
   include: Path = REPOSITORY / "build" / "core" / "include"
   include.mkdir(parents=True, exist_ok=True)
   shutil.copyfile(REPOSITORY / "CoreBridge" / "MagpieCore.h", include / "MagpieCore.h")

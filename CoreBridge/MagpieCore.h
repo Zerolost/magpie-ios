@@ -7,6 +7,7 @@ extern "C" {
 
 char *MagpieStart(char *rootPath);
 void MagpieStop(void);
+char *MagpieTailCommand(const char *root, const char *request);
 void MagpieSetDiagnosticsEnabled(int enabled);
 char *MagpieDrainDiagnostics(void);
 void MagpieClearDiagnostics(void);
