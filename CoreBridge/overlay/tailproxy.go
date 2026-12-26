@@ -174,7 +174,9 @@ func (p *tailProxy) serve(c *net.TCPConn) {
 	if up != nil {
 		defer up.Close()
 	}
-	if p.ctx.Err() != nil {return}
+	if p.ctx.Err() != nil {
+		return
+	}
 	if err != nil || up == nil || up.RemoteAddr() == nil {
 		tailProxyReply(c, 5)
 		return

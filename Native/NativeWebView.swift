@@ -721,6 +721,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
 
     func attach(_ webView: WKWebView) {
       self.webView = webView
+      firstFrame.checkCanvas = session?.pageIsRemote == false && session?.isPlugin == false
       firstFrame.attach(webView)
       firstFrame.setActive(session?.canPresent == true)
       firstFrame.stalled = { [weak self] in

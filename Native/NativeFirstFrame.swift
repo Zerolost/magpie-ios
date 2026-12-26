@@ -106,6 +106,27 @@ final class NativeFirstFrame {
     waitForPaint(next)
   }
 
+  var checkCanvas: Bool = false
+
+  static func hasCanvas(_ image: UIImage) -> Bool {
+    guard let source: CGImage = image.cgImage else { return false }
+    let edge: Int = 8
+    let bitmap: UInt32 = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    guard let context: CGContext = CGContext(data: nil, width: edge, height: edge, bitsPerComponent: 8,
+      bytesPerRow: edge * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmap),
+      let buffer: UnsafeMutableRawPointer = context.data else { return false }
+    context.interpolationQuality = .low
+    context.draw(source, in: CGRect(x: 0, y: 0, width: edge, height: edge))
+    let pixels: UnsafeMutablePointer<UInt8> = buffer.assumingMemoryBound(to: UInt8.self)
+    return withExtendedLifetime(context) {
+      var colored: Int = 0
+      for i: Int in stride(from: 0, to: edge * edge * 4, by: 4) {
+        if pixels[i + 3] > 0 && max(pixels[i], pixels[i + 1], pixels[i + 2]) >= 8 { colored += 1 }
+      }
+      return colored >= 4
+    }
+  }
+
   private func waitForPaint(_ next: Int) {
     guard generation == next, painting, visible, let view, view.window != nil else { return }
     view.magpieScript(Self.paintScript) { [weak self, weak view] result in
@@ -116,10 +137,15 @@ final class NativeFirstFrame {
       }
       let configuration: WKSnapshotConfiguration = WKSnapshotConfiguration()
       configuration.afterScreenUpdates = true
-      configuration.rect = CGRect(x: 0, y: 0, width: 2, height: 2)
+      if self.checkCanvas {
+        configuration.rect = view.bounds
+        configuration.snapshotWidth = 24
+      } else {
+        configuration.rect = CGRect(x: 0, y: 0, width: 2, height: 2)
+      }
       view.takeSnapshot(with: configuration) { [weak self] image, _ in
         guard let self, self.generation == next, self.painting else { return }
-        if image != nil { self.reveal(generation: next) }
+        if let image, !self.checkCanvas || Self.hasCanvas(image) { self.reveal(generation: next) }
         else { self.retry(next) }
       }
     }

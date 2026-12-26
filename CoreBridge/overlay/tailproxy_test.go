@@ -169,33 +169,44 @@ func TestTailProxyResolvedTargetAndDialCancellation(t *testing.T) {
 	defer target.Close()
 	p, err := startTailProxy(func(ctx context.Context, network, address string) (net.Conn, error) {
 		if address == "blocked:443" {
-			return tailProxyTestConn{target, &net.TCPAddr{IP: net.IPv4(127,0,0,1), Port: 443}}, nil
+			return tailProxyTestConn{target, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443}}, nil
 		}
 		close(started)
 		<-ctx.Done()
 		return nil, ctx.Err()
 	})
-	if err != nil {t.Fatal(err)}
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer p.Close()
 	request := func(name string) net.Conn {
 		t.Helper()
 		c, err := net.DialTimeout("tcp4", p.listener.Addr().String(), 2*time.Second)
-		if err != nil {t.Fatal(err)}
-		t.Cleanup(func(){c.Close()})
-		c.SetDeadline(time.Now().Add(3*time.Second))
-		tailProxyExchange(t,c,[]byte{5,1,2},[]byte{5,2})
-		tailProxyExchange(t,c,[]byte("\x01\x40"+p.info.Username+"\x40"+p.info.Password),[]byte{1,0})
-		if _,err = c.Write([]byte("\x05\x01\x00\x03\x07" + name + "\x01\xbb")); err != nil {t.Fatal(err)}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		c.SetDeadline(time.Now().Add(3 * time.Second))
+		tailProxyExchange(t, c, []byte{5, 1, 2}, []byte{5, 2})
+		tailProxyExchange(t, c, []byte("\x01\x40"+p.info.Username+"\x40"+p.info.Password), []byte{1, 0})
+		if _, err = c.Write([]byte("\x05\x01\x00\x03\x07" + name + "\x01\xbb")); err != nil {
+			t.Fatal(err)
+		}
 		return c
 	}
-	blocked:=request("blocked")
+	blocked := request("blocked")
 	var reply [2]byte
-	if _,err=io.ReadFull(blocked,reply[:]);err!=nil || reply != [2]byte{5,2}{ t.Fatal("resolved address was not denied",err) }
-	waiting:=request("waiting")
+	if _, err = io.ReadFull(blocked, reply[:]); err != nil || reply != [2]byte{5, 2} {
+		t.Fatal("resolved address was not denied", err)
+	}
+	waiting := request("waiting")
 	select {
 	case <-started:
-	case <-time.After(3*time.Second):t.Fatal("dial did not start")
+	case <-time.After(3 * time.Second):
+		t.Fatal("dial did not start")
 	}
 	p.Close()
-	if _, err := waiting.Read(reply[:]); err == nil || isTailTestTimeout(err) { t.Fatal("pending request survived shutdown") }
+	if _, err := waiting.Read(reply[:]); err == nil || isTailTestTimeout(err) {
+		t.Fatal("pending request survived shutdown")
+	}
 }

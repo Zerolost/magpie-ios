@@ -120,6 +120,22 @@ final class NativeAppearanceTests: XCTestCase {
   }
 
   @MainActor
+  func testFirstPaintRejectsBlackButPreservesBothThemeColors() {
+    func painted(_ color: UIColor) -> UIImage {
+      let size: CGSize = CGSize(width: 24, height: 48)
+      return UIGraphicsImageRenderer(size: size).image { context in
+        color.setFill()
+        context.fill(CGRect(origin: .zero, size: size))
+      }
+    }
+    XCTAssertFalse(NativeFirstFrame.hasCanvas(painted(.black)))
+    for style: UIUserInterfaceStyle in [.light, .dark] {
+      let traits: UITraitCollection = UITraitCollection(userInterfaceStyle: style)
+      XCTAssertTrue(NativeFirstFrame.hasCanvas(painted(NativePalette.uiBackground.resolvedColor(with: traits))))
+    }
+  }
+
+  @MainActor
   func testFirstFrameCoverSurvivesStaleRevealAndThenClears() async throws {
     let web: WKWebView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let frame: NativeFirstFrame = NativeFirstFrame()

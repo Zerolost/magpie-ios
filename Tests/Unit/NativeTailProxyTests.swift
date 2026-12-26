@@ -14,7 +14,6 @@ final class NativeTailProxyTests: XCTestCase {
     return #"{"state":"\#(state)","proxy":{"port":\#(port),"username":"\#(username)","password":"\#(password)"}}"#
   }
 
-  @available(iOS 17.0, *)
   func testExistingAndNewRemoteStoresFollowConnectionOnly() throws {
     NativeTailProxy.update(off)
     defer { NativeTailProxy.update(off) }
@@ -22,6 +21,12 @@ final class NativeTailProxyTests: XCTestCase {
     let first: UUID = UUID()
     let remote: WKWebsiteDataStore = stores.store(for: first)
     let local: WKWebsiteDataStore = stores.store(for: nil)
+    guard #available(iOS 17.0, *) else {
+      NativeTailProxy.update(status(54000))
+      XCTAssertTrue(stores.store(for: first) === remote)
+      XCTAssertTrue(stores.store(for: nil) === local)
+      return
+    }
     let original: [ObjectIdentifier] = local.proxyConfigurations.map { ObjectIdentifier($0._nw) }
     let unrelated: WKWebsiteDataStore = .nonPersistent()
     let config: WKWebViewConfiguration = WKWebViewConfiguration()
@@ -50,8 +55,8 @@ final class NativeTailProxyTests: XCTestCase {
     XCTAssertEqual(other.proxyConfigurations.count, 1)
   }
 
-  @available(iOS 17.0, *)
-  func testPersistentStoreKeepsOtherConfigurationsOnDisconnect() {
+  func testPersistentStoreKeepsOtherConfigurationsOnDisconnect() throws {
+    guard #available(iOS 17.0, *) else { throw XCTSkip("需要 iOS 17 的 WebKit 代理接口") }
     NativeTailProxy.update(off)
     let id: UUID = UUID()
     defer {
@@ -82,8 +87,8 @@ final class NativeTailProxyTests: XCTestCase {
     XCTAssertTrue(remote.proxyConfigurations.first?._nw === added._nw)
   }
 
-  @available(iOS 17.0, *)
-  func testInvalidEndpointAndInactiveNodeNeverInstall() {
+  func testInvalidEndpointAndInactiveNodeNeverInstall() throws {
+    guard #available(iOS 17.0, *) else { throw XCTSkip("需要 iOS 17 的 WebKit 代理接口") }
     NativeTailProxy.update(off)
     defer { NativeTailProxy.update(off) }
     let remote: WKWebsiteDataStore = NativePageDataStores().store(for: UUID())
