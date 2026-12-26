@@ -6,7 +6,7 @@
 
 | Job | 触发 | 验收内容 |
 | --- | --- | --- |
-| `modules` | 默认全量；手动可单独选 `modules` | 26 项 Node 22 / iOS module differential contracts（包含 4 项 issue #1 重试回归），要求每个指定顶层测试均通过 |
+| `modules` | 默认全量；手动可单独选 `modules` | 按 [模块清单](../ci/acceptance/modules.sh) 比较 Node 22 和 iOS 运行时行为 |
 | `full-tests` | 默认全量；手动可单独选 `full` | 调用仓库原有 `ci/full/test-plugins.sh` 全量包门，涵盖 plugin/runtime、gateway、provider、GUI、library、web share 和 netproxy 等明确列出的测试 |
 | `performance` | 默认全量；手动可单独选 `performance` | library 算法样本、isolated production-shaped catalog T2 gate，以及 byte-search workload 证据 |
 | `native-static` | push/PR 默认运行；手动选择 `all` / `full` 或勾选模拟器时运行 | 对 `Native`、`MagpieApp`、`MagpieShare` 和 `Tests` 的 Swift 文件运行 `swiftc -parse`；解析并检查 XcodeGen 项目目标、嵌入关系、source paths 和 property lists |
@@ -14,24 +14,20 @@
 
 Linux Go jobs 各自使用完整 Git 历史、Node.js `22.23.4`、`UPSTREAM_SHA` 锁定的 Go 工具链，以及 `CoreBridge/prepare.py` 生成的 `build/core/source`。`full-tests` 是原有完整入口，而非只运行模块用例；这些 package gate 不依赖 Native simulator job。
 
-旧 queueMicrotask 版本的 `process.nextTick` 严格 Node22顺序差分曾真实失败。随后新增 MoeJS priority queue patch 和 host hook，但该 patch 尚未由 Go/mobileVM/Worker 重新验证；因此当前模块门禁结果是 **not run/unknown**，不是旧红灯可直接外推，也不是已修复通过。Actions 会保留并运行完整严格断言，报告真实结果。
-`ios-full.yml` 出包 workflow 还会在 archive/package 前执行同一 production T2 gate。push 使用 `github.event.before`；手动运行时必须提供 `catalog_baseline`（默认 `HEAD^`），不会拿候选自身作 baseline。只有 plugin、production performance、size、simulator 全部成功才会调用 `ci/full/package.sh unsigned`；该 workflow 只上传 unsigned IPA、SHA256 和 manifest，不签名、不创建 Release。
+## 构建完整 IPA
 
+[完整构建](../.github/workflows/ios-full.yml) 在插件、性能、体积和模拟器检查全部通过后运行 `ci/full/package.sh unsigned`。下载与运行编号和尝试次数对应的 `magpie-full-unsigned-<run_id>-<run_attempt>`，按 [签名指南](../ci/full/SIGNING.md) 安装。该流程不签名，也不创建 Release。
 
-production-shaped catalog runner 使用 `else/shared-backend-perf/prepare-catalog-sources.py` 和 `check-catalog-production.py`，不再调用 legacy `ci/full/bench-catalog.py`：
+## 性能对照
+
+[性能脚本](../ci/acceptance/performance.sh) 自动选取对照版本：
 
 - push 使用 `github.event.before`；新分支 push 的全零 before 值回退到 `HEAD^`。
 - Pull Request 使用 PR base commit SHA。
 - 手动 dispatch 使用 `catalog_baseline` 输入，默认 `HEAD^`；可填本地可解析的 commit、tag 或 ref。
-- 基线与候选分别从其 `CoreBridge` / `UPSTREAM_SHA` 版本生成隔离 source tree；两个树使用相同 pinned upstream、Go executable 和测量参数。baseline 与 candidate 不写入主 `build/core/source`。
+- 如果所选基线不兼容旧版调用方式，脚本会检查备用基线。请在产物中对照 `catalog-baseline-requested.txt` 和 `catalog-baseline-source.txt`，以后者为准。
 
-Catalog gate 运行 T2 production-typical resolver 的 list/single × warm/cold 四种调用形状，每侧每 case 200 个 AB/BA 样本。runner 会检查返回值等价、混合边界、candidate cancellation、延迟目标、p95 与分配回归；验证器还确认 baseline/candidate revision、来源 hash 和每组原始样本完整。输出是 resolver-only host evidence，不代表真实设备/App E2E，也不覆盖其他未列出的直接 catalog caller。
-
-## 其他性能证据
-
-- `ci/full/bench-mobile.py`：以 `UPSTREAM_SHA` 为基线的 library 算法差分，8 个 workload、每项 12 轮原始样本与 parity。
-- `ci/full/bench-buffer.mjs`：`repeated-prefix`、`binary` 两种 byte-search workload，固定旧实现 SHA `094453baa896007a377244a54767fe91ba7e768a` 与当前候选各 21 个样本。该基准的固定参考实现与 catalog 的事件基线用途不同。
-- 验证器不将 GitHub runner 的绝对 wall-clock 或 buffer 单次 speedup 当作硬门槛；catalog 的指定 production gate 由隔离 runner 按 workload 阈值判定。
+性能结果只反映测试机上的目录解析耗时和内存分配，不能用来推断真机帧率。
 
 ## 产物
 

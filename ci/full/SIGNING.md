@@ -50,8 +50,10 @@ or replace the existing workflows, `project.yml`, or repository README.
 4. Development and Ad Hoc profiles normally require your device to be registered.
    An Enterprise profile must legitimately authorize your organization's use.
    App Store profiles are not intended for directly sideloading an IPA.
-5. The current Full project has only the main app, so no share-extension profile
-   or App Group is required. Any future extension requires its own matching profile.
+5. Sign `MagpieShare.appex` with a profile for `<bundle_id>.share` before signing
+   the containing app. Both profiles must authorize the same App Group for file
+   sharing. If you need a different group, update the [App Group settings](../../README.md#本地构建)
+   and rebuild before signing.
 6. Install the locally signed IPA using a supported installer. Developer Mode and
    device trust may be required depending on signing type and installation method.
 
