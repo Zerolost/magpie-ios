@@ -294,9 +294,19 @@ func mobileProviderPayload(e Entry, params map[string]any, provider, account str
 		"authAccount": "",
 	}
 	for key, value := range params {
+		switch key {
+		case "auth", "authAccount", "spec", "provider", "config":
+			continue
+		}
 		payload[key] = value
 	}
+	delete(payload, "againAuth")
 	if provider != "" {
+		if again := mobileString(payload["again"]); again != "" && again != NewAccount && ProviderOf(again) == provider {
+			if _, auth := mobileProviderAuth(provider, again); auth != nil {
+				payload["againAuth"] = auth
+			}
+		}
 		if key, auth := mobileProviderAuth(provider, account); key != "" {
 			payload["authAccount"] = key
 			payload["auth"] = auth
@@ -507,27 +517,38 @@ func mobileCall(ctx context.Context, method string, params, out any) error {
 	if method == "callback" {
 		return mobileProviderCallback(ctx, input, out)
 	}
+	if method == "cancelAuthorization" {
+		return mobileProviderCancel(ctx, mobileString(input["session"]))
+	}
 	provider, _ := input["provider"].(string)
 	if provider == "" {
 		return fmt.Errorf("iOS bundled provider method %q requires a provider id", method)
+	}
+	if account, ok := input["account"]; ok {
+		if _, valid := account.(string); !valid {
+			return errors.New("插件账户参数无效")
+		}
+	}
+	switch method {
+	case "import", "take", "signOut":
+		return mobileProviderRecords(ctx, provider, method, input, out)
+	case "cliInstalled", "installCli":
+		return errors.New("iOS 不支持检测或安装外部命令行程序")
 	}
 	h, e, err := mobileProviderFor(ctx, provider)
 	if err != nil {
 		return err
 	}
+	switch method {
+	case "checkin", "usage", "calls", "action", "keepSignedIn", "check", "load", "reload":
+		return h.accountCall(ctx, e, provider, method, input, out)
+	case "importFiles":
+		return h.importFiles(ctx, e, provider, input, out)
+	}
 	payload := mobileProviderPayload(e, input, provider, mobileString(input["account"]))
 	switch method {
 	case "apiKey":
 		return mobileProviderAPIKey(ctx, h, e, payload, out)
-	case "load":
-		if mobileString(payload["account"]) != "" && mobileString(payload["authAccount"]) == "" {
-			return errors.New("所选插件账户已不可用，请重新选择")
-		}
-		var options Options
-		if err := h.call(ctx, "providerLoad", payload, &options); err != nil {
-			return err
-		}
-		return mobileDecodeOutput(options, out)
 	case "prompt":
 		var result struct {
 			Prompt *Prompt `json:"prompt"`
@@ -796,6 +817,8 @@ func mobileProviderAccounts(p *Provider) {
 			id = account.Email
 		}
 		row := Account{Key: key, Type: account.Type, AccountID: id}
+		meta, _ := auth["metadata"].(map[string]any)
+		row.Plan = strings.TrimSpace(firstNonEmpty(mobileString(meta["plan"]), mobileString(auth["plan"])))
 		if account.Type == "api" && len(account.Key) >= 12 {
 			row.Hint = account.Key[len(account.Key)-4:]
 		}
@@ -809,6 +832,10 @@ func mobileProviderAccounts(p *Provider) {
 }
 
 func mobileStoreAuth(ctx context.Context, provider, account string, auth map[string]any, renewal bool) error {
+	return mobileStoreCurrentAuth(ctx, provider, account, auth, renewal, nil)
+}
+
+func mobileStoreCurrentAuth(ctx context.Context, provider, account string, auth map[string]any, renewal bool, expected map[string]any) error {
 	if provider == "" || account == "" || ProviderOf(account) != provider {
 		return errors.New("插件认证账户不匹配")
 	}
@@ -838,6 +865,17 @@ func mobileStoreAuth(ctx context.Context, provider, account string, auth map[str
 		previous, exists := all[account]
 		if !exists {
 			return errors.New("所选插件账户已退出，请重新登录")
+		}
+		if expected != nil {
+			var current map[string]any
+			if json.Unmarshal(previous, &current) != nil {
+				return errMobile
+			}
+			for _, field := range []string{"type", "access", "refresh", "key"} {
+				if mobileString(current[field]) != mobileString(expected[field]) {
+					return errors.New("所选插件账户认证已更新，请重试")
+				}
+			}
 		}
 		var compact bytes.Buffer
 		if json.Compact(&compact, previous) == nil && bytes.Equal(compact.Bytes(), b) {
@@ -1220,7 +1258,14 @@ func mobileProviderFetchRequest(ctx context.Context, target string, request mobi
 		}
 		client = mobileH2Client()
 	}
+	reach, _ := ctx.Value(mobileProviderReachKey{}).(*mobileProviderReach)
+	if reach != nil {
+		reach.tried = true
+	}
 	response, err := a.sendWithRedirectPolicy(req, request.ManualRedirect, client)
+	if reach != nil && err == nil {
+		reach.reached = true
+	}
 	if err != nil {
 		a.fail(err)
 		return map[string]any{"error": err.Error(), "timeout": errors.Is(err, context.DeadlineExceeded)}, nil

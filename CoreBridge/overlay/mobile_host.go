@@ -145,6 +145,7 @@ type mobileVM struct {
 	bundleRoot      string
 	providerIDs     map[string]struct{}
 	authScope       map[string]string
+	authBefore      map[string]map[string]any
 	failure         string
 	fetchPoint      string
 	outcome         string
@@ -538,6 +539,18 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 			vm.failure = vm.failure[:2048]
 		}
 		return moejs.Undefined(), nil
+	case "providerSignIn":
+		provider, account, said := stringAt(1), stringAt(2), stringAt(3)
+		if _, ok := vm.providerIDs[provider]; !ok || account == "" || vm.authScope[provider] != account || (said != "expired" && said != "kept" && said != "renewed") {
+			return moejs.Undefined(), errMobile
+		}
+		onSignInMu.Lock()
+		notify := onSignIn
+		onSignInMu.Unlock()
+		if notify != nil {
+			tell(func() { notify(provider, account, said) })
+		}
+		return moejs.Undefined(), nil
 	case "authSet":
 		if vm.validationOnly {
 			return moejs.Undefined(), errMobile
@@ -551,10 +564,11 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 			vm.fetchPoint = "auth"
 			return moejs.Undefined(), errors.New("插件只能更新当前服务商已选账户的认证")
 		}
-		if err := mobileStoreAuth(vm.ctx, provider, account, auth, true); err != nil {
+		if err := mobileStoreCurrentAuth(vm.ctx, provider, account, auth, true, vm.authBefore[provider]); err != nil {
 			vm.fetchPoint = "auth"
 			return moejs.Undefined(), err
 		}
+		vm.authBefore[provider] = auth
 		return moejs.Bool(true), nil
 	case "fetch":
 		if vm.validationOnly {
@@ -664,7 +678,7 @@ func (vm *mobileVM) call(ctx context.Context, op string, input, output any) (cal
 				attempt.FailurePoint = vm.fetchPoint
 			}
 		}
-		vm.authScope, vm.failure, vm.fetchPoint = nil, "", ""
+		vm.authScope, vm.authBefore, vm.failure, vm.fetchPoint = nil, nil, "", ""
 	}()
 	data, err := json.Marshal(input)
 	if err != nil || len(data) > 8<<20 {

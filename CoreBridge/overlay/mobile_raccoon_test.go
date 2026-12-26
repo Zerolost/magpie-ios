@@ -103,4 +103,58 @@ func TestIOSNPMRaccoonChatTransport(t *testing.T) {
 	if chats != 2 {
 		t.Fatalf("got %d chat requests", chats)
 	}
+	t.Run("Checkin", func(t *testing.T) {
+		entry, err := AddExact(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = Remove(ctx, entry.Spec) }()
+		const key = "raccoon#2"
+		if err := mobileStoreAuth(ctx, "raccoon", key, map[string]any{"type": "oauth", "access": "offline-checkin", "expires": time.Now().Add(time.Hour).UnixMilli()}, false); err != nil {
+			t.Fatal(err)
+		}
+		var providers []Provider
+		if err := Call(ctx, "providers", map[string]any{"off": []string{"raccoon"}}, &providers); err != nil || len(providers) != 1 || !providers[0].Checkin || !providers[0].Usage || !providers[0].Actions {
+			t.Fatalf("missing bundled capabilities: %v", err)
+		}
+		var bills, settingsReads, onboarding, unexpected int
+		mobileProviderClient = &http.Client{Transport: mobileTraceRoundTrip(func(req *http.Request) (*http.Response, error) {
+			var answer string
+			status := 200
+			switch {
+			case strings.HasSuffix(req.URL.Path, "/model_catalog"):
+				answer = `{"data":{"categories":[{"models":[{"name":"` + model + `"}]}]}}`
+			case req.Header.Get("Authorization") != "Bearer offline-checkin":
+				unexpected++
+				return nil, fmt.Errorf("wrong account")
+			case req.URL.Path == "/api/web/points/v2/bills" && req.Method == "GET" && req.URL.Query().Get("type") == "income":
+				bills++
+				answer = `{"data":{"items":[]}}`
+			case req.URL.Path == "/api/web/office/v3/setting_info" && req.Method == "GET":
+				settingsReads++
+				answer = `{"data":{"daily_point_claim":{"enabled":true,"status":"claimable"}}}`
+				if settingsReads == 2 {
+					answer = `{"data":{"daily_point_claim":{"enabled":true,"status":"claimed"}}}`
+				} else if settingsReads == 3 {
+					status, answer = 403, `{"code":403}`
+				}
+			case req.URL.Path == "/api/web/desktop/v1/login/points/grant" && req.Method == "POST":
+				onboarding++
+				answer = `{"data":{"granted":true,"popup":{"points":37}}}`
+			default:
+				unexpected++
+				return nil, fmt.Errorf("unexpected outbound operation")
+			}
+			return &http.Response{StatusCode: status, Status: http.StatusText(status), Body: io.NopCloser(strings.NewReader(answer)), Header: http.Header{"Content-Type": {"application/json"}}, Request: req}, nil
+		})}
+		for i, want := range []string{"captcha", "done", "failed"} {
+			got, err := AccountCheckin(ctx, "raccoon", key)
+			if err != nil || got.Outcome != want || got.Message == "" || i == 0 && (got.Credit != 37 || !strings.Contains(got.Message, "领取")) || i > 0 && got.Credit != 0 {
+				t.Fatalf("checkin #%d: outcome=%q credit=%v error=%v", i, got.Outcome, got.Credit, err)
+			}
+		}
+		if unexpected != 0 || bills != 5 || settingsReads != 3 || onboarding != 1 || Auths("raccoon")[key]["onboardingSettled"] != true {
+			t.Fatalf("unexpected=%d bills=%d settings=%d grants=%d", unexpected, bills, settingsReads, onboarding)
+		}
+	})
 }

@@ -5206,12 +5206,24 @@ const providerClient = () => ({
   tui: {showToast: async () => ({data:true})},
   app: {log: async () => ({data:true})}
 })
+const providerOptionRows = auth => {
+  const rows = []
+  for (const opt of Array.isArray(auth?.options) ? auth.options : []) {
+    if (rows.length === 16) break
+    const key = providerText(opt?.key), label = providerShown(opt?.label,60)
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(key) || !label || rows.some(row => row.key === key)) continue
+    rows.push({key,label,description:providerShown(opt.description,300),default:opt.default === true,confirm:providerShown(opt.confirm,300),
+      labels:providerWords(opt.labels,60),descriptions:providerWords(opt.descriptions,300),confirms:providerWords(opt.confirms,300),
+      filtersModels:opt.filtersModels === true,placement:opt.placement === 'top' ? 'top' : undefined})
+  }
+  return rows
+}
 const providerOptionValues = id => {
   const values = {}
-  for (const option of providerAuth(id)?.hooks.auth.options || []) {
-    if (!option || !/^[a-z0-9_-]{1,40}$/.test(option.key)) continue
-    const value = providerChoices?.[id]?.[option.key]
-    values[option.key] = typeof value === 'boolean' ? value : option.default === true
+  for (const option of providerOptionRows(providerAuth(id)?.hooks.auth)) {
+    const typed = providerScope?.provider === id ? providerScope.typed?.[option.key] : undefined
+    const value = typeof typed === 'boolean' ? typed : providerChoices?.[id]?.[option.key]
+    values[option.key] = typeof value === 'boolean' ? value : option.default
   }
   return values
 }
@@ -5223,7 +5235,7 @@ const providerInput = () => ({
   experimental_workspace:{register() {}},
   serverUrl:new URL('http://127.0.0.1:4096'),
   $:async () => { throw new Error('iOS bundled provider shell is unsupported') },
-  magpie:{account:providerAccount,option:(id,key) => providerOptionValues(id)[key] ?? providerOptions[key],options:id => id ? providerOptionValues(id) : {...providerOptions}}
+  magpie:{account:providerAccount,option:(id,key) => providerOptionValues(id)[key] ?? providerOptions[key],options:id => id ? providerOptionValues(id) : {...providerOptions},checkinActionRequired:true,cardActions:true}
 })
 const providerAuth = id => providerHooks.find(row => row.hooks?.auth?.provider === id)
 const providerHook = id => providerHooks.find(row => row.hooks?.provider?.id === id)
@@ -5287,33 +5299,39 @@ async function providerList(payload = {}) {
     const account = payload.providerAccounts?.[id] || ''
     const cfg = provider.cfg
     let models = cfg.models || provider.hook.models || {}
-    const stopped = Array.isArray(payload.off) && payload.off.includes(id)
+    const local = Array.isArray(payload.local) && payload.local.includes(id)
+    const stopped = (Array.isArray(payload.off) && payload.off.includes(id)) || (local && (!account || provider.hook.localModels !== true))
     const other = Array.isArray(payload.only) && !payload.only.includes(providerSpec) && !payload.with?.includes(id) && !payload.ask?.includes(id)
-    let fellBack = false
+    let fellBack = stopped || other
     if (typeof models === 'function') models = {}
     if (!stopped && !other && typeof provider.hook.models === 'function') {
+      const refresh = Array.isArray(payload.refresh) && payload.refresh.includes(id)
       const proxy = payload.proxies?.[id]?.[account] ?? payload.proxies?.[id]?.[''] ?? payload.proxy ?? ''
       mobileFetchProxy = String(proxy || '')
-      providerScope = {provider:id,authAccount:account,auth}
+      providerScope = {provider:id,authAccount:account,auth,typed:refresh ? payload.typed?.[id] : undefined}
       try {
-        const got = await provider.hook.models(providerLoaderInfo(provider), {auth:providerCurrentAuth(id), signal, options:cfg.options || {}, ...(Array.isArray(payload.refresh) && payload.refresh.includes(id) ? {refresh:true} : {})})
-        if (got && typeof got === 'object') models = got
-        fellBack = got?.[Symbol.for('magpie.fellBack')] === true
-      } catch {
-        signal.throwIfAborted()
-        fellBack = true
+        if (!local) await providerFresh(provider)
+        const result = await providerDetails(provider,false,local ? {local:true} : refresh ? {refresh:true} : {})
+        models = result.info.models
+        fellBack = result.fellBack
       } finally {
         providerScope = payload
         mobileFetchProxy = ''
       }
     }
+    const a = provider.auth, renews = typeof a.refresh === 'function' && a.keepAlive !== false
+    const limit = value => Number.isInteger(value) && value > 0 ? Math.min(value,1000) : 0
     rows.push({
-      fellBack, quiet:stopped || other, listError:fellBack ? '插件未能获取服务商模型列表' : '',
-      id, spec:provider.spec, name:provider.name, npm:provider.npm, api:provider.api, website:provider.website,
-      methods:methodRows, single:provider.single, usage:typeof provider.auth.usage === 'function',
-      checkin:typeof provider.auth.checkin === 'function', calls:typeof provider.auth.calls === 'function',
-      actions:typeof provider.auth.action === 'function', renews:typeof provider.auth.refresh === 'function' && provider.auth.keepAlive !== false,
-      rotating:provider.auth.rotating === true, models:providerModels(models, provider)
+      fellBack, quiet:stopped || other, listError:fellBack && !stopped && !other ? '插件未能获取服务商模型列表' : '',
+      id, spec:provider.spec, name:provider.name, npm:provider.npm, api:provider.api, website:providerWebURL(provider.website),
+      keysUrl:providerWebURL(a.keysUrl,true) || providerWebURL(cfg.keysUrl,true),
+      methods:methodRows, single:provider.single, usage:typeof a.usage === 'function', usageCmdOnly:a.usageCmdOnly === true,
+      checkin:typeof a.checkin === 'function', calls:typeof a.calls === 'function',actions:typeof a.action === 'function' && typeof a.usage === 'function',
+      renews,renewLead:renews ? providerInteger(providerLead(a)) : 0,rotating:a.rotating === true,options:providerOptionRows(a),
+      importable:typeof a.import === 'function',importFrom:providerShown(a.importFrom,300),importFroms:providerWords(a.importFroms,300),
+      maxConcurrency:limit(a.maxConcurrency),maxAccounts:limit(a.maxAccounts),decide:cfg.decide === true,searches:cfg.searches === true,
+      deferredTools:cfg.deferredTools === true,passthrough:cfg.passthrough === true,compaction:cfg.compaction === true,seals:cfg.seals === true,
+      models:providerModels(models, provider)
     })
   }
   return rows
@@ -5333,6 +5351,7 @@ async function providerLoad(payload = {}) {
   const provider = providerMetadata(payload.provider)
   if (!provider.auth.provider) throw new Error('provider auth hook is unavailable')
   providerLoadCache = null
+  await providerFresh(provider)
   const result = await providerLoader(provider)
   if (payload.fetchPair && typeof result.fetch === 'function') providerLoadCache = {provider:provider.id, account:String(payload.authAccount || payload.account || ''), result}
   const apiKey = result.apiKey || (payload.auth?.type === 'api' ? payload.auth.key : '') || ''
@@ -5366,6 +5385,186 @@ async function providerFetch(payload = {}) {
     mobileIO('failure','invalid loader response','loader_response')
     throw error
   }
+}
+const providerText = value => typeof value === 'string' ? value : ''
+const providerShown = (value, limit) => providerText(value).trim().slice(0,limit)
+const providerNumber = value => Number.isFinite(value) ? Math.max(0,value) : 0
+const providerInteger = value => Math.min(Number.MAX_SAFE_INTEGER, Math.round(providerNumber(value)))
+const providerDate = (value, seconds = false) => {
+  const time = typeof value === 'number' ? value * (seconds && value < 1e11 ? 1000 : 1) : Date.parse(providerText(value))
+  return Number.isFinite(time) && Math.abs(time) <= 8640000000000000 && (seconds || time > 0) ? new Date(time).toISOString() : ''
+}
+const providerWords = (map, limit) => {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return undefined
+  const items = Object.entries(map).map(([lang,text]) => [lang.trim(),providerShown(text,limit)]).filter(([lang,text]) => lang && lang.length <= 16 && text)
+  return items.length ? Object.fromEntries(items.slice(0,16)) : undefined
+}
+const providerWebURL = (value, keys = false) => {
+  const raw = providerText(value).trim()
+  if (!raw || raw.length > 2048 || !/^https?:\/\//i.test(raw) || /[\\\s]/.test(raw) || raw.split('/')[2].includes('@')) return ''
+  try {
+    const url = new URL(raw)
+    return url.hostname && (url.protocol === 'https:' || keys && url.protocol === 'http:') ? url.href : ''
+  } catch { return '' }
+}
+const providerSignInState = value => ['expired','kept','renewed'].includes(value) ? value : ''
+const providerTellSignIn = value => {
+  if (providerSignInState(value) && providerScope?.authAccount) mobileIO('providerSignIn',providerScope.provider,providerScope.authAccount,value)
+}
+const providerLead = auth => Number.isFinite(auth.refreshLead) && auth.refreshLead >= 0 ? Math.min(auth.refreshLead,86400000) : 300000
+const providerRenewals = new Map()
+const providerCards = new Map()
+const providerIdentity = auth => JSON.stringify([auth?.type,auth?.key,auth?.access,auth?.refresh])
+const providerFresh = async (provider, background = false) => {
+  const auth = provider.auth, stored = providerCurrentAuth(provider.id), key = providerScope.authAccount
+  const expires = Number(stored?.expires)
+  const result = {due:false,renewed:false,waiting:false,gone:false,error:''}
+  if (!key || stored?.type !== 'oauth' || typeof auth.refresh !== 'function' || background && auth.keepAlive === false || !Number.isFinite(expires) || expires <= 0 || Date.now() < expires - providerLead(auth)) return result
+  result.due = true
+  const identity = providerIdentity(stored)
+  const last = providerRenewals.get(key)
+  const previous = last?.identity === identity ? last : undefined
+  if (previous && !previous.pending && (previous.gone || Date.now() < previous.retry)) return {...result,waiting:true,gone:previous.gone,error:previous.error}
+  let pending = previous?.pending
+  try {
+    const fields = pending || await auth.refresh(structuredClone(stored),provider.id)
+    signal.throwIfAborted()
+    if (!fields || typeof fields !== 'object' || Array.isArray(fields)) throw new Error('invalid response')
+    const next = {...stored,...fields,type:stored.type}
+    if (providerIdentity(next) === identity && next.expires === stored.expires) throw new Error('invalid response')
+    pending = fields
+    await providerClient().auth.set({path:{id:provider.id},body:next})
+    providerRenewals.delete(key)
+    result.renewed = true
+    providerLoadCache = null
+  } catch (error) {
+    signal.throwIfAborted()
+    const count = (previous?.count || 0) + 1
+    result.gone = error?.signIn === 'expired'
+    result.error = result.gone ? '服务商拒绝续期，请重新登录' : '服务商续期未完成'
+    providerRenewals.set(key,{identity,count,pending,retry:Date.now()+Math.min(30000 * 2 ** Math.min(count-1,20),1800000),gone:result.gone,error:result.error})
+    if (result.gone) providerTellSignIn('expired')
+  }
+  return result
+}
+async function providerDetails(provider, strict = false, hints = {}) {
+  const info = providerLoaderInfo(provider)
+  let refused = '', fellBack = false
+  if (typeof provider.hook.models === 'function') {
+    try {
+      const models = await provider.hook.models(structuredClone(info), {auth:providerCurrentAuth(provider.id), signal, ...hints})
+      if (models && typeof models === 'object') info.models = models
+      fellBack = models?.[Symbol.for('magpie.fellBack')] === true || hints.local && !Object.keys(models || {}).length || false
+    } catch (error) {
+      signal.throwIfAborted()
+      providerTellSignIn(error?.signIn)
+      if (error?.signIn === 'expired') refused = '服务商拒绝登录，请重新登录'
+      if (strict && !refused) throw error
+      fellBack = true
+    }
+  }
+  return {info:structuredClone(info),refused,fellBack}
+}
+async function providerCheckin(provider, getAuth, info) {
+  let r
+  try {
+    r = await provider.auth.checkin(getAuth,info) ?? {}
+  } catch (error) {
+    providerTellSignIn(error?.signIn)
+    throw error
+  }
+  providerTellSignIn(r.signIn)
+  const until = providerDate(r.until)
+  const message = providerText(r.message).slice(0,300)
+  if (!['claimed','done','ineligible','inactive','captcha','action_required','failed'].includes(r.outcome)) {
+    const said = r.outcome == null ? 'no outcome' : typeof r.outcome === 'string' ? JSON.stringify(r.outcome.slice(0,80)) : 'an invalid outcome'
+    return {outcome:'failed',credit:0,streak:0,message:`the plugin answered ${said}${message ? ': '+message : ''}`.slice(0,300),until}
+  }
+  return {outcome:r.outcome,credit:providerNumber(r.credit),streak:providerInteger(r.streak),message,until}
+}
+function providerActions(provider, items) {
+  const actions = []
+  if (typeof provider.auth.action === 'function' && Array.isArray(items)) {
+    for (const item of items) {
+      const id = providerText(item?.id), label = providerShown(item?.label,40)
+      if (!/^[a-z0-9_-]{1,40}$/.test(id) || !label || actions.some(row => row.id === id)) continue
+      actions.push({id,label,confirm:providerShown(item.confirm,300),labels:providerWords(item.labels,40),confirms:providerWords(item.confirms,300)})
+      if (actions.length === 4) break
+    }
+  }
+  providerCards.set(providerScope.authAccount,{identity:providerIdentity(providerScope.auth),ids:actions.map(row => row.id)})
+  return actions
+}
+async function providerUsage(provider,getAuth,info,payload) {
+  const opts = {signal}
+  for (const key of ['asked','timed','usageCmdOnly','printOnly']) if (payload[key] === true) opts[key] = true
+  const u = await provider.auth.usage(getAuth,info,opts) ?? {}
+  const when = value => providerDate(value,true)
+  const ids = list => Array.isArray(list) ? list.filter(item => typeof item === 'string') : []
+  const text = providerText, num = providerNumber
+  const r = u.resets
+  return {
+    notRead:u.notRead === true,kind:['subscription','plan','balance'].includes(u.kind) ? u.kind : '',
+    plan:text(u.plan),until:when(u.until),renew:['auto','off'].includes(u.renew) ? u.renew : '',balance:text(u.balance),error:text(u.error),user:text(u.user),signIn:providerSignInState(u.signIn),
+    resets:r && typeof r === 'object' ? {
+      count:providerInteger(r.count),until:when(r.until),byWindow:!!r.byWindow,fiveHour:providerInteger(r.fiveHour),weekly:providerInteger(r.weekly),team:!!r.team,
+      each:(Array.isArray(r.each) ? r.each : []).filter(x => x && typeof x === 'object').map(x => {
+        const id = text(x.id).trim()
+        return {id:id.length <= 200 ? id : '',until:when(x.until),window:['fiveHour','weekly'].includes(x.window) ? x.window : ''}
+      })
+    } : null,
+    windows:(Array.isArray(u.windows) ? u.windows : []).map(w => ({
+      name:text(w?.name),used:w?.used == null ? null : num(w.used),resetsAt:when(w?.resetsAt),startsAt:when(w?.startsAt),resetSecs:providerInteger(w?.resetSecs),
+      display:text(w?.display),amount:num(w?.amount),limit:num(w?.limit),unit:text(w?.unit),span:num(w?.span),model:text(w?.model),models:ids(w?.models),notModels:ids(w?.notModels),
+      family:text(w?.family),pool:text(w?.pool),aside:!!w?.aside,runsOutAt:when(w?.runsOutAt),runsOut:num(w?.runsOut),outlasts:num(w?.outlasts),credits:!!w?.credits,free:!!w?.free,
+      balance:Number.isFinite(w?.balance) ? num(w.balance) : null,balanceText:text(w?.balanceText),marker:Number.isFinite(w?.marker) ? Math.min(100,num(w.marker)) : null
+    })),
+    actions:providerActions(provider,u.actions)
+  }
+}
+async function providerAccountMethod(op,payload) {
+  const provider = providerMetadata(payload.provider), auth = provider.auth
+  const key = payload.authAccount, getAuth = async () => providerCurrentAuth(provider.id)
+  if (!auth.provider || !key || !providerCurrentAuth(provider.id)) throw new Error('not signed in')
+  if (op === 'providerKeepSignedIn') return providerFresh(provider,true)
+  if ((op === 'providerCheckin' && typeof auth.checkin !== 'function') || (op === 'providerUsage' && typeof auth.usage !== 'function') || (op === 'providerCalls' && typeof auth.calls !== 'function') || (op === 'providerAction' && (typeof auth.action !== 'function' || typeof auth.usage !== 'function'))) throw new Error('unsupported provider operation')
+  await providerFresh(provider)
+  const {info,refused} = await providerDetails(provider,op === 'providerCheck')
+  signal.throwIfAborted()
+  if (op === 'providerCheckin') return providerCheckin(provider,getAuth,info)
+  if (op === 'providerUsage') return providerUsage(provider,getAuth,info,payload)
+  if (op === 'providerCheck') {
+    if (typeof auth.loader === 'function') await auth.loader(getAuth,structuredClone(info))
+    const usage = typeof auth.usage === 'function' ? await providerUsage(provider,getAuth,structuredClone(info),{}) : null
+    return {models:Object.keys(info.models),usage,refused}
+  }
+  if (op === 'providerCalls') {
+    const result = await auth.calls(getAuth,info,{since:Number(payload.since)||0,own:true,signal})
+    const n = providerInteger
+    return {calls:(Array.isArray(result?.calls) ? result.calls : []).filter(c => providerText(c?.rid) && providerNumber(c?.t)>0).map(c => ({
+      rid:c.rid,t:n(c.t),model:providerText(c.model),in:n(c.in),out:n(c.out),cache_read:n(c.cache_read),cache_write:n(c.cache_write),
+      cost:Number.isFinite(c.cost) && c.cost >= 0 ? c.cost : null,session:providerText(c.session),own:c.own === true
+    }))}
+  }
+  if (op === 'providerAction') {
+    const id = payload.id
+    if (providerCards.get(key)?.identity !== providerIdentity(providerScope.auth)) await providerUsage(provider,getAuth,structuredClone(info),{})
+    if (!providerCards.get(key)?.ids.includes(id)) throw new Error('unknown card action')
+    const result = await auth.action(getAuth,info,{id,signal})
+    return {message:providerText(result?.message).slice(0,300),messages:providerWords(result?.messages,300),url:providerWebURL(result?.url)}
+  }
+  throw new Error('unsupported provider operation')
+}
+async function providerImportFiles(payload) {
+  const {auth,single} = providerMetadata(payload.provider)
+  if (typeof auth.import !== 'function') throw new Error('unsupported provider import')
+  const got = await auth.import(payload.texts.filter(text => typeof text === 'string' && text.trim()),{signal})
+  signal.throwIfAborted()
+  const results = (Array.isArray(got) ? got : got ? [got] : []).slice(0,100).map(row => {
+    const user = providerText(row?.accountId ?? row?.metadata?.email ?? row?.email).slice(0,200)
+    return {user,record:row?.type === 'success' ? row : {type:'failed',error:providerText(row?.error)}}
+  })
+  return {single,results}
 }
 const providerSessions = new Map()
 const providerApplies = (prompt, inputs) => {
@@ -5417,6 +5616,7 @@ function providerPruneSessions() {
   }
   if (providerSessions.size >= 16) throw new Error('too many pending sign-ins')
 }
+const providerAuthContext = payload => ({signal:new MobileAbortSignal(Infinity,[signal]),...(payload.againAuth?.type ? {account:structuredClone(payload.againAuth)} : {})})
 async function providerAuthorize(payload = {}) {
   providerPruneSessions()
   mobileFetchProxy = String(payload.proxy || '')
@@ -5433,7 +5633,7 @@ async function providerAuthorize(payload = {}) {
   )
   let result
   try {
-    result = await method.authorize(inputs, {signal})
+    result = await method.authorize(inputs, providerAuthContext(payload))
   } catch (error) {
     releaseNewResources()
     throw error
@@ -5529,7 +5729,7 @@ async function providerAPIKey(payload = {}) {
   const method = providerSignInMethods(provider.auth)[index]
   if (!method || method.type !== 'api') throw new Error('not an API key method')
   if (typeof method.authorize !== 'function') return {type:'success',key:String(payload.key || ''),metadata:providerSelectedAnswers(method,payload.inputs)}
-  const result = await method.authorize(payload.inputs || {}, {signal})
+  const result = await method.authorize(payload.inputs || {}, providerAuthContext(payload))
   if (!result || typeof result !== 'object') return {type:'failed',error:'API key authorization returned no result'}
   return {...result,metadata:providerSelectedAnswers(method,payload.inputs,result.metadata)}
 }
@@ -5582,6 +5782,27 @@ async function mobileDispatch(op, payload = {}) {
   if (op === 'providerValidate') return providerValidate(payload)
   if (op === 'providerAuthorize') return providerAuthorize(payload)
   if (op === 'providerCallback') return providerCallback(payload)
+  if (op === 'providerImportFiles') return providerImportFiles(payload)
+  if (op === 'providerCancel') {
+    const session = providerSessions.get(payload.session)
+    if (!session) return null
+    providerSessions.delete(payload.session)
+    try {
+      if (typeof session.authorization.cancel === 'function') await session.authorization.cancel()
+    } finally {
+      providerReleaseResources(session.servers,session.cryptoKeys)
+    }
+    return null
+  }
+  if (op === 'providerReload') {
+    providerLoadCache = null
+    for (const cache of [providerCards,providerRenewals]) {
+      for (const key of cache.keys()) if (payload.account ? key === payload.account : key === payload.provider || key.startsWith(payload.provider+'#')) cache.delete(key)
+    }
+    return null
+  }
+  if (['providerCheckin','providerUsage','providerCalls','providerAction','providerCheck','providerKeepSignedIn'].includes(op)) return providerAccountMethod(op,payload)
+  if (op.startsWith('provider')) throw new Error('unsupported provider operation')
   if (op === 'describe') return ['onRequest','onResponse','onSignIn'].filter(name => typeof hook(name) === 'function')
   if (op === 'list') return tools(payload.options)
   if (op === 'tool') {

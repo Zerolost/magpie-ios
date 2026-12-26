@@ -38,6 +38,9 @@ def apply(root: Path) -> None:
   edit(pages, 'if hosted && rel == entry {', 'if hosted && rel == entry && !mobilePageInstalled(dir) {')
   edit(pages, 'if web && out[i].servicePort() > 0 {', 'if (web || mobilePageInstalled(out[i].dir)) && out[i].servicePort() > 0 {')
   edit(plugins / 'providers.go', 'ctx.Err() == nil && (Running() || HasBun())', 'ctx.Err() == nil && (HasMobileBundle() || Running() || HasBun())')
+  edit(plugins / 'providers.go', 'func CancelAuthorization(session string) {', 'func CancelAuthorization(session string) {\n\tctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)\n\tdefer cancel()\n\t_ = mobileProviderCancel(ctx, session)', '\n}')
+  edit(plugins / 'providers.go', 'func SetProviderOptions(ctx context.Context) error {\n\tif !Running() {', 'func SetProviderOptions(ctx context.Context) error {\n\tif !HasMobileBundle() && !Running() {')
+  edit(plugins / 'providers.go', 'func SignOut(ctx context.Context, provider, account string) error {\n\tif Running() {', 'func SignOut(ctx context.Context, provider, account string) error {\n\tif HasMobileBundle() || Running() {')
   edit(root / 'internal/provider/plugin_relist.go', '!plugin.Running() && !plugin.HasBun()', '!plugin.HasMobileBundle() && !plugin.Running() && !plugin.HasBun()')
   for signature, cleanup in [('func EndHosts() {','iosWorkerState(true)'),('func RestartFor(specs ...string) {','iosStopWorkers(specs...)')]:
     edit(plugins / 'host.go', signature, signature + '\n\t' + cleanup)

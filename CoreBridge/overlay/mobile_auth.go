@@ -45,6 +45,9 @@ func mobileFailure(op, text string) error {
 		"providerInfo": "登录方式读取", "providerPrompt": "登录问题读取", "providerValidate": "登录输入校验",
 		"providerAuthorize": "浏览器授权启动", "providerCallback": "登录回调", "providerAPIKey": "密钥登录",
 		"providerLoad": "服务商加载器执行", "providerFetch": "服务商请求", "providerOptions": "服务商选项加载",
+		"providerCheckin": "服务商签到", "providerUsage": "服务商用量读取", "providerCalls": "服务商调用记录读取",
+		"providerAction": "用量卡片操作", "providerCheck": "服务商账户检查", "providerKeepSignedIn": "服务商续期",
+		"providerImportFiles": "服务商账户导入", "providerCancel": "取消授权",
 		"list": "工具列表加载", "tool": "工具执行",
 	}[op]
 	if stage == "" {
@@ -83,7 +86,7 @@ func (vm *mobileVM) bindAuth(op string, input any) {
 		return
 	}
 	switch op {
-	case "providerLoad", "providerFetch", "providerUsage":
+	case "providerLoad", "providerFetch", "providerUsage", "providerCheckin", "providerCheck", "providerCalls", "providerAction", "providerKeepSignedIn":
 		provider := mobileString(payload["provider"])
 		key := mobileString(payload["authAccount"])
 		if provider != "" && key != "" && ProviderOf(key) == provider {
@@ -96,6 +99,17 @@ func (vm *mobileVM) bindAuth(op string, input any) {
 			if key := mobileString(value); key != "" && ProviderOf(key) == id {
 				vm.authScope[id] = key
 			}
+		}
+	}
+	if len(vm.authScope) > 0 {
+		vm.authBefore = make(map[string]map[string]any, len(vm.authScope))
+		for id := range vm.authScope {
+			auth, _ := payload["auth"].(map[string]any)
+			if op == "providerList" {
+				auths, _ := payload["providerAuths"].(map[string]any)
+				auth, _ = auths[id].(map[string]any)
+			}
+			vm.authBefore[id] = auth
 		}
 	}
 }
