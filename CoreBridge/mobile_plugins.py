@@ -51,7 +51,8 @@ def apply(root: Path) -> None:
 			continue
 		}''')
   edit(gateway, '// GatewayStates asks', '', '// HasGateway avoids')
-  edit(gateway, '// GatewayRun belongs', '', '// SignInEvent is')
+  edit(gateway, 'type GatewayRun struct {', 'type GatewayRun struct {\n\tobservers []mobileObserver')
+  edit(gateway, '// GatewayBegin bounds startup', '', '// SignInEvent is')
   source: str = gateway.read_text()
   gateway.write_text(source[:source.index('// GatewaySignIn hands')])
   edit(plugins / 'agent.go', 'if Gateway(target) != "" {', 'if mobileFile(target) { return true }\n\tif Gateway(target) != "" {')
