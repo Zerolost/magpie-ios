@@ -68,6 +68,8 @@ def prepare(source: Path | None) -> None:
   excluded: dict[str, str] = {
     "internal/proc/conn_darwin.go": "darwin && cgo && !ios",
     "internal/proc/disclaim_darwin.go": "darwin && cgo && !ios",
+    "internal/proc/spawn_darwin.go": "darwin && cgo && !ios",
+    "internal/proc/spawn_other.go": "!ios && (!darwin || !cgo)",
     "internal/autostart/autostart_sm_darwin.go": "darwin && cgo && !ios",
     "internal/dirent/watch_darwin.go": "darwin && cgo && !ios",
     "internal/agent/applink_darwin.go": "darwin && cgo && !ios",
@@ -94,6 +96,7 @@ def prepare(source: Path | None) -> None:
   condition: str
   for path, condition in (excluded | fallbacks).items():
     retag(path, condition)
+  write("internal/proc/spawn_ios.go", (REPOSITORY / "CoreBridge" / "overlay" / "spawn_ios.go").read_text())
   counted_end: str = '\n\t\t}()\n\t\th.ServeHTTP(w, r)'
   replace("internal/gateway/busy.go", counted_end, '\n\t\t\tiosBatchWorkChanged(s)' + counted_end)
   write("internal/gateway/ios_mobile.go", (REPOSITORY / "CoreBridge" / "overlay" / "ios_gateway.go").read_text())
@@ -201,7 +204,11 @@ def prepare(source: Path | None) -> None:
   install_legacy(DESTINATION)
   from mobile_copy import apply as install_mobile_copy
   from mobile_moejs import apply as install_moejs_priority
+  from mobile_platform import apply as install_platform
+  from mobile_editor import apply as install_editor
+  install_platform(DESTINATION)
   install_mobile_copy(DESTINATION)
+  install_editor(DESTINATION)
   install_moejs_priority(DESTINATION)
   app_script: str = "internal/gui/assets/app.js"
   replace(app_script, '  if (await copyQuietly(text) || copyByCommand(text)) return done();', """  const login = !!btn?.closest?.('.signlink');

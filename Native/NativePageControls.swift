@@ -290,8 +290,17 @@ final class NativePageControls: ObservableObject {
       const style = document.createElement('style')
       style.id = 'magpie-ios-native-shell'
       style.textContent = `
-        html:has(> body.web.window) { overflow-x: clip; }
+        :root { --magpie-canvas: #f4f4f6; }
+        @media (prefers-color-scheme: dark) {
+          :root:not([data-theme="light"]) { --magpie-canvas: #1a1a1e; }
+        }
+        :root[data-theme="dark"] { --magpie-canvas: #1a1a1e; }
+        html:not(:has(> body)), html:has(> body.web.window) {
+          background-color: var(--bg, var(--magpie-canvas)) !important;
+          overflow-x: clip;
+        }
         body.web.window {
+          background-color: var(--bg, var(--magpie-canvas)) !important;
           --tabbar: calc(var(--magpie-tab-inset, 0px) / var(--wz, 1)) !important;
           --side-w: 0px !important;
           padding: 0 !important;
@@ -328,6 +337,15 @@ final class NativePageControls: ObservableObject {
         body.web.window #modal { padding-bottom: max(8px, calc(var(--tabbar) + 8px)) !important; }
         body.web.window #modal .msheet { box-sizing: border-box; padding-bottom: max(var(--msheet-pad), calc(var(--tabbar) + 10px)) !important; }
         body.web.window #modal .msheet > .mnames { min-height: 0; overflow-y: auto; scroll-padding-block: 54px 16px; }
+        body.web.window :is(.editor, #modal, #addSheet, #view-providers, #gatewayKeys) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]), textarea, select) {
+          font-size: max(16px, 1em) !important;
+          scroll-margin-block: 10px;
+        }
+        body.web.window .editor .headers .pair { min-width: 0; }
+        body.web.window .editor .headers .pair :is(input, textarea) { min-width: 0; max-width: 100%; box-sizing: border-box; }
+        body.web.window .editor .headers .pair input { min-height: 34px; }
+        body.web.window .editor .headers .pair .side { flex: none; }
+        body.web.window .editor .ebody { overflow-anchor: none; scroll-padding-block: 10px; }
         body.web.window #view-plugins { overflow-anchor: none; }
         body.web.window #view-plugins .pm-manual {
           position: relative !important; inset: auto !important; transform: none !important; translate: none !important; flex-shrink: 0; z-index: auto; margin: 0;

@@ -200,6 +200,7 @@ private struct NativeConnectionEditor: View {
             .autocorrectionDisabled()
             .accessibilityIdentifier("magpie.connection.endpoint")
         }
+        .listRowBackground(NativePalette.card)
 
         Section("导入 Web 管理登录链接") {
           SecureField("粘贴包含 ?k=… 的完整链接", text: $signInLink)
@@ -214,6 +215,7 @@ private struct NativeConnectionEditor: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
+        .listRowBackground(NativePalette.card)
 
         Section("凭据") {
           SecureField("Web 管理密钥（k）", text: $webKey)
@@ -228,6 +230,7 @@ private struct NativeConnectionEditor: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
+        .listRowBackground(NativePalette.card)
       }
       .magpiePage()
       .navigationTitle("添加远程实例")

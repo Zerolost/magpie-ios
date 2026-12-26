@@ -124,11 +124,27 @@ final class NativeAppearanceTests: XCTestCase {
     let web: WKWebView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let frame: NativeFirstFrame = NativeFirstFrame()
     frame.attach(web)
-    let cover: UIView = try XCTUnwrap(web.subviews.first { $0.accessibilityIdentifier == "magpie.web.preparing" })
-    XCTAssertEqual(cover.frame, web.bounds)
+    let surface: NativeWebSurface = NativeWebSurface(webView: web, firstFrame: frame)
+    let size: CGSize = CGSize(width: 390, height: 844)
+    surface.frame = CGRect(origin: .zero, size: size)
+    surface.layoutIfNeeded()
+    let cover: UIView = try XCTUnwrap(surface.subviews.first { $0.accessibilityIdentifier == "magpie.web.preparing" })
+    XCTAssertTrue(surface.subviews.last === cover)
+    XCTAssertFalse(cover.isDescendant(of: web))
+    XCTAssertEqual(cover.frame, surface.bounds)
     XCTAssertEqual(cover.backgroundColor, NativePalette.uiBackground)
+    try await web.loadLayoutFixture("<body class='web window'><main>首页</main></body>", verifying: "document.body.innerText.includes('首页')")
     frame.revealWhenPainted()
+    try await Task.sleep(nanoseconds: 1_400_000_000)
+    XCTAssertFalse(frame.shown)
     frame.beginNavigation()
+    let scene: UIWindowScene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window: UIWindow = UIWindow(windowScene: scene)
+    let root: UIViewController = UIViewController()
+    window.rootViewController = root
+    root.view.addSubview(surface)
+    window.isHidden = false
+    defer { window.isHidden = true }
     try await Task.sleep(nanoseconds: 1_400_000_000)
     XCTAssertFalse(frame.shown)
     frame.revealWhenPainted()
@@ -138,6 +154,7 @@ final class NativeAppearanceTests: XCTestCase {
     frame.protect()
     XCTAssertFalse(frame.shown)
     frame.detach()
+    XCTAssertFalse(surface.subviews.contains { $0.accessibilityIdentifier == "magpie.web.preparing" })
     XCTAssertFalse(web.subviews.contains { $0.accessibilityIdentifier == "magpie.web.preparing" })
   }
 

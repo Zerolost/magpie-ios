@@ -175,8 +175,11 @@ struct NativeWebScreen: View {
       .magpieSheet(isPresented: $showingContinuation) {
         NavigationStack {
           Form {
-            Toggle("后台继续处理", isOn: $model.backgroundGraceEnabled)
-            NativeGatewayContinuationRow(continuation: model.gatewayContinuation, enabled: model.backgroundGraceEnabled && model.localState == .running && !model.isUITest)
+            Group {
+              Toggle("后台继续处理", isOn: $model.backgroundGraceEnabled)
+              NativeGatewayContinuationRow(continuation: model.gatewayContinuation, enabled: model.backgroundGraceEnabled && model.localState == .running && !model.isUITest)
+            }
+            .listRowBackground(NativePalette.card)
           }
           .magpiePage()
           .navigationTitle("锁屏处理")
@@ -261,9 +264,11 @@ struct NativeWebScreen: View {
             Image(systemName: "arrow.clockwise").transition(.scale.combined(with: .opacity))
           }
         }
+        .frame(width: 28, height: 28)
         .magpieMotion(value: session.pageIsLoading)
         .magpieToolbarEntrance(pair: .trailingReload, page: toolbarPage)
-        .frame(minWidth: 44, minHeight: 44)
+        .frame(width: 44, height: 44)
+        .clipped()
         .contentShape(Rectangle())
       }
       .accessibilityLabel("刷新")
@@ -603,8 +608,12 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
     return Coordinator(model: model, session: session, appearance: appearance)
   }
 
-  func makeUIView(context: Context) -> WKWebView {
-    session.retained ?? Self.build(context.coordinator, session: session, appearance: appearance)
+  func makeUIView(context: Context) -> NativeWebSurface {
+    let link: Coordinator = context.coordinator
+    let web: WKWebView = session.retained ?? Self.build(link, session: session, appearance: appearance)
+    let surface: NativeWebSurface = NativeWebSurface(webView: web, firstFrame: link.firstFrame)
+    surface.overrideUserInterfaceStyle = appearance.interfaceStyle
+    return surface
   }
 
   private static func build(_ link: Coordinator, session: NativePageSession, appearance: NativeInterfaceAppearance) -> WKWebView {
@@ -643,7 +652,8 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
     return webView
   }
 
-  func updateUIView(_ webView: WKWebView, context: Context) {
+  func updateUIView(_ surface: NativeWebSurface, context: Context) {
+    surface.overrideUserInterfaceStyle = appearance.interfaceStyle
     context.coordinator.applyAppearance(appearance)
     context.coordinator.applyBottom(bottom)
     context.coordinator.update(url: url, reloadRevision: reload)
@@ -710,6 +720,11 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
     func attach(_ webView: WKWebView) {
       self.webView = webView
       firstFrame.attach(webView)
+      firstFrame.setActive(session?.canPresent == true)
+      firstFrame.stalled = { [weak self] in
+        guard let self, self.isActive, self.canPresent, self.canRefresh else { return }
+        self.session?.fail(.stalled)
+      }
       NotificationCenter.default.addObserver(self, selector: #selector(restoreViewport), name: UIResponder.keyboardDidHideNotification, object: nil)
     }
 

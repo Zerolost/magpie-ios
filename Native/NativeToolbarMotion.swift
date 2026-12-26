@@ -45,6 +45,10 @@ enum NativeToolbarPair: String, CaseIterable, Hashable {
     case principal, leading, leadingHelp, trailing, trailingClear
   }
 
+  var geometry: MatchedGeometryProperties {
+    slot == .principal ? .position : .size
+  }
+
   var slot: Slot {
     switch self {
     case .principalTitle, .principalPluginMode: return .principal
@@ -286,7 +290,7 @@ private struct NativeToolbarPairModifier: ViewModifier {
       .matchedGeometryEffect(
         id: geometry,
         in: namespace ?? localNamespace,
-        properties: .position,
+        properties: pair.geometry,
         anchor: .center,
         isSource: !paired || registry.isSource(registration)
       )

@@ -1050,7 +1050,22 @@ const http = Object.freeze({
   }
 })
 const workerArgs = mobileIO('workerArgv')
-const workerStream = stream => Object.freeze({write(value) {return mobileIO('workerWrite',stream,String(value))}})
+const workerStream = stream => Object.freeze({
+  write(value, encoding, callback) {
+    if (typeof encoding === 'function') { callback = encoding; encoding = undefined }
+    if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Invalid write callback')
+    let result
+    if (typeof value === 'string' && (!encoding || mobileNormEnc(encoding) === 'utf8')) {
+      result = mobileIO('workerWrite', stream, value)
+    } else {
+      if (typeof value !== 'string' && !ArrayBuffer.isView(value)) throw new TypeError('Expected a string or byte view')
+      const bytes = typeof value === 'string' ? Buffer.from(value, encoding) : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+      result = bytes.length > 65536 ? mobileIO('workerWrite', 'overflow', '') : mobileIO('workerWrite', stream + 'Hex', mobileHex(bytes))
+    }
+    if (callback) process.nextTick(callback)
+    return result
+  }
+})
 const workerLog = stream => (...values) => workerStream(stream).write(values.map(v=>typeof v==='object'?JSON.stringify(v):String(v)).join(' ')+'\n')
 const console = workerArgs ? Object.freeze({log:workerLog('stdout'),info:workerLog('stdout'),debug:workerLog('stdout'),warn:workerLog('stderr'),error:workerLog('stderr')}) : Object.freeze({log(){}, warn(){}, info(){}, error(){}, debug(){}})
 const mobileEvents = (() => {
@@ -1161,57 +1176,145 @@ const mobileEvents = (() => {
   }
   return Object.freeze(Object.assign(EventEmitter, {EventEmitter, once, listenerCount:(target, key) => target.listenerCount(key)}))
 })()
-const mobileChildProcess = (()=>{
-  function start(mode,command,args,opts={}) {
-    if (!['node','nodejs','bun'].includes(command) || !Array.isArray(args) || !args.length || args.some(arg=>typeof arg!=='string') || args[0].startsWith('-') || opts.shell || opts.detached || opts.env || opts.input || (opts.cwd && opts.cwd!=='/package')) {
-      throw Object.assign(new Error('iOS 仅支持运行插件包内的独立脚本'),{code:'ENOTSUP'})
-    }
-    return JSON.parse(mobileIO('workerStart',mode,JSON.stringify(args)))
+const mobileChildProcess = (() => {
+  const unsupported = () => Object.assign(new Error('iOS 仅支持运行插件包内的独立脚本与受限选项'), {code:'ENOTSUP'})
+  const allowed = ['encoding','maxBuffer','cwd','stdio','windowsHide','shell','detached']
+  function encodingOf(value) {
+    if (value == null || value === 'buffer') return null
+    if (!Buffer.isEncoding(value)) throw Object.assign(new TypeError('Unknown encoding'), {code:'ERR_UNKNOWN_ENCODING'})
+    return value
   }
-  function child(result) {
-    const channel=()=>Object.assign(new mobileEvents(),{setEncoding(value){if(value!=='utf8')throw new Error('UTF-8 only');this.text=true;return this}})
-    const instance=Object.assign(new mobileEvents(),{
-      stdout:channel(),stderr:channel(),exitCode:null,killed:false,
-      kill(signal='SIGTERM') {
+  function start(mode, command, args, opts) {
+    if (!['node','nodejs','bun',process.execPath].includes(command) || !Array.isArray(args) || !args.length || args.length > 64) throw unsupported()
+    for (const arg of args) if (typeof arg !== 'string' || arg.includes('\0')) throw unsupported()
+    if (!args[0] || args[0].startsWith('-') || !opts || typeof opts !== 'object' || Array.isArray(opts)) throw unsupported()
+    for (const key of Object.keys(opts)) if (!allowed.includes(key) && opts[key] !== undefined) throw unsupported()
+    const {cwd, shell, detached, stdio, maxBuffer} = opts
+    if (cwd !== undefined && cwd !== '/package' || shell || detached || opts.env !== undefined || opts.input !== undefined) throw unsupported()
+    if (stdio != null && stdio !== 'pipe' && !(Array.isArray(stdio) && stdio.length === 3 && ['pipe','ignore'].includes(stdio[0]) && stdio[1] === 'pipe' && stdio[2] === 'pipe')) throw unsupported()
+    if (maxBuffer !== undefined && (mode === 'spawn' || !(Number.isSafeInteger(maxBuffer) || maxBuffer === Infinity) || maxBuffer < 0)) throw unsupported()
+    let result
+    try {
+      result = JSON.parse(mobileIO('workerStart', mode, JSON.stringify(args)))
+    } catch (error) {
+      error.code = error.message?.startsWith('ENOBUFS:') ? 'ENOBUFS' : 'ERR_IOS_WORKER'
+      throw error
+    }
+    if (!Number.isInteger(result.status)) throw unsupported()
+    for (const key of ['stdout','stderr']) {
+      const hex = result[key + 'Hex']
+      result[key] = hex ? Buffer.from(hex, 'hex') : Buffer.from(result[key])
+    }
+    return result
+  }
+  const decode = (bytes, encoding) => encoding ? bytes.toString(encoding) : bytes
+  function spawnSync(command, args, opts = {}) {
+    try {
+      const encoding = encodingOf(opts?.encoding)
+      const result = start('run', command, args, opts)
+      const stdout = decode(result.stdout, encoding), stderr = decode(result.stderr, encoding)
+      const output = [null, stdout, stderr]
+      if (opts.maxBuffer > 0 && result.stdout.length + result.stderr.length > opts.maxBuffer) {
+        const error = Object.assign(new Error('spawnSync maxBuffer exceeded'), {code:'ENOBUFS'})
+        return {error, status:null, signal:null, output, stdout, stderr}
+      }
+      return {status:result.status, signal:null, output, stdout, stderr}
+    } catch (error) {
+      return {error, status:null, signal:null, output:null, stdout:null, stderr:null}
+    }
+  }
+  function execFileSync(command, args, opts) {
+    const {error, ...result} = spawnSync(command, args, opts)
+    if (error || result.status !== 0) throw Object.assign(error || new Error('Command failed: plugin worker'), result)
+    return result.stdout
+  }
+  function channel(encoding) {
+    return Object.assign(new mobileEvents(), {
+      encoding,
+      setEncoding(value) { this.encoding = encodingOf(value); return this }
+    })
+  }
+  function child(result, encoding = null) {
+    const stdout = channel(encoding), stderr = channel(encoding)
+    const instance = Object.assign(new mobileEvents(), {
+      stdout, stderr, stdin:null, stdio:[null, stdout, stderr], exitCode:null, signalCode:null, killed:false,
+      kill(signal = 'SIGTERM') {
         if (this.killed || !result.handle || !['SIGTERM','SIGKILL'].includes(signal)) return false
-        this.killed=mobileIO('workerStop',result.handle)
-        if(this.killed) Promise.resolve().then(()=>{this.emit('exit',null,signal);this.emit('close',null,signal)})
+        this.killed = mobileIO('workerStop', result.handle)
+        if (this.killed) process.nextTick(() => finish(null, signal))
         return this.killed
       }
     })
-    if(result.handle) {
-      instance.port=result.port
-      instance.url='http://127.0.0.1:'+result.port
-      instance.serviceHeaders=Object.freeze({'X-Magpie-Service':result.access})
+    function finish(code, signal) {
+      stdout.emit('end')
+      stderr.emit('end')
+      instance.exitCode = code
+      instance.signalCode = signal
+      instance.emit('exit', code, signal)
+      instance.emit('close', code, signal)
     }
-    Promise.resolve().then(()=>{
-      instance.emit('spawn')
-      for(const key of ['stdout','stderr']) {
-        if(result[key]) instance[key].emit('data',instance[key].text?result[key]:Buffer.from(result[key]))
-        if(!result.handle) instance[key].emit('end')
+    if (result.handle) {
+      instance.port = result.port
+      instance.url = 'http://127.0.0.1:' + result.port
+      instance.serviceHeaders = Object.freeze({'X-Magpie-Service':result.access})
+    }
+    process.nextTick(() => {
+      if (result.error) {
+        instance.emit('error', result.error)
+        instance.emit('close', null, null)
+        return
       }
-      if(!result.handle){ instance.exitCode=0;instance.emit('exit',0,null);instance.emit('close',0,null) }
+      instance.emit('spawn')
+      for (const key of ['stdout','stderr']) {
+        if (result[key].length) instance[key].emit('data', decode(result[key], instance[key].encoding))
+      }
+      if (!result.handle) finish(result.status, null)
     })
     return instance
   }
-  return Object.freeze({
-    spawn(command,args,opts){return child(start('spawn',command,args,opts))},
-    execFileSync(command,args,opts={}) {
-      const r=start('run',command,args,opts)
-      return opts.encoding==='utf8'?r.stdout:Buffer.from(r.stdout)
-    },
-    execFile(command,args,opts,callback){
-      if(typeof opts==='function'){callback=opts;opts={}}
-      let result
-      try {result=start('run',command,args,opts)} catch(error){
-        if(typeof callback!=='function') throw error
-        Promise.resolve().then(()=>callback(error,'',''))
-        return new mobileEvents()
-      }
-      const handle=child(result)
-      if(typeof callback==='function') Promise.resolve().then(()=>callback(null,result.stdout,result.stderr))
-      return handle
+  function execFile(command, args, opts, callback) {
+    if (typeof opts === 'function') { callback = opts; opts = undefined }
+    if (callback != null && typeof callback !== 'function') throw new TypeError('Invalid execFile callback')
+    opts = opts ?? {}
+    const encoding = encodingOf(opts.encoding === undefined ? 'utf8' : opts.encoding)
+    let result
+    try { result = start('run', command, args, opts) }
+    catch (error) {
+      if (!callback) throw error
+      const instance = child({error}, encoding)
+      instance.once('error', err => callback(err, decode(Buffer.alloc(0), encoding), decode(Buffer.alloc(0), encoding)))
+      return instance
     }
+    let failure = null
+    for (const key of ['stdout','stderr']) {
+      if (result[key].length > opts.maxBuffer) {
+        result[key] = result[key].subarray(0, opts.maxBuffer)
+        failure = Object.assign(new RangeError(key + ' maxBuffer length exceeded'), {code:'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'})
+      }
+    }
+    if (failure && !callback) throw failure
+    const instance = child(result, encoding)
+    if (callback) {
+      const stdout = decode(Buffer.from(result.stdout), encoding), stderr = decode(Buffer.from(result.stderr), encoding)
+      if (!failure && result.status !== 0) failure = Object.assign(new Error('Command failed: plugin worker'), {code:result.status, killed:false, signal:null})
+      instance.once('close', () => callback(failure, stdout, stderr))
+    }
+    return instance
+  }
+  execFile[Symbol.for('nodejs.util.promisify.custom')] = (...args) => {
+    let handle
+    const pending = new Promise((resolve, reject) => {
+      handle = execFile(...args, (error, stdout, stderr) => {
+        if (error) reject(Object.assign(error, {stdout, stderr}))
+        else resolve({stdout, stderr})
+      })
+    })
+    pending.child = handle
+    return pending
+  }
+  return Object.freeze({
+    spawn(command, args, opts = {}) { return child(start('spawn', command, args, opts)) },
+    spawnSync, execFile, execFileSync
   })
 })()
 const structuredClone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value))
@@ -2557,7 +2660,22 @@ const mobileProcessExitCodeValue = value => {
   if (!Number.isInteger(code)) throw Object.assign(new RangeError(`The value of "code" is out of range. It must be an integer. Received ${String(code)}`), {code:'ERR_OUT_OF_RANGE'})
   return code
 }
-const process = Object.freeze({platform:'ios',arch:mobileHostInfo.arch,cwd:()=>workerArgs?'/package':'/data',env:Object.freeze({}),execPath:mobileHostInfo.execPath,argv:workerArgs?JSON.parse(workerArgs):[mobileHostInfo.execPath],nextTick:mobileProcessNextTick,get exitCode(){return mobileProcessExitCode},set exitCode(value){mobileProcessExitCode=mobileProcessExitCodeValue(value)},...(workerArgs?{stdout:workerStream('stdout'),stderr:workerStream('stderr')}:{})})
+const process = Object.freeze({platform:'ios',arch:mobileHostInfo.arch,cwd:()=>workerArgs?'/package':'/data',env:Object.freeze({}),execPath:mobileHostInfo.execPath,argv:workerArgs?JSON.parse(workerArgs):[mobileHostInfo.execPath],nextTick:mobileProcessNextTick,
+  get exitCode() { return mobileProcessExitCode },
+  set exitCode(value) {
+    const code = mobileProcessExitCodeValue(value)
+    if (workerArgs) mobileIO('workerWrite', 'exitCode', String((code ?? 0) & 255))
+    mobileProcessExitCode = code
+  },
+  ...(workerArgs ? {
+    stdout:workerStream('stdout'), stderr:workerStream('stderr'),
+    exit(value) {
+      const code = arguments.length ? mobileProcessExitCodeValue(value) : mobileProcessExitCode
+      mobileIO('workerWrite', 'exit', String((code ?? 0) & 255))
+      throw new Error('Worker exit did not interrupt')
+    }
+  } : {})
+})
 const mobileZlib = (() => {
   const limit = 2 << 20
   const constants = Object.freeze({

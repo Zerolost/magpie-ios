@@ -71,15 +71,26 @@ struct NativeStorageView: View {
     List {
       if !available {
         Text("本机服务运行后可查看存储用量。")
+          .listRowBackground(NativePalette.card)
       } else {
-        if busy { ProgressView("正在读取或更新存储用量…") }
-        if let message = feedback { Text(message).accessibilityIdentifier("magpie.storage.status") }
+        if busy {
+          ProgressView("正在读取或更新存储用量…")
+            .listRowBackground(NativePalette.card)
+        }
+        if let message: String = feedback {
+          Text(message)
+            .accessibilityIdentifier("magpie.storage.status")
+            .listRowBackground(NativePalette.card)
+        }
         if let snapshot {
           Section("Magpie 缓存") {
             row("Magpie 缓存", bytes: snapshot.cache.bytes, files: snapshot.cache.files, error: snapshot.cache.error, target: .cache)
           }
           Section {
-            if snapshot.plugins.isEmpty && snapshot.error == nil { Text("没有可管理的本机插件数据。") }
+            if snapshot.plugins.isEmpty && snapshot.error == nil {
+              Text("没有可管理的本机插件数据。")
+                .listRowBackground(NativePalette.card)
+            }
             ForEach(snapshot.plugins) { plugin in
               row(plugin.name, bytes: plugin.bytes, files: plugin.files, error: plugin.error, target: .plugin(plugin.id, plugin.name), state: plugin.installed ? (plugin.enabled ? nil : "已停用") : "已卸载")
             }

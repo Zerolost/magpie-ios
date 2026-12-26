@@ -3,16 +3,19 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/MoeForge/moejs"
 	"github.com/evanw/esbuild/pkg/api"
 	"github.com/google/uuid"
 )
@@ -23,14 +26,19 @@ type iosWorker struct {
 	cancel                          context.CancelFunc
 	ctx                             context.Context
 	service                         bool
+	status                          uint8
+	overflow, exited                bool
 }
 
 type iosWorkerResult struct {
-	Handle string `json:"handle"`
-	Stdout string `json:"stdout"`
-	Stderr string `json:"stderr"`
-	Port   int    `json:"port"`
-	Access string `json:"access,omitempty"`
+	Handle    string `json:"handle"`
+	Status    uint8  `json:"status"`
+	StdoutHex string `json:"stdoutHex,omitempty"`
+	StderrHex string `json:"stderrHex,omitempty"`
+	Stdout    string `json:"stdout"`
+	Stderr    string `json:"stderr"`
+	Port      int    `json:"port"`
+	Access    string `json:"access,omitempty"`
 }
 
 var iosWorkers = struct {
@@ -83,7 +91,7 @@ func (vm *mobileVM) stopWorker(id string) bool {
 	iosWorkers.Lock()
 	defer iosWorkers.Unlock()
 	w := iosWorkers.active[id]
-	if w == nil || vm.validationOnly || vm.worker != nil || vm.bundleRoot != w.owner {
+	if w == nil || w.ctx.Err() != nil || vm.validationOnly || vm.worker != nil || vm.bundleRoot != w.owner {
 		return false
 	}
 	w.cancel()
@@ -632,24 +640,79 @@ func (vm *mobileVM) workerSource(name string) (string, error) {
 	return string(code.OutputFiles[0].Contents), nil
 }
 
+const iosWorkerOutputLimit = 64 << 10
+
+var errIOSWorkerOverflow = errors.New("ENOBUFS: 插件子任务输出超过 64 KiB")
+var errIOSWorkerExit = errors.New("plugin worker exit")
+
 func (w *iosWorker) write(stream, text string) error {
-	if w.stdout.Len()+w.stderr.Len()+len(text) > 65536 {
-		return errors.New("插件子任务输出超过 64 KiB")
+	if w.overflow {
+		return errIOSWorkerOverflow
 	}
-	if stream == "stderr" {
-		w.stderr.WriteString(text)
-	} else {
+	if stream == "exitCode" || stream == "exit" {
+		code, err := strconv.ParseUint(text, 10, 8)
+		if err != nil {
+			return errMobile
+		}
+		w.status = uint8(code)
+		if stream == "exit" {
+			w.exited = true
+			return &moejs.InterruptedError{Value: errIOSWorkerExit}
+		}
+		return nil
+	}
+	remaining := iosWorkerOutputLimit - w.stdout.Len() - w.stderr.Len()
+	if stream == "stdoutHex" || stream == "stderrHex" {
+		if len(text) > 2*remaining {
+			w.overflow = true
+			return errIOSWorkerOverflow
+		}
+		data, err := hex.DecodeString(text)
+		if err != nil {
+			return errMobile
+		}
+		text = string(data)
+		stream = strings.TrimSuffix(stream, "Hex")
+	}
+	if stream == "overflow" || len(text) > remaining {
+		w.overflow = true
+		return errIOSWorkerOverflow
+	}
+	switch stream {
+	case "stdout":
 		w.stdout.WriteString(text)
+	case "stderr":
+		w.stderr.WriteString(text)
+	default:
+		return errMobile
 	}
 	return nil
 }
 
+func iosWorkerOutput(raw string) (string, string) {
+	if utf8.ValidString(raw) {
+		return raw, ""
+	}
+	return "", hex.EncodeToString([]byte(raw))
+}
+
 func (vm *mobileVM) startWorker(mode, raw string) (string, error) {
-	var args []string
-	if len(raw) > 16384 || json.Unmarshal([]byte(raw), &args) != nil || len(args) < 1 || len(args) > 64 || (mode != "run" && mode != "spawn") {
+	var values []any
+	if len(raw) > 16384 || json.Unmarshal([]byte(raw), &values) != nil || len(values) < 1 || len(values) > 64 || (mode != "run" && mode != "spawn") {
 		return "", errMobile
 	}
+	args := make([]string, len(values))
+	for i, value := range values {
+		arg, ok := value.(string)
+		if !ok || strings.IndexByte(arg, 0) >= 0 {
+			return "", errMobile
+		}
+		args[i] = arg
+	}
 	name := strings.TrimPrefix(strings.TrimPrefix(args[0], "/package/"), "./")
+	if _, err := safeIOSPackagePath(name); err != nil || strings.HasPrefix(name, "-") || len(name) > 1024 {
+		return "", errMobile
+	}
 	w, err := vm.reserveWorker(mode == "spawn")
 	if err != nil {
 		return "", err
@@ -672,14 +735,22 @@ func (vm *mobileVM) startWorker(mode, raw string) (string, error) {
 	stop := context.AfterFunc(vm.ctx, cancel)
 	defer stop()
 	child, err := mobileLoadWorker(ctx, src, vm.file, vm.bundleRoot, w)
-	if err != nil {
+	if w.overflow {
+		return "", errIOSWorkerOverflow
+	}
+	if err != nil && !w.exited {
 		return "", err
+	}
+	if w.exited && err == nil {
+		return "", errMobile
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	result := iosWorkerResult{Stdout: w.stdout.String(), Stderr: w.stderr.String()}
-	if w.listener != "" {
+	result := iosWorkerResult{Status: w.status}
+	result.Stdout, result.StdoutHex = iosWorkerOutput(w.stdout.String())
+	result.Stderr, result.StderrHex = iosWorkerOutput(w.stderr.String())
+	if !w.exited && w.listener != "" && w.status == 0 {
 		mobileHTTPServers.Lock()
 		server := mobileHTTPServers.byID[w.listener]
 		mobileHTTPServers.Unlock()
@@ -716,7 +787,7 @@ func (w *iosWorker) serve(child *mobileVM, server *mobileHTTPServer) {
 			ctx, cancel := context.WithTimeout(w.ctx, 5*time.Second)
 			err = child.call(ctx, "workerHTTP", map[string]string{"server": w.listener, "raw": string(data)}, nil)
 			cancel()
-			if err != nil {
+			if err != nil || w.overflow || w.status != 0 {
 				_ = mobileHTTPRespond(w.listener, event.ID, mobileHTTPReply{Status: 500, Body: "Service failed"})
 				return
 			}

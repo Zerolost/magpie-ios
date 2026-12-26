@@ -8,6 +8,20 @@ final class NativeFirstFrame {
   private var cover: UIView?
   private var generation: Int = 0
   private var fallback: Task<Void, Never>?
+  private weak var surface: NativeWebSurface?
+  private var ready: Bool = false
+  private var visible: Bool = false
+  private var painting: Bool = false
+  private var active: Bool = true
+  private var attempts: Int = 0
+
+  func setActive(_ value: Bool) {
+    guard active != value else { return }
+    active = value
+    if active { startIfNeeded() }
+    else if !shown { invalidate() }
+  }
+  var stalled: (() -> Void)?
   private(set) var shown: Bool = false
 
   func attach(_ webView: WKWebView) {
@@ -15,13 +29,44 @@ final class NativeFirstFrame {
     protect()
   }
 
-  func protect() {
-    guard let view else { return }
+  func mount(_ host: NativeWebSurface) {
+    guard host.webView === view else { return }
+    let needsPaint: Bool = ready || shown
+    surface = host
+    visible = false
+    protect()
+    ready = needsPaint
+    visibilityChanged(in: host)
+  }
+
+  func visibilityChanged(in host: NativeWebSurface) {
+    guard host === surface, let view, view.superview === host else { return }
+    cover?.frame = host.bounds
+    let live: Bool = host.window != nil && !host.bounds.isEmpty && view.window === host.window
+    guard live != visible else { return }
+    visible = live
+    if live {
+      startIfNeeded()
+    } else if !shown {
+      invalidate()
+    }
+  }
+
+  private func invalidate() {
     generation += 1
     fallback?.cancel()
+    fallback = nil
+    painting = false
+    attempts = 0
+  }
+
+  func protect() {
+    invalidate()
+    ready = false
     shown = false
+    guard let surface else { return }
     cover?.removeFromSuperview()
-    let underlay: UIView = UIView(frame: view.bounds)
+    let underlay: UIView = UIView(frame: surface.bounds)
     underlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     underlay.backgroundColor = NativePalette.uiBackground
     underlay.isUserInteractionEnabled = true
@@ -31,34 +76,67 @@ final class NativeFirstFrame {
     spinner.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
     spinner.startAnimating()
     underlay.addSubview(spinner)
-    view.addSubview(underlay)
+    surface.addSubview(underlay)
     cover = underlay
   }
 
   func beginNavigation() {
-    generation += 1
-    fallback?.cancel()
-    if let view, let cover { view.bringSubviewToFront(cover) }
+    if shown { protect() }
+    else {
+      invalidate()
+      ready = false
+    }
   }
 
   func revealWhenPainted() {
-    guard !shown, let view, let cover else { return }
-    view.bringSubviewToFront(cover)
+    ready = true
+    startIfNeeded()
+  }
+
+  private func startIfNeeded() {
+    guard active, ready, visible, !shown, !painting, let view, view.window != nil, cover != nil else { return }
+    painting = true
     let next: Int = generation
-    fallback?.cancel()
     fallback = Task { @MainActor [weak self] in
-      try? await Task.sleep(nanoseconds: 1_200_000_000)
-      if !Task.isCancelled { self?.reveal(generation: next) }
+      try? await Task.sleep(nanoseconds: 3_000_000_000)
+      guard !Task.isCancelled, let self, self.generation == next, !self.shown else { return }
+      self.invalidate()
+      self.stalled?()
     }
-    view.magpieScript(Self.paintScript) { [weak self] result in
-      guard case .success = result else { return }
-      self?.reveal(generation: next)
+    waitForPaint(next)
+  }
+
+  private func waitForPaint(_ next: Int) {
+    guard generation == next, painting, visible, let view, view.window != nil else { return }
+    view.magpieScript(Self.paintScript) { [weak self, weak view] result in
+      guard let self, self.generation == next, self.painting, self.visible, let view, view.window != nil else { return }
+      guard case .success(let value) = result, value as? Bool == true else {
+        self.retry(next)
+        return
+      }
+      let configuration: WKSnapshotConfiguration = WKSnapshotConfiguration()
+      configuration.afterScreenUpdates = true
+      configuration.rect = CGRect(x: 0, y: 0, width: 2, height: 2)
+      view.takeSnapshot(with: configuration) { [weak self] image, _ in
+        guard let self, self.generation == next, self.painting else { return }
+        if image != nil { self.reveal(generation: next) }
+        else { self.retry(next) }
+      }
+    }
+  }
+
+  private func retry(_ next: Int) {
+    attempts += 1
+    let wait: UInt64 = UInt64(min(250, 40 * attempts)) * 1_000_000
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: wait)
+      self?.waitForPaint(next)
     }
   }
 
   private func reveal(generation next: Int) {
-    guard generation == next, !shown, let cover else { return }
-    fallback?.cancel()
+    guard generation == next, visible, view?.window != nil, !shown, let cover else { return }
+    invalidate()
     shown = true
     self.cover = nil
     cover.isUserInteractionEnabled = false
@@ -76,15 +154,23 @@ final class NativeFirstFrame {
   }
 
   func detach() {
-    generation += 1
-    fallback?.cancel()
+    invalidate()
+    ready = false
+    visible = false
+    shown = false
+    surface = nil
+    stalled = nil
     cover?.removeFromSuperview()
     cover = nil
     view = nil
   }
 
   static let paintScript: String = """
+  const painted = () => !!document.body && !document.hidden && innerWidth > 0 && innerHeight > 0 &&
+    !document.documentElement.classList.contains('magpie-asleep') &&
+    getComputedStyle(document.body).visibility !== 'hidden' && document.body.getClientRects().length > 0
+  if (!painted()) return false
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))
-  return true
+  return painted()
   """
 }

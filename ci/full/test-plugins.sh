@@ -60,7 +60,7 @@ test_failure=0
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
-  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSWebShareHandler|TestIOSLibrary|TestMobileMarket|TestIOSRuntimeDiagnostics)' ./internal/gui ./internal/library
+  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSWebShareHandler|TestIOSLibrary|TestMobileMarket|TestIOSRuntimeDiagnostics|TestIOSMobileEditorRows)' ./internal/gui ./internal/library
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source

@@ -68,6 +68,7 @@ struct NativeIncomingPluginModifier: ViewModifier {
             Text("安装后可能立即启用并执行插件代码，读取或修改本机请求。仅在信任文件来源和内容时继续。")
               .foregroundStyle(.secondary)
           }
+          .listRowBackground(NativePalette.card)
           Section {
             Button("信任并导入") { model.confirmIncomingPlugin(plugin) }
               .disabled(model.localState != .running || model.isImportingLocalPlugin)
@@ -76,6 +77,7 @@ struct NativeIncomingPluginModifier: ViewModifier {
               Button("从收件箱移除", role: .destructive) { model.cancelIncomingPlugin() }
             }
           }
+          .listRowBackground(NativePalette.card)
         }
         .magpiePage()
         .navigationTitle("导入插件？")

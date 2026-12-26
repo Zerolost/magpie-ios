@@ -23,6 +23,17 @@ final class NativeMotionTests: XCTestCase {
     XCTAssertEqual(animated.animation, NativeMotionStyle.gentle.animation(reducedMotion: false))
   }
 
+  func testToolbarGlyphsStayWithinTheirOwnBarItems() {
+    for pair in NativeToolbarPair.allCases {
+      if pair.slot == .principal {
+        XCTAssertTrue(pair.geometry.contains(.position))
+      } else {
+        XCTAssertTrue(pair.geometry.contains(.size))
+        XCTAssertFalse(pair.geometry.contains(.position))
+      }
+    }
+  }
+
   func testAllSurfacesFollowMotionPreferences() {
     for style in NativeMotionStyle.allCases {
       for reduced in [false, true] {

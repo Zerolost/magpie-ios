@@ -140,10 +140,12 @@ struct NativeRemoteSignInConfirmation: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
+        .listRowBackground(NativePalette.card)
         Section {
           Text("登录链接中的密钥不会留在链接里。保存的服务地址不包含查询参数。")
             .foregroundStyle(.secondary)
         }
+        .listRowBackground(NativePalette.card)
       }
       .magpiePage()
       .navigationTitle("连接到 Magpie？")
@@ -183,6 +185,7 @@ struct NativeImportConfirmation: View {
             Label("链接中包含 API 密钥，密钥内容已隐藏。", systemImage: "key.fill")
           }
         }
+        .listRowBackground(NativePalette.card)
         Section("服务地址") {
           if preview.endpoints.isEmpty {
             Text("链接没有提供服务地址。")
@@ -194,16 +197,19 @@ struct NativeImportConfirmation: View {
               .textSelection(.enabled)
           }
         }
+        .listRowBackground(NativePalette.card)
         if let rejection = preview.rejection {
           Section("无法导入") {
             Text(rejection)
               .foregroundStyle(.red)
           }
+          .listRowBackground(NativePalette.card)
         } else {
           Section {
             Text("继续打开 Magpie 原版导入预览。保存前，请在原版页面检查服务商、路由组、插件或资源库条目。")
               .foregroundStyle(.secondary)
           }
+          .listRowBackground(NativePalette.card)
         }
       }
       .magpiePage()

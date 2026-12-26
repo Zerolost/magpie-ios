@@ -376,6 +376,7 @@ final class NativePageSession: ObservableObject {
     retained = nil
     controls.webView = nil
     controls.reset()
+    (web.navigationDelegate as? NativeMagpieWebView.Coordinator)?.firstFrame.detach()
     web.stopLoading()
     web.navigationDelegate = nil
     web.uiDelegate = nil
@@ -478,6 +479,7 @@ final class NativePageSession: ObservableObject {
   }
 
   func synchronize(resuming: Bool = false) {
+    (retained?.navigationDelegate as? NativeMagpieWebView.Coordinator)?.firstFrame.setActive(canPresent)
     if !recoveryAllowed { pauseRecovery() }
     switch recovery.action(active: recoveryAllowed && !pageIsLoading, local: !pageIsRemote, resuming: resuming) {
     case .rebuild: retry(automatic: true); return
