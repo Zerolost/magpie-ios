@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 MODULE = "github.com/MoeForge/moejs"
-VERSION = "v0.1.0"
+VERSION = "v0.2.0-alpha.6"
 
 
 def replace_once(path: Path, old: str, new: str) -> None:

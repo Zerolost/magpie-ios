@@ -42,11 +42,13 @@ def apply(root: Path) -> None:
   for signature, cleanup in [('func EndHosts() {','iosWorkerState(true)'),('func RestartFor(specs ...string) {','iosStopWorkers(specs...)')]:
     edit(plugins / 'host.go', signature, signature + '\n\t' + cleanup)
   gateway: Path = plugins / 'gateway.go'
-  edit(gateway, '\n\t"sync"\n', '\n')
   edit(gateway, '\n\t"context"\n', '\n')
-  edit(gateway, '\tfor _, e := range Load().Plugins {\n\t\tif !e.Off && Gateway(Target(e.Spec)) != "" {', """  catalog,_ := IOSActiveCatalog()
-  for _, e := range catalog.Entries {
-    if root:=catalog.Resolve(e.Spec); root!="" && Gateway(root)!="" {""")
+  edit(gateway, '\tfor _, e := range list().Plugins {\n\t\tif e.Off {\n\t\t\tcontinue\n\t\t}\n\t\tt := Target(e.Spec)', '''	catalog, _ := IOSActiveCatalog()
+	for _, e := range catalog.Entries {
+		t := catalog.Resolve(e.Spec)
+		if t == "" {
+			continue
+		}''')
   edit(gateway, '// GatewayStates asks', '', '// HasGateway avoids')
   edit(gateway, '// GatewayRun belongs', '', '// SignInEvent is')
   source: str = gateway.read_text()
@@ -127,7 +129,7 @@ func compile(e plugin.Entry, file string) (*mw, error) {''')
   assets: Path = gui / 'assets'
   marker: str = 'document.getElementById("magpie-ios-native-shell")'
   edit(assets / 'app.js', 'async function show(v) {', f'async function show(v) {{\n  if (v === "agents" && {marker}) v = "providers";')
-  edit(assets / 'start.js', '  const asked = params.get("view");', f'  const asked = params.get("view");\n  if ({marker} && (!asked || asked === "agents")) return "providers";')
+  edit(assets / 'start.js', '  const asked = earlyView || params.get("view");', f'  const asked = earlyView || params.get("view");\n  if ({marker} && (!asked || asked === "agents")) return "providers";')
   edit(assets / 'plugins.js', '  let query = "";', f'  if ({marker}) tab = "installed";\n  let query = "";')
   line: str = '    if (e.tools?.length && !e.off && !ask) who.append(toolsLine(e.tools, e));'
   edit(assets / 'plugins.js', line, line + '\n' + (overlay / 'try_tool.js').read_text())
@@ -143,8 +145,9 @@ func compile(e plugin.Entry, file string) (*mw, error) {''')
 }
 
 func iosWindowParts() (pages []pluginPage, panels []pluginPanel, partial bool, failure error) {''')
-  edit(pages, '\tfor _, e := range plugin.Load().Plugins {\n\t\tif e.Off {\n\t\t\tcontinue\n\t\t}\n\t\tw, only := plugin.Window(plugin.Target(e.Spec))', '''  catalog,err := plugin.IOSActiveCatalog()
+  edit(pages, '\tl := plugin.Load()\n\t// a service another plugin\'s shares a port with runs on one of its own\n\tmoved := plugin.MovedServices(l)\n\tfor _, e := range l.Plugins {\n\t\tif e.Off {\n\t\t\tcontinue\n\t\t}\n\t\tw, only := plugin.Window(plugin.Target(e.Spec))', '''  catalog,err := plugin.IOSActiveCatalog()
   if err!=nil {return nil,nil,false,err}
+  moved:=plugin.MovedServices(plugin.List{Plugins:catalog.Entries})
   for _,e:=range catalog.Entries {
     root:=catalog.Resolve(e.Spec)
     if root=="" {continue}
@@ -230,7 +233,7 @@ func iosWindowParts() (pages []pluginPage, panels []pluginPanel, partial bool, f
 """, '  const ghListing =')
   edit(market, '  async function refresh() {', (overlay / 'installed.js').read_text(), '  // A plugin installed')
   edit(market, '      await refresh();\n      if (done) done();', '      if (op === "remove" || op === "batch-remove") await refresh(r, true)\n      else await refresh()\n      if (done) done();')
-  edit(market, 'if (op === "batch-off" || op === "batch-remove") await refresh().catch(() => {});', 'if (op === "remove" || op === "batch-off" || op === "batch-remove") await refresh(null, true).catch(() => {});')
+  edit(market, 'if (op === "update" || op === "batch-off" || op === "batch-remove") await refresh().catch(() => {});', 'if (op === "update" || op === "remove" || op === "batch-off" || op === "batch-remove") await refresh(null, true).catch(() => {});')
   edit(market, 'const mark = backAt = performance.now();', 'const revision = installedRevision; const mark = backAt = performance.now();')
   edit(market, 'if (backAt !== mark) return;', 'if (revision !== installedRevision || backAt !== mark) return;')
   edit(market, '      const mark = backAt;', '      const revision = installedRevision; const mark = backAt;')
