@@ -13,7 +13,8 @@
   <a href="https://github.com/Zerolost/magpie-ios/releases/latest"><strong>下载 IPA</strong></a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#本地构建">本地构建</a> ·
-  <a href="https://github.com/Zerolost/magpie-ios/issues">反馈问题</a>
+  <a href="https://github.com/Zerolost/magpie-ios/issues">反馈问题</a> ·
+  <a href="https://t.me/+SOe_wqNNiCpjOWJh">Telegram 交流群</a>
 </p>
 
 <p align="center">
