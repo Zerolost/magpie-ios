@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/magpie-dark.png">
-    <img src="docs/images/magpie.png" width="88" height="88" alt="Magpie 喜鹊图标">
+    <img src="docs/images/magpie.png" width="96" height="96" alt="Magpie iOS · 喜鹊衔果">
   </picture>
 </p>
 
