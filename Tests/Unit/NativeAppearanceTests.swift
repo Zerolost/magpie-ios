@@ -168,6 +168,14 @@ final class NativeAppearanceTests: XCTestCase {
     XCTAssertTrue(frame.shown)
     XCTAssertNil(cover.superview)
     frame.protect()
+    frame.checkCanvas = true
+    _ = try await web.magpieScript("document.body.style.backgroundColor = '#f3f3f5'; window.requestAnimationFrame = () => 1; return true")
+    let delayedCover: UIView = try XCTUnwrap(surface.subviews.last)
+    frame.revealWhenPainted()
+    for _ in 0..<60 where delayedCover.superview != nil { try await Task.sleep(nanoseconds: 100_000_000) }
+    XCTAssertTrue(frame.shown)
+    XCTAssertNil(delayedCover.superview)
+    frame.protect()
     XCTAssertFalse(frame.shown)
     frame.detach()
     XCTAssertFalse(surface.subviews.contains { $0.accessibilityIdentifier == "magpie.web.preparing" })

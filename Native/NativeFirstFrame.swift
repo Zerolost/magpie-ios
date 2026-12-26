@@ -98,7 +98,10 @@ final class NativeFirstFrame {
     painting = true
     let next: Int = generation
     fallback = Task { @MainActor [weak self] in
-      try? await Task.sleep(nanoseconds: 3_000_000_000)
+      try? await Task.sleep(nanoseconds: 900_000_000)
+      guard !Task.isCancelled, self?.generation == next else { return }
+      self?.verifySurface(next)
+      try? await Task.sleep(nanoseconds: 11_100_000_000)
       guard !Task.isCancelled, let self, self.generation == next, !self.shown else { return }
       self.invalidate()
       self.stalled?()
@@ -124,6 +127,20 @@ final class NativeFirstFrame {
         if pixels[i + 3] > 0 && max(pixels[i], pixels[i + 1], pixels[i + 2]) >= 8 { colored += 1 }
       }
       return colored >= 4
+    }
+  }
+
+  private func verifySurface(_ next: Int) {
+    guard generation == next, painting, active, visible, let view, view.window != nil,
+          !view.bounds.isEmpty, !view.isLoading else { return }
+    let configuration: WKSnapshotConfiguration = WKSnapshotConfiguration()
+    configuration.afterScreenUpdates = false
+    configuration.rect = view.bounds
+    configuration.snapshotWidth = 24
+    view.takeSnapshot(with: configuration) { [weak self, weak view] image, _ in
+      guard let self, self.generation == next, self.painting, self.ready, self.active,
+            let view, self.view === view, !view.isLoading, let image, Self.hasCanvas(image) else { return }
+      self.reveal(generation: next)
     }
   }
 

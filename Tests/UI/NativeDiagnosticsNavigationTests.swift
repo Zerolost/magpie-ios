@@ -34,10 +34,13 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
         start.press(forDuration: 0.08, thenDragTo: finish, withVelocity: .slow, thenHoldForDuration: 0.35)
       }
       XCTAssertTrue(exposed(), name)
-      let expected: String = control.value as? String == "1" ? "0" : "1"
+      let initial: String? = control.value as? String
+      XCTAssertTrue(initial == "0" || initial == "1", name)
+      let expected: String = initial == "1" ? "0" : "1"
       control.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.25)).tap()
-      let changed: XCTNSPredicateExpectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: control)
-      XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed, name)
+      let updated: XCUIElement = app.switches.matching(NSPredicate(format: "identifier == %@ AND value == %@", "magpie.diagnostics." + name, expected)).firstMatch
+      XCTAssertTrue(updated.waitForExistence(timeout: 15), name)
+      XCTAssertEqual(app.switches["magpie.diagnostics." + name].firstMatch.value as? String, expected, name)
     }
     let chart: XCUIElement = app.descendants(matching: .any)["magpie.diagnostics.chart"].firstMatch
     XCTAssertFalse(panel.exists)
