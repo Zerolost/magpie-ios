@@ -14,15 +14,6 @@ type mobileObserver struct {
 	timeout time.Duration
 }
 
-type GatewayRun struct {
-	Body      json.RawMessage
-	begun     []byte
-	Quiet     bool
-	mu        sync.Mutex
-	observers []mobileObserver
-	budget    time.Duration
-}
-
 var mobileStats = struct {
 	sync.Mutex
 	bySpec map[string]GatewayState
@@ -94,7 +85,7 @@ func GatewayBegin(ctx context.Context, body []byte, info GatewayContext) *Gatewa
 	budget := seen.budget
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	run := &GatewayRun{Body: body, begun: body, Quiet: true, budget: budget}
+	run := &GatewayRun{Body: body, Quiet: true, wait: max(gatewayStart, budget+time.Second)}
 	catalog, _ := IOSActiveCatalog()
 	for _, e := range catalog.Entries {
 		if ctx.Err() != nil {
@@ -110,6 +101,7 @@ func GatewayBegin(ctx context.Context, body []byte, info GatewayContext) *Gatewa
 		}
 		run.apply(ctx, e, &info, file, gatewayTimeout(e.Options, seen.packages[root].options))
 	}
+	run.begun = run.Body
 	return run
 }
 
@@ -162,7 +154,7 @@ func (r *GatewayRun) Finish(ctx context.Context, reply json.RawMessage, success 
 	}
 	r.mu.Lock()
 	list := r.observers
-	budget := r.budget
+	budget := r.wait
 	r.observers = nil
 	r.mu.Unlock()
 	if len(list) == 0 {
