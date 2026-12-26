@@ -25,7 +25,7 @@ struct NativeRuntimeLogView: View {
   var body: some View {
     let snapshot: [NativeRuntimeLog.Event] = sourceEvents
     let matches: [NativeRuntimeLog.Event] = log.filteredEvents(snapshot, query: searchText, level: selectedLevel, stage: selectedStage)
-    let newest: [NativeRuntimeLog.Event] = Array(matches.reversed())
+    let newest: ReversedCollection<[NativeRuntimeLog.Event]> = matches.reversed()
     return List {
       Section {
         HStack(spacing: 12) {
@@ -247,8 +247,9 @@ private struct NativeRuntimeLogRow: View {
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
         }
-        if !event.requestLabel.isEmpty {
-          Text(event.requestLabel)
+        let requestLabel: String = event.requestLabel
+        if !requestLabel.isEmpty {
+          Text(requestLabel)
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
         }

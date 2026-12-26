@@ -4,6 +4,7 @@ enum NativeSettingsPage: String, CaseIterable, Hashable {
   case service = "服务与后台"
   case gateway = "本机代理与局域网"
   case webShare = "网页共享"
+  case tailscale = "Tailscale"
   case files = "文件分享"
   case storage = "缓存与插件数据"
   case diagnostics = "诊断模式"
@@ -91,7 +92,14 @@ struct NativeSettingsGroup: Identifiable {
           "共享管理网页", "监听地址", "网页端口", "刷新网页地址", "浏览器证书", "浏览器证书 › 导出 CA 证书",
           "显示网页密钥", "复制网页密钥", "隐藏网页密钥", "更换网页密钥"
         ],
-        keywords: "局域网管理网页 共享地址 HTTPS 指纹 SHA256 Wi-Fi 个人热点 LAN Web Key 3426")
+        keywords: "局域网管理网页 共享地址 HTTPS 指纹 SHA256 Wi-Fi 个人热点 LAN Web Key 3426"),
+      NativeSettingsEntry("magpie.settings.tailscale", .push(.tailscale), "link",
+        detail: "仅 Magpie 内的私网连接、设备与路由",
+        controls: [
+          "连接 Tailscale", "启动时自动连接", "前往网页登录", "临时授权密钥", "主机名", "HTTPS 控制服务器",
+          "网络状态", "退出节点", "接受子网路由", "分享本机 API", "分享端口", "MagicDNS", "测试延迟", "注销此设备"
+        ],
+        keywords: "tailnet tsnet headscale authkey ping exit node ACL 断开 重连 VPN 在线 IP 私有网络")
     ]),
     Self(id: "数据", entries: [
       NativeSettingsEntry("magpie.settings.files", .push(.files), "doc.on.doc",

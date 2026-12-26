@@ -13,6 +13,8 @@ struct MagpieNativeApp: App {
         Color.clear
       } else {
         NativeRootView()
+          .modifier(NativeTailLifecycle())
+          .task { NativeTailscaleModel.shared.restore() }
       }
     }
   }

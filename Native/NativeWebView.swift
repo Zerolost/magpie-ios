@@ -653,7 +653,9 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
   }
 
   func updateUIView(_ surface: NativeWebSurface, context: Context) {
-    surface.overrideUserInterfaceStyle = appearance.interfaceStyle
+    if surface.overrideUserInterfaceStyle != appearance.interfaceStyle {
+      surface.overrideUserInterfaceStyle = appearance.interfaceStyle
+    }
     context.coordinator.applyAppearance(appearance)
     context.coordinator.applyBottom(bottom)
     context.coordinator.update(url: url, reloadRevision: reload)
@@ -728,7 +730,8 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
       NotificationCenter.default.addObserver(self, selector: #selector(restoreViewport), name: UIResponder.keyboardDidHideNotification, object: nil)
     }
 
-    func applyAppearance(_ appearance: NativeInterfaceAppearance) {
+    func applyAppearance(_ appearance: NativeInterfaceAppearance, newDocument: Bool = false) {
+      guard newDocument || self.appearance != appearance else { return }
       self.appearance = appearance
       guard let webView else { return }
       webView.overrideUserInterfaceStyle = appearance.interfaceStyle
@@ -825,7 +828,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
         return
       }
       canRefresh = true
-      applyAppearance(appearance)
+      applyAppearance(appearance, newDocument: true)
       appliedBottom = nil
       applyBottom(CGFloat(bottom))
       firstFrame.revealWhenPainted()

@@ -77,6 +77,7 @@ type tailRuntime struct {
 }
 
 var phoneTail tailRuntime
+var tailCurrentShare atomic.Pointer[sharedListener]
 var tailName = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 
 func (c tailSettings) valid() bool {
@@ -91,6 +92,7 @@ func (c tailSettings) valid() bool {
 }
 func (r *tailRuntime) stopShare() {
 	if r.share != nil {
+		tailCurrentShare.CompareAndSwap(r.share, nil)
 		r.share.socket.Close()
 		r.share.server.Close()
 		r.share = nil
@@ -201,6 +203,7 @@ func (r *tailRuntime) configure(ctx context.Context, c tailSettings, st *ipnstat
 		r.stopShare()
 		r.share = candidate
 		if candidate != nil {
+			tailCurrentShare.Store(candidate)
 			go candidate.serve()
 		}
 	}
@@ -265,8 +268,7 @@ func (r *tailRuntime) proxyDial(ctx context.Context, network, address string) (n
 	if target, ok := route.Match(host); ok {
 		return route.Dial(ctx, network, net.JoinHostPort(target, port))
 	}
-	var d net.Dialer
-	return d.DialContext(ctx, network, address)
+	return tailProxyDirect(ctx, network, address)
 }
 func (r *tailRuntime) command(root string, req tailRequest) tailStatus {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)

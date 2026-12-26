@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"io"
 	"net"
 	"net/netip"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 var tailProxyDenied = [...]netip.Prefix{
@@ -42,6 +44,20 @@ func tailProxyAllowedIP(ip netip.Addr) bool {
 		}
 	}
 	return true
+}
+
+func tailProxyDirect(ctx context.Context, network, address string) (net.Conn, error) {
+	if network != "tcp" {
+		return nil, syscall.EACCES
+	}
+	dialer := net.Dialer{Control: func(_, resolved string, _ syscall.RawConn) error {
+		addr, err := netip.ParseAddrPort(resolved)
+		if err != nil || addr.Port() == 0 || !tailProxyAllowedIP(addr.Addr()) {
+			return syscall.EACCES
+		}
+		return nil
+	}}
+	return dialer.DialContext(ctx, network, address)
 }
 
 func tailProxyHost(raw string) (string, bool) {

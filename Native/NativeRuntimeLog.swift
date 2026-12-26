@@ -238,13 +238,15 @@ final class NativeRuntimeLog: ObservableObject {
     }
 
     var requestLabel: String {
-      [traceID.map { "#\($0)" }, method?.title, endpoint?.title].compactMap { $0 }.joined(separator: " · ")
+      guard traceID != nil || method != nil || endpoint != nil else { return "" }
+      return [traceID.map { "#\($0)" }, method?.title, endpoint?.title].compactMap { $0 }.joined(separator: " · ")
     }
 
     var message: String {
       var parts = [stage.title]
       if let source { parts.append(source.title) }
-      if !requestLabel.isEmpty { parts.append(requestLabel) }
+      let label: String = requestLabel
+      if !label.isEmpty { parts.append(label) }
       parts.append(outcome.title)
       if let failurePoint { parts.append(failurePoint.title) }
       if let sentBytes { parts.append("传输读取 \(sentBytes) B") }
@@ -323,6 +325,7 @@ final class NativeRuntimeLog: ObservableObject {
 
   static let shared: NativeRuntimeLog = NativeRuntimeLog()
   private let capacity: Int
+  private var cachedEvents: [Event]?
   private var slots: [Event?]
   private var next = 0
   private var count = 0
@@ -336,7 +339,15 @@ final class NativeRuntimeLog: ObservableObject {
   }
 
   var events: [Event] {
-    (0..<count).compactMap { slots[(next - count + $0 + capacity) % capacity] }
+    if let cachedEvents { return cachedEvents }
+    var snapshot: [Event] = []
+    snapshot.reserveCapacity(count)
+    if count == capacity {
+      for case let event? in slots[next...] { snapshot.append(event) }
+    }
+    for case let event? in slots[..<next] { snapshot.append(event) }
+    cachedEvents = snapshot
+    return snapshot
   }
 
   var retainedCount: Int { count }
@@ -371,19 +382,30 @@ final class NativeRuntimeLog: ObservableObject {
   }
 
   func filteredEvents(_ source: [Event], query: String, level: Level? = nil, stage: Stage? = nil) -> [Event] {
-    let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
-    if terms.isEmpty && level == nil && stage == nil { return source }
+    var traceID: UInt64?
+    var terms: [String] = []
+    for term in query.split(whereSeparator: \.isWhitespace) {
+      if term.hasPrefix("#") {
+        guard let id = UInt64(term.dropFirst()), term == "#\(id)",
+              traceID == nil || traceID == id else { return [] }
+        traceID = id
+      } else {
+        terms.append(String(term))
+      }
+    }
+    if terms.isEmpty && traceID == nil && level == nil && stage == nil { return source }
     return source.filter { event in
-      (level == nil || event.level == level) &&
-        (stage == nil || event.stage == stage) &&
-        terms.allSatisfy { term in
-          if term.hasPrefix("#") { return event.traceID.map { "#\($0)" == term } ?? false }
-          return event.searchableText.localizedCaseInsensitiveContains(term)
-        }
+      if let level, event.level != level { return false }
+      if let stage, event.stage != stage { return false }
+      if let traceID, event.traceID != traceID { return false }
+      if terms.isEmpty { return true }
+      let text: String = event.searchableText
+      return terms.allSatisfy { text.localizedCaseInsensitiveContains($0) }
     }
   }
 
   func clear() {
+    cachedEvents = nil
     slots = Array(repeating: nil, count: capacity)
     next = 0
     count = 0
@@ -423,6 +445,7 @@ final class NativeRuntimeLog: ObservableObject {
   }
 
   private func append(_ event: Event) {
+    cachedEvents = nil
     if count == capacity { overwrittenCount += 1 }
     slots[next] = event
     next = (next + 1) % capacity

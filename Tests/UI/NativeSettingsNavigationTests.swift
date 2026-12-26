@@ -32,6 +32,28 @@ final class NativeSettingsNavigationTests: XCTestCase {
     XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 8))
   }
 
+  func testTailscaleSearchOpensPanelWithNetworkDisabledInTestingMode() {
+    let app: XCUIApplication = openSettings()
+    let search: XCUIElement = app.searchFields.firstMatch
+    XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    search.tap()
+    search.typeText("magicdns")
+    let entry: XCUIElement = app.descendants(matching: .any)["magpie.settings.tailscale"].firstMatch
+    XCTAssertTrue(entry.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    entry.tap()
+    let bar: XCUIElement = app.navigationBars["Tailscale"].firstMatch
+    XCTAssertTrue(bar.waitForExistence(timeout: 8))
+    for key in ["enabled", "automatic"] {
+      let toggle: XCUIElement = app.switches["magpie.tailscale." + key].firstMatch
+      XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+      XCTAssertFalse(toggle.isEnabled)
+      XCTAssertEqual(toggle.value as? String, "0")
+    }
+    XCTAssertFalse(app.buttons["magpie.tailscale.login"].exists)
+    bar.buttons.firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 8))
+  }
+
   func testFilePickerRemainsIsolatedAndMissingQueryShowsEmptyState() {
     let app: XCUIApplication = openSettings()
     let files: XCUIElement = app.descendants(matching: .any)["magpie.settings.files"].firstMatch

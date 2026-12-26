@@ -12,12 +12,16 @@ final class NativePageDataStores {
 
   func store(for id: UUID?) -> WKWebsiteDataStore {
     guard let id else { return .default() }
+    let store: WKWebsiteDataStore
     if #available(iOS 17.0, *), persistentRemote {
-      return WKWebsiteDataStore(forIdentifier: id)
+      store = WKWebsiteDataStore(forIdentifier: id)
+    } else if let existing: WKWebsiteDataStore = temporary[id] {
+      store = existing
+    } else {
+      store = .nonPersistent()
+      temporary[id] = store
     }
-    if let existing = temporary[id] { return existing }
-    let store = WKWebsiteDataStore.nonPersistent()
-    temporary[id] = store
+    NativeTailProxy.attach(store)
     return store
   }
 
@@ -30,6 +34,11 @@ final class NativePageDataStores {
   }
 
   func removeTemporaryStore(for id: UUID) {
-    temporary[id] = nil
+    if persistentRemote {
+      NativeTailProxy.detach(identifier: id)
+    }
+    if let store: WKWebsiteDataStore = temporary.removeValue(forKey: id) {
+      NativeTailProxy.detach(store)
+    }
   }
 }

@@ -171,11 +171,14 @@ func (p *tailProxy) serve(c *net.TCPConn) {
 	ctx, cancel := context.WithTimeout(p.ctx, tailProxyDialTimeout)
 	up, err := p.dial(ctx, "tcp", dst)
 	cancel()
-	if err != nil || up == nil {
+	if up != nil {
+		defer up.Close()
+	}
+	if p.ctx.Err() != nil {return}
+	if err != nil || up == nil || up.RemoteAddr() == nil {
 		tailProxyReply(c, 5)
 		return
 	}
-	defer up.Close()
 	remote, err := netip.ParseAddrPort(up.RemoteAddr().String())
 	if err != nil || !tailProxyAllowedIP(remote.Addr()) {
 		tailProxyReply(c, 2)

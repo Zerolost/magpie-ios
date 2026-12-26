@@ -82,6 +82,11 @@ passed: list[str] = sorted(name for name, action in results.items() if action ==
 failed: list[str] = sorted(name for name, action in results.items() if action == 'fail')
 skipped: list[str] = sorted(name for name, action in results.items() if action == 'skip')
 required: set[str] = {
+  'TestIOSPrivateNodeSettings','TestIOSPrivateRouting','TestIOSPrivateNodePair','TestTailProxySession','TestTailProxyDestinations',
+  'TestIOSWebShareHandlerPackedAssets','TestIOSMobileEditorRows',
+  'TestMobileProviderCheckinDispatch','TestMobileProviderAccountMethods','TestMobileProviderCheckRejectsUnreachableFallback',
+  'TestIOSNPMRaccoonChatTransport/Checkin','TestIOSNPMNode22ChildProcessDifferential','TestIOSNPMNode22ChildProcessInstalled',
+  'TestIOSNPMNode22ChildProcessBoundaries','TestIOSNPMNode22ChildProcessServiceLifecycle','TestIOSNPMNode22ChildProcessExit',
   'TestIOSProxyNoDiscovery','TestIOSProxyExplicit','TestIOSProxyDispatchFailure','TestIOSProxySocketIsolation',
   'TestIOSProxyAccountReuse','TestIOSProxyHandshakeChange','TestIOSProxyHealthRevision','TestIOSProxyProbeLimit','TestIOSProxyLatencyExpiry',
   'TestIOSNPMNodeDataProtocol','TestIOSNPMNodeDataBounds','TestIOSNPMNodeDataIsolation',

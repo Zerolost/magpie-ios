@@ -183,6 +183,9 @@ func MagpieStart(rootPath *C.char) (result *C.char) {
 
 //export MagpieStop
 func MagpieStop() {
+	phoneTail.Lock()
+	defer phoneTail.Unlock()
+	phoneTail.stopShare()
 	runtimeLock.Lock()
 	defer runtimeLock.Unlock()
 	defer func() {

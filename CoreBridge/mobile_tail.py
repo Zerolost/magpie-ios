@@ -62,5 +62,5 @@ func (s *Server) MagpieDial(ctx context.Context, network, address string) (net.C
 '''
   (target / script).write_text(ts)
   run('mod','edit',f'-require={MODULE}@{VERSION}',f'-replace={MODULE}=../{target.name}')
-  run('list','-mod=mod','-deps','-tags=nogui','./cmd/magpieios')
+  run('list','-mod=mod','-deps','-test','-tags=nogui','./cmd/magpieios')
   run('list','-mod=mod','-deps','-tags=nogui','./cmd/magpieios',ios=True)

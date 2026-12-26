@@ -48,6 +48,9 @@ struct NativeSettingsScreen: View {
     case .webShare:
       NativeSettingsSharingView(model: model, onShareFile: onShareFile)
         .navigationTitle(page.rawValue)
+    case .tailscale:
+      NativeTailscaleView(model: .shared, host: model, onShareFile: onShareFile)
+        .navigationTitle(page.rawValue)
     case .files:
       NativeSettingsFilesView(model: model, onShareFile: onShareFile)
         .navigationTitle(page.rawValue)
@@ -166,6 +169,7 @@ private struct NativeSettingsList: View {
       }
     case .gateway: return localState == .running ? (gatewayEnabled ? "已共享" : "仅本机") : nil
     case .webShare: return webShare.info.enabled ? "已开启" : "已关闭"
+    case .tailscale: return "仅 Magpie"
     case .about: return version
     case .files, .storage, .diagnostics, .updates, .appearance: return nil
     }

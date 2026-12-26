@@ -36,7 +36,7 @@ final class NativeSettingsCatalogTests: XCTestCase {
     let queries: [(String, String)] = [
       ("亮屏", "service"), ("静音循环播放", "service"), ("定位", "service"),
       ("停止本地服务", "service"), ("锁屏", "service"),
-      (" ＡＰＩ  密钥 ", "gateway"), ("api密钥", "gateway"), ("局域网 端口 api", "gateway"),
+      ("api密钥", "gateway"), ("局域网 端口 api", "gateway"),
       ("个人热点", "webShare"), ("网页密钥", "webShare"),
       ("选择文件", "files"), ("清理插件数据", "storage"), ("存储空间", "storage"), ("webdav", "sync"), ("悬浮窗", "diagnostics"),
       ("悬浮窗内显示曲线", "diagnostics"), ("运行日志", "diagnostics"), ("事件详情", "diagnostics"),
@@ -61,8 +61,20 @@ final class NativeSettingsCatalogTests: XCTestCase {
     }
   }
 
-  func testSharedTermsKeepBothNetworkPagesInOrderWithoutDuplicates() {
-    for query in ["证书", "端口", "密钥", "wi-fi", "WIFI", "SHA-256 指纹"] {
+  func testTailscaleSearchFindsInAppNetworkingAndSettings() {
+    for query in ["Ｔａｉｌｓｃａｌｅ", "tailnet", "MagicDNS", "退出节点", "子网路由", "控制服务器", "分享本机 API", "ping"] {
+      XCTAssertEqual(entries(query).map(\.id), ["magpie.settings.tailscale"], query)
+    }
+    XCTAssertEqual(entries("自动连接").first?.detail, "启动时自动连接")
+    XCTAssertEqual(entries("授权密钥").map(\.action), [.push(.tailscale)])
+  }
+
+  func testSharedTermsKeepNetworkPagesInOrderWithoutDuplicates() {
+    XCTAssertEqual(entries(" ＡＰＩ  密钥 ").map(\.action), [.push(.gateway), .push(.tailscale)])
+    for query in ["端口", "密钥"] {
+      XCTAssertEqual(entries(query).map(\.action), [.push(.gateway), .push(.webShare), .push(.tailscale)], query)
+    }
+    for query in ["证书", "wi-fi", "WIFI", "SHA-256 指纹"] {
       XCTAssertEqual(entries(query).map(\.action), [.push(.gateway), .push(.webShare)], query)
     }
     XCTAssertTrue(NativeSettingsGroup.matching("网页密钥 亮屏").isEmpty)

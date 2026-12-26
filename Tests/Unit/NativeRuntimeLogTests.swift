@@ -156,6 +156,28 @@ final class NativeRuntimeLogTests: XCTestCase {
     XCTAssertEqual(log.filteredEvents(log.events, query: "", stage: .modelDirectory).count, 2)
   }
 
+  func testFrozenSnapshotSurvivesOverwriteAndMixedTraceSearch() throws {
+    let log: NativeRuntimeLog = NativeRuntimeLog(capacity: 2)
+    log.setEnabled(true)
+    defer { log.setEnabled(false) }
+    log.ingestCoreEvents(Data("""
+      [
+        {"time":1000,"stage":"provider_fetch","outcome":"http_status","status":503,"trace_id":42},
+        {"time":2000,"stage":"provider_fetch","outcome":"http_status","status":504,"trace_id":42}
+      ]
+      """.utf8))
+    let frozen: [NativeRuntimeLog.Event] = log.events
+    log.record(stage: .navigation, outcome: .completed, status: 200)
+    XCTAssertEqual(log.events.map(\.status), [504, 200])
+    let matches: [NativeRuntimeLog.Event] = log.filteredEvents(frozen, query: "http #42 模型请求 #42")
+    XCTAssertEqual(matches.reversed().map(\.status), [504, 503])
+    XCTAssertTrue(log.filteredEvents(frozen, query: "#042").isEmpty)
+    XCTAssertTrue(log.filteredEvents(frozen, query: "#42 #43").isEmpty)
+    let data: Data = Data(log.export(events: matches).utf8)
+    let rows: [[String: Any]] = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+    XCTAssertEqual(rows.map { $0["status"] as? Int }, [503, 504])
+  }
+
   func testFilteredExportContainsOnlySelectedSanitizedRows() throws {
     let log: NativeRuntimeLog = NativeRuntimeLog(capacity: 8)
     log.setEnabled(true)
