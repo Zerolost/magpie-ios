@@ -16,6 +16,7 @@ type mobileObserver struct {
 
 type GatewayRun struct {
 	Body      json.RawMessage
+	begun     []byte
 	Quiet     bool
 	mu        sync.Mutex
 	observers []mobileObserver
@@ -89,10 +90,11 @@ func GatewayBegin(ctx context.Context, body []byte, info GatewayContext) *Gatewa
 	if ctx.Err() != nil || !HasGateway() || !json.Valid(body) {
 		return nil
 	}
-	budget := gatewayLook().budget
+	seen := gatewayLook()
+	budget := seen.budget
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	run := &GatewayRun{Body: body, Quiet: true, budget: budget}
+	run := &GatewayRun{Body: body, begun: body, Quiet: true, budget: budget}
 	catalog, _ := IOSActiveCatalog()
 	for _, e := range catalog.Entries {
 		if ctx.Err() != nil {
@@ -106,13 +108,13 @@ func GatewayBegin(ctx context.Context, body []byte, info GatewayContext) *Gatewa
 		if file == "" {
 			continue
 		}
-		run.apply(ctx, e, &info, file)
+		run.apply(ctx, e, &info, file, gatewayTimeout(e.Options, seen.packages[root].options))
 	}
 	return run
 }
 
-func (r *GatewayRun) apply(parent context.Context, e Entry, info *GatewayContext, file string) {
-	ctx, cancel := context.WithTimeout(parent, gatewayTimeout(e.Options))
+func (r *GatewayRun) apply(parent context.Context, e Entry, info *GatewayContext, file string, timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	start := time.Now()
 	vm, err := mobileOpen(ctx, file)
@@ -143,11 +145,15 @@ func (r *GatewayRun) apply(parent context.Context, e Entry, info *GatewayContext
 			}
 		}
 		if result.Observe {
-			r.observers = append(r.observers, mobileObserver{vm: vm, timeout: gatewayTimeout(e.Options)})
+			r.observers = append(r.observers, mobileObserver{vm: vm, timeout: timeout})
 			r.Quiet = false
 		}
 		mobileResult(e.Spec, start, vm.outcome, vm.count)
 	}
+}
+
+func (r *GatewayRun) isOwn(body []byte) bool {
+	return len(body) != 0 && len(body) == len(r.begun) && &body[0] == &r.begun[0]
 }
 
 func (r *GatewayRun) Finish(ctx context.Context, reply json.RawMessage, success bool, request ...json.RawMessage) {
@@ -221,7 +227,7 @@ func GatewaySignIn(ctx context.Context, ev SignInEvent) {
 			if file == "" {
 				continue
 			}
-			deadline, cancel := context.WithTimeout(total, gatewayTimeout(e.Options))
+			deadline, cancel := context.WithTimeout(total, gatewayTimeout(e.Options, gatewayLook().packages[root].options))
 			if vm, err := mobileOpen(deadline, file); err == nil {
 				if e.Options == nil {
 					e.Options = map[string]any{}
