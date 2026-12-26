@@ -29,7 +29,7 @@ struct NativeRuntimeLogView: View {
     return List {
       Section {
         HStack(spacing: 12) {
-          Label(frozenEvents == nil ? "实时记录" : "显示已暂停", systemImage: frozenEvents == nil ? "dot.radiowaves.left.and.right" : "pause.circle")
+          Label(log.isEnabled ? (frozenEvents == nil ? "实时记录" : "显示已暂停") : "未启用诊断", systemImage: log.isEnabled && frozenEvents == nil ? "dot.radiowaves.left.and.right" : "pause.circle")
             .font(.subheadline.weight(.medium))
             .contentTransition(.opacity)
             .magpieMotion(value: frozenEvents == nil)
@@ -71,6 +71,7 @@ struct NativeRuntimeLogView: View {
       } footer: {
         Text("列表只暂停显示，诊断采集仍会继续。最多保留最近 \(log.maximumCount) 条。关闭诊断模式会清空记录。")
       }
+      .listRowBackground(NativePalette.card)
 
       Section {
         if newest.isEmpty {
@@ -108,6 +109,7 @@ struct NativeRuntimeLogView: View {
         }
         .accessibilityIdentifier("magpie.diagnostics.log.header")
       }
+      .listRowBackground(NativePalette.card)
     }
     .listStyle(.insetGrouped)
     .magpiePage()
@@ -333,6 +335,7 @@ private struct NativeRuntimeLogEventDetail: View {
         } footer: {
           Text("摘要只含分类和计数，不含网址、请求头、正文或密钥。")
         }
+        .listRowBackground(NativePalette.card)
       }
       .magpiePage()
       .navigationTitle("事件详情")

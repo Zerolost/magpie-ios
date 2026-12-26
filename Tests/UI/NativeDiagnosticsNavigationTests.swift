@@ -39,15 +39,46 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
       let changed: XCTNSPredicateExpectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: control)
       XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed, name)
     }
+    let chart: XCUIElement = app.descendants(matching: .any)["magpie.diagnostics.chart"].firstMatch
     XCTAssertFalse(panel.exists)
+    XCTAssertFalse(chart.exists)
     toggle("enabled")
+    XCTAssertFalse(panel.exists)
     toggle("frames")
     toggle("curve")
+    let bar: XCUIElement = app.navigationBars["诊断模式"].firstMatch
+    func chartVisible() -> Bool {
+      guard chart.exists else { return false }
+      return chart.frame.minY >= bar.frame.maxY && chart.frame.maxY < tabs.frame.minY
+    }
+    for _ in 0..<6 where !chartVisible() {
+      let start: XCUICoordinate = app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.63))
+      let finish: XCUICoordinate = start.withOffset(CGVector(dx: 0, dy: -160))
+      start.press(forDuration: 0.08, thenDragTo: finish, withVelocity: .slow, thenHoldForDuration: 0.35)
+    }
+    XCTAssertTrue(chartVisible())
+    XCTAssertTrue(chart.label.contains("帧率曲线"))
+    XCTAssertTrue(chart.label.contains("30"))
+    let measured: NSPredicate = NSPredicate(format: "value CONTAINS 'FPS' AND value CONTAINS '最低' AND value CONTAINS '最高'")
+    let samples: XCTNSPredicateExpectation = XCTNSPredicateExpectation(predicate: measured, object: chart)
+    XCTAssertEqual(XCTWaiter.wait(for: [samples], timeout: 12), .completed)
+    XCTAssertFalse(panel.exists)
+    let embedded: XCTAttachment = XCTAttachment(screenshot: app.screenshot())
+    embedded.name = "Magpie-Diagnostics-Embedded"
+    embedded.lifetime = .keepAlways
+    add(embedded)
+    app.swipeDown()
     toggle("overlay")
     XCTAssertTrue(panel.waitForExistence(timeout: 10))
     let fps: NSPredicate = NSPredicate(format: "label CONTAINS 'FPS'")
     let ready: XCTNSPredicateExpectation = XCTNSPredicateExpectation(predicate: fps, object: panel)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
+    toggle("overlay.curve")
+    toggle("curve")
+    XCTAssertTrue(chart.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(panel.exists)
+    XCTAssertEqual(app.switches["magpie.diagnostics.overlay.curve"].firstMatch.value as? String, "1")
+    toggle("curve")
     let shot: XCTAttachment = XCTAttachment(screenshot: app.screenshot())
     shot.name = "Magpie-Diagnostics-Overlay"
     shot.lifetime = .keepAlways
@@ -66,7 +97,14 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
     toggle("enabled")
     XCTAssertTrue(panel.waitForNonExistence(timeout: 6))
     XCTAssertFalse(pause.exists)
-    let logEntry = app.descendants(matching: .any)["magpie.diagnostics.log.open"].firstMatch
+    XCTAssertFalse(chart.exists)
+    toggle("enabled")
+    XCTAssertTrue(panel.waitForExistence(timeout: 10))
+    XCTAssertTrue(pause.wait(for: \.label, toEqual: "暂停采样", timeout: 6))
+    toggle("enabled")
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 6))
+    XCTAssertFalse(pause.exists)
+    let logEntry: XCUIElement = app.descendants(matching: .any)["magpie.diagnostics.log.open"].firstMatch
     for _ in 0..<6 where !logEntry.wait(for: \.isHittable, toEqual: true, timeout: 1) { app.swipeUp() }
     XCTAssertTrue(logEntry.isHittable)
     logEntry.tap()
@@ -79,5 +117,9 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
     XCTAssertTrue(confirmClear.waitForExistence(timeout: 4))
     confirmClear.tap()
     XCTAssertTrue(app.descendants(matching: .any)["magpie.diagnostics.log.empty"].firstMatch.waitForExistence(timeout: 5))
+    let logShot: XCTAttachment = XCTAttachment(screenshot: app.screenshot())
+    logShot.name = "Magpie-RuntimeLog-Cards"
+    logShot.lifetime = .keepAlways
+    add(logShot)
   }
 }

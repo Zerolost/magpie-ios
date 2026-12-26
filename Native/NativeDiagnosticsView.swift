@@ -18,19 +18,24 @@ private final class NativeDiagnostics: ObservableObject {
     didSet { refresh() }
   }
   @Published var sampling: NativeDiagnosticsSampling = NativeDiagnosticsSampling() {
-    didSet {
-      let choices: [NativeDiagnosticsMetric] = NativeDiagnosticsMetric.available(sampling)
-      if let first = choices.first, !choices.contains(metric) { metric = first }
-      if enabled { refresh() }
-    }
+    didSet { if enabled { refresh() } }
   }
-  @Published var metric: NativeDiagnosticsMetric = .fps
+  @Published private var preferredMetric: NativeDiagnosticsMetric = .fps
   @Published var seconds: Double = 30
   @Published var floating: Bool = false
   @Published var curve: Bool = false
+  @Published var floatingCurve: Bool = false
   @Published var draggable: Bool = false
-  var showCurve: Bool { curve && NativeDiagnosticsMetric.available(sampling).contains(metric) }
   @Published var anchor: UnitPoint = .topTrailing
+
+  var metric: NativeDiagnosticsMetric {
+    get { preferredMetric.resolved(for: sampling) }
+    set { preferredMetric = newValue }
+  }
+
+  var canPlot: Bool { !NativeDiagnosticsMetric.available(sampling).isEmpty }
+  var showCurve: Bool { enabled && curve && canPlot }
+  var showFloatingCurve: Bool { enabled && floating && floatingCurve && canPlot }
 
   func setActive(_ value: Bool) {
     guard active != value else { return }
@@ -89,8 +94,6 @@ struct NativeDiagnosticsView: View {
           Text("更改采集指标会清空统计。只选择资源与系统指标时不启动显示链路。电量是系统估计值，更新可能延迟。")
         }
         overlaySettings
-        samplingSettings
-        NativeDiagnosticsRuntimeLogSection()
         if controls.enabled && !controls.sampling.isEmpty {
           NativeDiagnosticsDashboard(recorder: controls.recorder, controls: controls)
           Section {
@@ -98,6 +101,8 @@ struct NativeDiagnosticsView: View {
               .accessibilityIdentifier("magpie.diagnostics.reset")
           }
         }
+        samplingSettings
+        NativeDiagnosticsRuntimeLogSection()
       }
       .listRowBackground(NativePalette.card)
     }
@@ -113,10 +118,15 @@ struct NativeDiagnosticsView: View {
   private var overlaySettings: some View {
     Section {
       Toggle("显示性能曲线", isOn: $controls.curve)
+        .disabled(!controls.canPlot)
+        .accessibilityHint("在下方诊断信息内显示，不会开启悬浮窗")
         .accessibilityIdentifier("magpie.diagnostics.curve")
       Toggle("显示悬浮窗", isOn: $controls.floating)
         .accessibilityIdentifier("magpie.diagnostics.overlay")
       if controls.floating {
+        Toggle("悬浮窗内显示曲线", isOn: $controls.floatingCurve)
+          .disabled(!controls.canPlot)
+          .accessibilityIdentifier("magpie.diagnostics.overlay.curve")
         Toggle("允许拖动", isOn: $controls.draggable)
           .accessibilityIdentifier("magpie.diagnostics.drag")
         Button("恢复到右上角") { controls.anchor = .topTrailing }
@@ -124,7 +134,11 @@ struct NativeDiagnosticsView: View {
     } header: {
       Text("显示")
     } footer: {
-      Text("可绘制已开启的帧率、帧间隔、CPU、内存与电量曲线。悬浮窗默认不拦截触摸。允许拖动后，仅左侧手柄响应手势。")
+      if !controls.canPlot {
+        Text("选择帧率、CPU、内存或剩余电量后可绘制曲线。热状态和低电量模式仅显示读数。")
+      } else {
+        Text("性能曲线显示在下方诊断信息中。悬浮窗可单独开启，默认不拦截触摸。允许拖动后，仅左侧手柄响应手势。")
+      }
     }
   }
 
@@ -165,44 +179,75 @@ private struct NativeDiagnosticsDashboard: View {
   @State private var report: Report?
   @State private var exportFailed: Bool = false
 
-  private var graph: some View {
+  @Environment(\.dynamicTypeSize) private var typeSize: DynamicTypeSize
+
+  @ViewBuilder private var graph: some View {
     let history: NativeDiagnosticsHistory = recorder.history
     let metric: NativeDiagnosticsMetric = controls.metric
-    let latest: NativeDiagnosticsHistory.Point? = history.points.last
-    return Section {
-      Picker("曲线指标", selection: $controls.metric) {
-        ForEach(NativeDiagnosticsMetric.available(history.sampling), id: \.self) { item in Text(item.rawValue).tag(item) }
+    Picker("曲线指标", selection: $controls.metric) {
+      ForEach(NativeDiagnosticsMetric.available(history.sampling), id: \.self) { (item: NativeDiagnosticsMetric) in
+        Text(item.rawValue).tag(item)
       }
+    }
+    .accessibilityIdentifier("magpie.diagnostics.metric")
+    if controls.showCurve {
+      let snapshot: NativeDiagnosticsCurveSnapshot = NativeDiagnosticsCurveSnapshot(history: history, metric: metric, seconds: controls.seconds)
+      let reading: String = snapshot.latestValue.map { metric.formatted($0) } ?? "— \(metric.unit)"
+      let status: String = controls.paused ? "已暂停" : history.points.isEmpty ? "等待采样" : snapshot.latestValue == nil ? "本次无读数" : "采样中"
+      let value: Text = Text(verbatim: reading).font(.system(.title2, design: .rounded).weight(.semibold).monospacedDigit())
       VStack(alignment: .leading, spacing: 12) {
-        HStack(alignment: .firstTextBaseline) {
-          Text(metric.reading(latest))
-            .font(.title2.weight(.semibold).monospacedDigit())
-            .foregroundStyle(metric.tint)
-            .accessibilityIdentifier("magpie.diagnostics.reading")
-          Spacer()
-          Text(controls.paused ? "已暂停" : latest == nil ? "等待采样" : "采样中")
-            .font(.caption).foregroundStyle(.secondary)
+        ViewThatFits(in: .horizontal) {
+          HStack(alignment: .firstTextBaseline) {
+            value.accessibilityIdentifier("magpie.diagnostics.reading")
+            Spacer()
+            graphStatus(status, metric: metric)
+          }
+          VStack(alignment: .leading, spacing: 6) {
+            value.accessibilityIdentifier("magpie.diagnostics.reading")
+            graphStatus(status, metric: metric)
+          }
         }
-        NativeDiagnosticsCurve(history: history, metric: metric, seconds: controls.seconds, compact: false)
-          .frame(height: 144)
+        .contentTransition(.opacity)
+        .magpieMotion(value: controls.paused)
+        NativeDiagnosticsCurve(snapshot: snapshot, metric: metric, compact: false)
+          .id(metric)
+          .transition(.opacity)
       }
       .padding(.vertical, 6)
-      Picker("时间范围", selection: $controls.seconds) {
-        ForEach([15.0, 30.0, 60.0, 120.0], id: \.self) { duration in Text("\(duration.formatted()) 秒").tag(duration) }
-      }
-    } header: {
-      Text("性能曲线")
-    } footer: {
-      Text("横轴仅计算采样时间。")
+      .magpieMotion(value: metric)
     }
+    if controls.showCurve && !typeSize.isAccessibilitySize {
+      rangePicker.pickerStyle(.segmented)
+    } else {
+      rangePicker.pickerStyle(.menu)
+    }
+  }
+
+  private var rangePicker: some View {
+    Picker("时间范围", selection: $controls.seconds) {
+      ForEach([15.0, 30.0, 60.0, 120.0], id: \.self) { (duration: Double) in
+        Text("\(duration.formatted()) 秒").tag(duration)
+      }
+    }
+    .accessibilityIdentifier("magpie.diagnostics.range")
+  }
+
+  private func graphStatus(_ status: String, metric: NativeDiagnosticsMetric) -> some View {
+    Label {
+      Text(status).foregroundStyle(.secondary)
+    } icon: {
+      Image(systemName: controls.paused ? "pause.circle.fill" : "waveform.path.ecg")
+        .foregroundStyle(metric.tint)
+    }
+    .font(.caption.weight(.medium))
   }
 
   var body: some View {
     let history: NativeDiagnosticsHistory = recorder.history
     let sampling: NativeDiagnosticsSampling = history.sampling
-    if controls.showCurve { graph }
-    if let latest = history.points.last {
-      Section {
+    Section {
+      if controls.showCurve || controls.showFloatingCurve { graph }
+      if let latest: NativeDiagnosticsHistory.Point = history.points.last {
         LabeledContent("采样时长", value: "\(latest.elapsedSeconds.formatted(.number.precision(.fractionLength(1)))) 秒")
         if sampling.frames {
           LabeledContent("帧率", value: NativeDiagnosticsMetric.fps.reading(latest))
@@ -221,12 +266,23 @@ private struct NativeDiagnosticsDashboard: View {
         if let thermal = latest.thermal { LabeledContent("系统热状态", value: thermal.rawValue) }
         if let lowPower = latest.lowPower { LabeledContent("低电量模式", value: lowPower ? "开启" : "关闭") }
         if sampling.battery { LabeledContent("剩余电量", value: NativeDiagnosticsMetric.battery.reading(latest, compact: true)) }
-      } header: {
-        Text(controls.paused ? "已暂停" : "本次采样")
-      } footer: {
+      } else if !controls.showCurve {
+        Label(controls.paused ? "已暂停，继续后开始采样" : "等待首次采样", systemImage: controls.paused ? "pause.circle" : "clock")
+          .foregroundStyle(.secondary)
+          .accessibilityIdentifier("magpie.diagnostics.waiting")
+      }
+    } header: {
+      Text(controls.paused ? "诊断信息 · 已暂停" : "诊断信息")
+    } footer: {
+      VStack(alignment: .leading, spacing: 4) {
+        if controls.showCurve || controls.showFloatingCurve {
+          Text("横轴仅计算采样时间，缺失读数处断开。最低与最高值仅统计所选时段。")
+        }
         Text("CPU 以单核为 100%，多核可超过 100%。内存为进程物理占用估计值。两项均不含独立的网页内容进程。读数不可用时显示 —。")
       }
-      .monospacedDigit()
+    }
+    .monospacedDigit()
+    if !history.points.isEmpty {
       Section {
         Button {
           do { report = Report(text: try history.export()) } catch { exportFailed = true }
@@ -316,7 +372,7 @@ private struct NativeDiagnosticsPanel: View {
       let sample: NativeDiagnosticsSampling = controls.sampling
       let twoLines: Bool = (sample.frames || sample.memory || sample.cpu) && (sample.lowPower || sample.thermal || sample.battery)
       let width: CGFloat = min(available, controls.draggable ? 232 : 198)
-      let height: CGFloat = (twoLines ? 54 : 44) + (controls.showCurve ? 30 : 0)
+      let height: CGFloat = (twoLines ? 54 : 44) + (controls.showFloatingCurve ? 30 : 0)
       let room: CGSize = CGSize(
         width: available - width,
         height: max(0, proxy.size.height - insets.top - insets.bottom - 136 - height)
@@ -395,10 +451,16 @@ private struct NativeDiagnosticsReadout: View {
           }
         }
       }
-      if controls.showCurve {
+      if controls.showFloatingCurve {
+        let metric: NativeDiagnosticsMetric = controls.metric
+        let snapshot: NativeDiagnosticsCurveSnapshot = NativeDiagnosticsCurveSnapshot(history: recorder.history, metric: metric, seconds: controls.seconds)
         HStack(spacing: 4) {
-          Text(controls.metric.rawValue).foregroundStyle(controls.metric.tint)
-          NativeDiagnosticsCurve(history: recorder.history, metric: controls.metric, seconds: controls.seconds, compact: true)
+          Text(metric.rawValue).foregroundStyle(.primary)
+          NativeDiagnosticsCurve(snapshot: snapshot, metric: metric, compact: true)
+          Text(snapshot.latestValue.map { metric.formatted($0, compact: true) } ?? "— \(metric.unit)")
+            .font(.caption.weight(.medium))
+            .layoutPriority(1)
+            .accessibilityHidden(true)
         }
         .frame(height: 28)
       }
