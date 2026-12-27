@@ -56,7 +56,6 @@ struct NativePluginPage: Decodable, Hashable, Identifiable {
   let title: String
 
   var id: String { key }
-  var isGPTFree: Bool { key == "plugin-magpie-gptfree" || key.hasPrefix("plugin-magpie-gptfree-") }
 }
 
 @MainActor
@@ -446,6 +445,10 @@ final class NativePageControls: ObservableObject {
           !session.pageIsLoading, !webView.isLoading,
           page.scheme == target.scheme, page.host == target.host, page.port == target.port else {
       model.setNotice("请等页面加载完成再试。")
+      return
+    }
+    if command == .gateway, !session.pageIsRemote, NativeLocalWeb.isFriendKeysPage(target) {
+      session.openWebView(command.rawValue)
       return
     }
     webView.magpieScript(Self.clickScript, arguments: ["selector": command.selector]) { [weak self, weak model, weak webView] result in

@@ -2,9 +2,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 mkdir -p build/full/tests
-for script in plugins/library/client.js plugins.js pluginpages.js app.js start.js; do
+python3 ci/full/python-assets.py
+for script in plugins/library/client.js plugins/gateway/client.js plugins/gateway/keys.js plugins.js pluginpages.js app.js start.js; do
   node --check --input-type=module < "build/core/source/internal/gui/assets/$script"
 done
+node ci/full/page-files.mjs
 node ci/full/catalog.mjs
 node ci/full/installed.mjs
 bun_version=1.4.2
@@ -60,7 +62,7 @@ test_failure=0
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
-  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSWebShareHandler|TestIOSLibrary|TestMobileMarket|TestIOSRuntimeDiagnostics|TestIOSMobileEditorRows)' ./internal/gui ./internal/library
+  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSFriendKeys|TestIOSWebShareHandler|TestIOSLibrary|TestMobileMarket|TestIOSRuntimeDiagnostics|TestIOSMobileEditorRows)' ./internal/gui ./internal/library
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
@@ -215,6 +217,10 @@ required: set[str] = {
   'TestIOSBunResponseHookTimeoutIsRecorded',
   'TestQuotasOverLAN'
 }
+import os
+required.update({'TestIOSFriendKeys', 'TestIOSNPMHostedModule', 'TestIOSNPMNodeTLSClient', 'TestIOSNPMNodeTLSPolicy', 'TestIOSNPMNodeTLSHandshake', 'TestIOSNPMNodeTLSCancel'})
+if os.environ.get('MAGPIE_IOS_PYTHON') == '1':
+  required.update({'TestIOSNPMPythonValidation', 'TestIOSNPMPythonOffline'})
 missing = sorted(required.difference(passed))
 rejected = [(event['Test'], event['Action']) for event in events if event.get('Test') and event.get('Action') in {'skip', 'fail'}]
 if missing or rejected or not passed:

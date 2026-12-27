@@ -29,10 +29,15 @@ def apply(root: Path) -> None:
     destination: Path = gui if '_gui' in file.name else plugins
     (destination / file.name).write_bytes(file.read_bytes())
   (plugins / 'mobile_host.go').write_bytes((overlay / 'mobile_host.go').read_bytes())
-  (plugins / 'bun_compat.js').write_bytes((overlay / 'bun_compat.js').read_bytes())
+  from mobile_friends import apply as wire_friends
+  from mobile_python import apply as wire_python
+  wire_python(root)
+  runtime: str = (overlay / 'bun_compat.js').read_text()
+  modules: str = '\n'.join((overlay / name).read_text() for name in ['mobile_tls.js', 'mobile_http_service.js'])
+  (plugins / 'bun_compat.js').write_text(runtime.replace('const require = (() => {', modules + '\nconst require = (() => {'))
   from mobile_usage import apply as wire_usage
   wire_usage(root, edit)
-  edit(plugins / 'mobile_provider.go', 'if _, only := Middleware(spec); only {', 'if w, only := Window(spec); w != nil && (only || w.Page != nil && w.Page.Service != nil) { return "", false }\n\tif _, only := Middleware(spec); only {')
+  edit(plugins / 'mobile_provider.go', 'if _, only := Middleware(spec); only {', 'if w, only := Window(spec); w != nil && (only || w.Page != nil && w.Page.Service != nil && !IOSHostedModule(spec)) { return "", false }\n\tif _, only := Middleware(spec); only {')
   pages = gui / 'pluginpage.go'
   edit(pages, 'if strings.HasPrefix(rel, pageServicePath) {', 'if page != nil && page.service != nil && mobilePageService(rw, r, page, rel) { return }\n\tif strings.HasPrefix(rel, pageServicePath) {')
   edit(pages, 'if hosted && rel == entry {', 'if hosted && rel == entry && !mobilePageInstalled(dir) {')
@@ -264,3 +269,4 @@ func checkedListBytes(b []byte) (List,error) {
   } else if err:=json.Unmarshal(b,&l); err!=nil {return List{},err}''')
   edit(assets / 'plugins.js', '    if (JSON.stringify([mine, providers?.plugins]) === was) return;', '''    if (JSON.stringify([mine, providers?.plugins]) === was) return;
     window.dispatchEvent(new Event('magpie-plugin-change'))''')
+  wire_friends(root)

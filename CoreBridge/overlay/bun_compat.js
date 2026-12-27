@@ -1021,7 +1021,7 @@ const http = Object.freeze({
         if (host !== '127.0.0.1' && host !== 'localhost') throw new Error('iOS callback server must bind to loopback')
         try {
           id = mobileIO('uuid')
-          const result = JSON.parse(mobileIO('httpListen', id, String(requested)))
+          const result = mobilePageListen(id, requested)
           id = result.id
           port = Number(result.port)
           mobileHttpServers.set(id,{handler,server})
@@ -1037,7 +1037,7 @@ const http = Object.freeze({
       }
       address() { return this.listening ? {address:'127.0.0.1',family:'IPv4',port} : null }
       close(callback) {
-        if (!closed && id) mobileIO('httpClose',id)
+        if (!closed && id && !mobilePageClose(id)) mobileIO('httpClose',id)
         closed = true
         if (id) mobileHttpServers.delete(id)
         if (callback) callback()
@@ -1185,17 +1185,18 @@ const mobileChildProcess = (() => {
     return value
   }
   function start(mode, command, args, opts) {
-    if (!['node','nodejs','bun',process.execPath].includes(command) || !Array.isArray(args) || !args.length || args.length > 64) throw unsupported()
+    const py = command === 'python' || command === 'python3'
+    if (!py && !['node','nodejs','bun',process.execPath].includes(command) || !Array.isArray(args) || !args.length || args.length > 64) throw unsupported()
     for (const arg of args) if (typeof arg !== 'string' || arg.includes('\0')) throw unsupported()
     if (!args[0] || args[0].startsWith('-') || !opts || typeof opts !== 'object' || Array.isArray(opts)) throw unsupported()
-    for (const key of Object.keys(opts)) if (!allowed.includes(key) && opts[key] !== undefined) throw unsupported()
+    for (const key of Object.keys(opts)) if (!allowed.includes(key) && !(py && key === 'input') && opts[key] !== undefined) throw unsupported()
     const {cwd, shell, detached, stdio, maxBuffer} = opts
-    if (cwd !== undefined && cwd !== '/package' || shell || detached || opts.env !== undefined || opts.input !== undefined) throw unsupported()
+    if (cwd !== undefined && cwd !== '/package' || shell || detached || opts.env !== undefined || opts.input !== undefined && (!py || typeof opts.input !== 'string')) throw unsupported()
     if (stdio != null && stdio !== 'pipe' && !(Array.isArray(stdio) && stdio.length === 3 && ['pipe','ignore'].includes(stdio[0]) && stdio[1] === 'pipe' && stdio[2] === 'pipe')) throw unsupported()
     if (maxBuffer !== undefined && (mode === 'spawn' || !(Number.isSafeInteger(maxBuffer) || maxBuffer === Infinity) || maxBuffer < 0)) throw unsupported()
     let result
     try {
-      result = JSON.parse(mobileIO('workerStart', mode, JSON.stringify(args)))
+      result = JSON.parse(py ? mobileIO('pythonRun', JSON.stringify(args), opts.input || '') : mobileIO('workerStart', mode, JSON.stringify(args)))
     } catch (error) {
       error.code = error.message?.startsWith('ENOBUFS:') ? 'ENOBUFS' : 'ERR_IOS_WORKER'
       throw error
@@ -3594,7 +3595,7 @@ const mobileNodeStream = (() => {
     promises})
 })()
 const mobileNodeStreamPromises = mobileNodeStream.promises
-const [mobileNet, resetMobileSockets] = (() => {
+const [mobileNet, resetMobileSockets, mobileSocketID] = (() => {
   const isIPv4 = value => {
     if (typeof value !== 'string' || value.length > 15) return false
     const octets = value.split('.')
@@ -3850,7 +3851,7 @@ const [mobileNet, resetMobileSockets] = (() => {
   return [Object.freeze({
     isIP: value => isIPv4(value) ? 4 : isIPv6(value) ? 6 : 0, isIPv4, isIPv6,
     connect, createConnection:connect, createServer:(...args) => new Server(...args), Socket, Server
-  }),reset]
+  }),reset,socket => socket[state]?.pair.id]
 })()
 
 const mobileQuerystring = (() => {
@@ -5187,7 +5188,7 @@ const mobileExtraBuiltins = (() => {
 
 const require = (() => {
   const builtins = Object.assign(Object.create(null), {
-    ...mobileExtraBuiltins, readline:mobileReadline, 'readline/promises':mobileReadline.promises, tty:Object.freeze({isatty:()=>false}), crypto, http:mobileHttpModule, https:mobileHttpsModule, http2:mobileHTTP2, dns:mobileDNS, 'dns/promises':mobileDNS.promises, fs:mobileFS, 'fs/promises':mobileFSPromises, os:mobileSystem,
+    ...mobileExtraBuiltins, tls:mobileTLS, readline:mobileReadline, 'readline/promises':mobileReadline.promises, tty:Object.freeze({isatty:()=>false}), crypto, http:mobileHttpModule, https:mobileHttpsModule, http2:mobileHTTP2, dns:mobileDNS, 'dns/promises':mobileDNS.promises, fs:mobileFS, 'fs/promises':mobileFSPromises, os:mobileSystem,
     path:mobilePath, 'path/posix':mobilePathPosix, 'path/win32':mobilePathWin32, url:mobileURLModule,
     buffer:Object.freeze({Buffer, SlowBuffer:function SlowBuffer(size) { return Buffer.alloc(size) }, constants:Object.freeze({MAX_LENGTH:mobileBufferLimit, MAX_STRING_LENGTH:536870888})}),
     console, constants:mobileNodeConstants,
@@ -5889,7 +5890,8 @@ async function mobileInvoke(op, payload) {
 
 async function mobileDispatch(op, payload = {}) {
   if (op === 'workerHTTP' && workerArgs) return providerDispatchHTTP(payload.server,payload.raw)
-  if (op === 'providerInit') return providerInit(payload)
+  if (op === 'moduleHTTP') return mobilePageDispatch(payload)
+  if (op === 'providerInit') { mobilePagePort = Number(payload.servicePort || 0); return providerInit(payload) }
   if (op === 'providerOptions') return providerSetOptions(payload)
   if (op === 'providerInfo') return providerInfo(payload)
   if (op === 'providerList') return providerList(payload)

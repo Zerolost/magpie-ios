@@ -50,6 +50,11 @@ final class NativeSettingsNavigationTests: XCTestCase {
       XCTAssertEqual(toggle.value as? String, "0")
     }
     XCTAssertFalse(app.buttons["magpie.tailscale.login"].exists)
+    let friends: XCUIElement = app.buttons["magpie.tailscale.friendKeys"].firstMatch
+    for _ in 0..<4 where !friends.exists { app.swipeUp() }
+    XCTAssertTrue(friends.waitForExistence(timeout: 5))
+    XCTAssertFalse(friends.isEnabled)
+    XCTAssertFalse(app.staticTexts["magpie.settings.localGateway.apiKey"].exists)
     bar.buttons.firstMatch.tap()
     XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 8))
   }
@@ -61,10 +66,16 @@ final class NativeSettingsNavigationTests: XCTestCase {
     files.tap()
     let bar: XCUIElement = app.navigationBars["文件分享"].firstMatch
     XCTAssertTrue(bar.waitForExistence(timeout: 8))
+    let title: XCUIElement = bar.staticTexts["文件分享"].firstMatch
+    let back: XCUIElement = bar.buttons.firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 8))
+    XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    XCTAssertFalse(title.frame.intersects(back.frame))
+    XCTAssertTrue(title.frame.contains(CGPoint(x: bar.frame.midX, y: title.frame.midY)))
     let picker: XCUIElement = app.buttons["magpie.settings.files.choose"].firstMatch
     XCTAssertTrue(picker.waitForExistence(timeout: 8))
     XCTAssertFalse(picker.isEnabled)
-    bar.buttons.firstMatch.tap()
+    back.tap()
     let search: XCUIElement = app.searchFields.firstMatch
     XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 8))
     search.tap()

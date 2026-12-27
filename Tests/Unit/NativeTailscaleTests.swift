@@ -2,6 +2,24 @@ import XCTest
 @testable import Magpie
 
 final class NativeTailscaleTests: XCTestCase {
+  func testFriendsUseOnlyTheLocalGatewayPage() throws {
+    let base: URL = try XCTUnwrap(URL(string: "http://127.0.0.1:5500/?view=providers&k=fixture&tab=other#ignored"))
+    let page: URL = try XCTUnwrap(NativeLocalWeb.friendKeysURL(base: base, ready: true))
+    XCTAssertEqual(page.absoluteString, "http://127.0.0.1:5500/?view=gateway&friends=1&locale=zh")
+    XCTAssertTrue(NativeLocalWeb.isFriendKeysPage(page))
+    XCTAssertFalse(NativeLocalWeb.isFriendKeysPage(base))
+    XCTAssertEqual(NativeLocalWeb.friendKeysURL(base: base, ready: false), NativeLocalWeb.authenticatedURL(base: base, target: page))
+    XCTAssertNil(NativeLocalWeb.friendKeysURL(base: page, ready: false))
+    for raw in ["https://example.invalid/", "http://localhost:5500/admin", "http://example.invalid:5500/"] {
+      let url: URL = try XCTUnwrap(URL(string: raw))
+      XCTAssertNil(NativeLocalWeb.friendKeysURL(base: url, ready: true))
+      XCTAssertNil(NativeLocalWeb.friendKeysURL(base: url, ready: false))
+    }
+    for query in ["好友密钥", "好友 网关 限额", "好友 供应商", "朋友 密钥"] {
+      XCTAssertEqual(NativeSettingsGroup.matching(query).flatMap(\.entries).map(\.action), [.push(.tailscale)])
+    }
+  }
+
   func testValidationRejectsUnsafeURLsAndInvalidNamesOrPorts() {
     for raw in ["http://example.org", "https:///", "https://user:pw@example.org", "javascript:alert(1)", "https://example.org:99999", "https://a b.org", "https://a\\@b.org"] {
       XCTAssertNil(NativeTailscaleProfile.httpsURL(raw), raw)

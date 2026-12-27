@@ -115,6 +115,8 @@ private struct NativeRootContent: View {
   private var settingsTab: some View {
     NativeSettingsScreen(model: model, updates: updates, onOpenSync: {
       if model.home.openLocalSync() { tabSelection.wrappedValue = 0 }
+    }, onShowHome: {
+      tabSelection.wrappedValue = 0
     }) { url in
       shareItem = NativeShareItem(url: url)
     }

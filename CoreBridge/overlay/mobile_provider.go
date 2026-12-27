@@ -139,6 +139,7 @@ func mobileProviderEntry(spec string) (string, bool) {
 		return "", false
 	}
 	entry := mobileProviderExport(pkg.Exports["./server"])
+	if iosHostsBoth(iosNPMManifestMap(pkgBytes)) { entry = IOSPageScript }
 	if entry == "" {
 		entry = mobileProviderExport(pkg.Exports["."])
 	}
@@ -266,6 +267,14 @@ func iosBuildRuntime(ctx context.Context, e Entry, entry string) (*mobileProvide
 	var ids []string
 	payload := mobileProviderPayload(e, nil, "", "")
 	payload["choices"] = settings.Load().PluginOptions
+	if filepath.Base(entry) == IOSPageScript && IOSHostedModule(filepath.Dir(entry)) {
+		l, err := readList()
+		if err != nil { return nil, err }
+		options := MovedServices(l)[e.Spec].Apply(e.Options)
+		port, merged := iosPageOptions(e, filepath.Dir(entry), options)
+		if port <= 0 || port > 65535 { return nil, errors.New("invalid page port") }
+		payload["options"], payload["servicePort"] = merged, port
+	}
 	if err := vm.call(ctx, "providerInit", payload, &ids); err != nil {
 		return nil, err
 	}

@@ -128,7 +128,16 @@ func PrepareIOSPage(root string, m map[string]json.RawMessage, files map[string]
 	if (name == "@magpie-community/page-fingerprint" || name == "magpie-fingerprint") && len(files["dist/ui/index.html"]) == 0 {
 		return errors.New("Fingerprint 缺少 dist/ui/index.html")
 	}
-	code, err := iosPageServiceBundle(entry, files)
+	var code string
+	var err error
+	if iosHostsBoth(m) {
+		built := IOSCompilePackage(root, entry, IOSPageScript, files, false)
+		if len(built.Errors) > 0 { return errors.New(built.Errors[0].Text) }
+		if len(built.OutputFiles) != 1 || len(built.OutputFiles[0].Contents) > mobileProviderPackageLimit { return errors.New("invalid service bundle") }
+		code = string(built.OutputFiles[0].Contents)
+	} else {
+		code, err = iosPageServiceBundle(entry, files)
+	}
 	if err != nil {
 		return err
 	}

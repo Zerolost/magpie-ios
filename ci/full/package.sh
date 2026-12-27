@@ -42,7 +42,9 @@ test ! -e "$ipa"
 declare compressor
 compressor="$(command -v 7zz || command -v 7z || true)"
 if [[ -n "$compressor" ]] && python3 -c 'import pathlib,sys; sys.exit(any(p.is_symlink() for p in pathlib.Path(sys.argv[1]).rglob("*")))' "$payload"; then
-  (cd "$payload" && "$compressor" a -tzip -mm=Deflate -mx=9 -mfb=258 -mpass=6 -mmt=1 "$ipa" Payload)
+  (cd "$payload" && "$compressor" a -tzip -mm=Deflate -mx=9 -mfb=258 -mpass=15 -mmt=1 "$ipa" Payload)
+  (cd "$payload" && "$compressor" a -tzip -mm=Deflate -mx=9 -mfb=128 -mpass=10 -mmt=1 "$payload/alternative.zip" Payload)
+  python3 ci/full/smallest.py "$payload/Payload" "$ipa" "$payload/alternative.zip"
 else
   (cd "$payload" && /usr/bin/zip -9qryX "$ipa" Payload)
 fi

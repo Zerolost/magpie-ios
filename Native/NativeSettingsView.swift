@@ -5,6 +5,7 @@ struct NativeSettingsScreen: View {
   @ObservedObject var model: NativeHostModel
   @ObservedObject var updates: NativeUpdateCenter
   let onOpenSync: () -> Void
+  let onShowHome: () -> Void
   let onShareFile: (URL) -> Void
 
   var body: some View {
@@ -49,7 +50,7 @@ struct NativeSettingsScreen: View {
       NativeSettingsSharingView(model: model, onShareFile: onShareFile)
         .navigationTitle(page.rawValue)
     case .tailscale:
-      NativeTailscaleView(model: .shared, host: model, onShareFile: onShareFile)
+      NativeTailscaleView(model: .shared, host: model, onShowHome: onShowHome, onShareFile: onShareFile)
         .navigationTitle(page.rawValue)
     case .files:
       NativeSettingsFilesView(model: model, onShareFile: onShareFile)

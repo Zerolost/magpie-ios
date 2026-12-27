@@ -221,6 +221,7 @@ final class NativeToolbarMotionRegistry: ObservableObject {
           participates(registration.page),
           isPrimary(token) else { return false }
     guard let transition else { return true }
+    if pair.slot == .principal && transition.from.isSettings && transition.to.isSettings { return false }
     let otherPage: NativeToolbarPage = transition.from == registration.page ? transition.to : transition.from
     return hasSlot(pair.slot, page: otherPage)
   }

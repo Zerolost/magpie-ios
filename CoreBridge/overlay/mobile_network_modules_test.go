@@ -135,6 +135,46 @@ func TestMobileProviderHTTP2AndDNS(t *testing.T) {
 	}
 }
 
+func TestIOSNPMNodeTLSClient(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	vm, err := mobileLoadScoped(ctx, `module.exports.onRequest = async () => {
+  const tls = require('node:tls'), net = require('node:net')
+  if (tls !== require('tls') || typeof tls.TLSSocket !== 'function') return false
+  const server = net.createServer(peer => peer.once('data', data => {
+    if (data[0] !== 22 || data.toString('hex').includes(Buffer.from('private payload').toString('hex'))) throw Error('not ClientHello')
+    peer.end('not a TLS server')
+  }))
+  server.listen(0, '127.0.0.1')
+  const port = server.address().port
+  for (const bad of [{rejectUnauthorized:false}, {ca:[]}, {checkServerIdentity() {}}, {host:'example.com'}, {minVersion:'TLSv1'}]) {
+    let rejected = false
+    try { tls.connect({host:'localhost',port,...bad}) } catch (e) { rejected = e.code === 'ENOTSUP' }
+    if (!rejected) return false
+  }
+  for (const wrap of [false, true]) {
+    const opts = {servername:'example.com', rejectUnauthorized:true, ALPNProtocols:['http/1.1']}
+    let secure = false, error = ''
+    const callback = () => { secure = true }
+    const client = wrap ? tls.connect({...opts, socket:net.connect(port,'localhost')},callback) : tls.connect(port,'localhost',opts,callback)
+    if (!(client instanceof net.Socket) || !(client instanceof tls.TLSSocket) || client.authorized || !client.encrypted) return false
+    const closed = new Promise(resolve => client.once('close',resolve))
+    client.once('error', e => { error = e.code })
+    client.write('private payload')
+    if (!await closed || secure || client.authorized || !client.destroyed || error !== 'EPROTO') return false
+  }
+  server.close()
+  return true
+}`, "fixture.tools.js", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct{ Body bool }
+	if err := vm.call(ctx, "onRequest", map[string]any{}, &out); err != nil || !out.Body || vm.sockets != nil {
+		t.Fatalf("TLS client boundary: %+v, %v", out, err)
+	}
+}
+
 func TestIOSNode22ReadlineDifferential(t *testing.T) {
 	const probe = `
   const {Readable}=require('stream')

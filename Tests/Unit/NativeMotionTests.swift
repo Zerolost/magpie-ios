@@ -116,6 +116,47 @@ final class NativeMotionTests: XCTestCase {
   }
 
   @MainActor
+  func testSettingsPushAndPopKeepTitlePositionsIndependent() {
+    let nested: [(NativeToolbarPage, NativeToolbarPage)] = [
+      (.detail(.diagnostics), .runtimeLog),
+      (.detail(.updates), .releaseNotes)
+    ]
+    let routes: [(NativeToolbarPage, NativeToolbarPage)] = NativeSettingsPage.allCases.map {
+      (.settings, .detail($0))
+    } + nested
+    for (parent, child) in routes {
+      let registry: NativeToolbarMotionRegistry = NativeToolbarMotionRegistry(initialPage: parent)
+      let parentTitle: UUID = registry.register(pair: .principalTitle, page: parent)
+      let childTitle: UUID = registry.register(pair: .principalTitle, page: child)
+      for (page, token) in [(child, childTitle), (parent, parentTitle)] {
+        let route: String = "\(registry.activePage) → \(page)"
+        registry.activate(page)
+        XCTAssertNotNil(registry.transition)
+        XCTAssertFalse(registry.isPaired(.principalTitle, token: parentTitle), route)
+        XCTAssertFalse(registry.isPaired(.principalTitle, token: childTitle), route)
+        XCTAssertTrue(registry.enter(token))
+        XCTAssertFalse(registry.enter(token))
+      }
+      registry.settle()
+    }
+  }
+
+  @MainActor
+  func testSettingsDetailStillPairsTitlesAcrossTabs() {
+    let registry: NativeToolbarMotionRegistry = NativeToolbarMotionRegistry(initialPage: .detail(.files))
+    let detail: UUID = registry.register(pair: .principalTitle, page: .detail(.files))
+    let tab: UUID = registry.register(pair: .principalTitle, page: .connections)
+    for (index, from, to) in [(1, detail, tab), (2, tab, detail)] {
+      registry.activateTab(index, durationNanoseconds: NativeToolbarMotion.pairingDurationNanoseconds)
+      XCTAssertTrue(registry.isPaired(.principalTitle, token: from))
+      XCTAssertTrue(registry.isPaired(.principalTitle, token: to))
+      XCTAssertTrue(registry.isSource(from))
+      XCTAssertFalse(registry.isSource(to))
+    }
+    registry.settle()
+  }
+
+  @MainActor
   func testSettingsReentryKeepsVisibleDestinationAndHandlesCancelledPop() {
     let registry = NativeToolbarMotionRegistry()
     let list = UUID()

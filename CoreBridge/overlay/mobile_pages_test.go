@@ -123,7 +123,7 @@ func verifyMobileFingerprint(t *testing.T, b IOSPackageBundle) {
 
 func TestIOSNPMDesktopServiceUnsupported(t *testing.T) {
 	root := t.TempDir()
-	b := IOSPackageBundle{Name: "magpie-gptfree", Version: "0.7.0", Entry: "index.mjs", Files: map[string][]byte{"index.mjs": []byte(`import "node:child_process"`)}}
+	b := IOSPackageBundle{Name: "desktop-service-fixture", Version: "1.0.0", Entry: "index.mjs", Files: map[string][]byte{"index.mjs": []byte(`import "node:child_process"`)}}
 	err := BuildIOSPluginBundle(root, b, "mobile.cjs")
 	if err == nil || !strings.Contains(err.Error(), "远程实例") {
 		t.Fatalf("desktop dependency: %v", err)

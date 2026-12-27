@@ -247,6 +247,14 @@ final class NativePageSession: ObservableObject {
     documentID = UUID()
     announced = nil
     host?.finished(self)
+    if !pageIsRemote, let target: URL = pageURL, NativeLocalWeb.isFriendKeysPage(target), let web: WKWebView = retained {
+      let document: UUID? = documentID
+      web.magpieScript("return !!document.querySelector('#view-gateway.ios-friends:not([hidden]) #addGatewayKey')") { [weak self] result in
+        guard let self, self.documentID == document, self.pageURL == target else { return }
+        if case .success(let value) = result, value as? Bool == true { return }
+        self.host?.setNotice("好友密钥页面暂不可用。请确认「插件」中的内置网关已启用，再从 Tailscale 设置重试。")
+      }
+    }
     if let view = pendingView { openWebView(view) }
     synchronize()
   }

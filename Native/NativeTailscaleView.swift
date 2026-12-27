@@ -1,6 +1,25 @@
 import SwiftUI
 import UIKit
 
+extension NativeLocalWeb {
+  static func isFriendKeysPage(_ url: URL) -> Bool {
+    guard let items: [URLQueryItem] = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
+    return items.contains(URLQueryItem(name: "friends", value: "1")) && items.contains(URLQueryItem(name: "view", value: "gateway"))
+  }
+
+  static func friendKeysURL(base: URL, ready: Bool) -> URL? {
+    guard var parts: URLComponents = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+    parts.fragment = nil
+    parts.queryItems = [
+      URLQueryItem(name: "view", value: "gateway"),
+      URLQueryItem(name: "friends", value: "1"),
+      URLQueryItem(name: "locale", value: "zh")
+    ]
+    guard let page: URL = parts.url, matches(base: base, target: page) else { return nil }
+    return ready ? page : authenticatedURL(base: base, target: page)
+  }
+}
+
 @MainActor
 struct NativeTailLifecycle: ViewModifier {
   @ObservedObject private var model: NativeTailscaleModel = .shared
@@ -24,6 +43,7 @@ struct NativeTailLifecycle: ViewModifier {
 struct NativeTailscaleView: View {
   @ObservedObject var model: NativeTailscaleModel
   @ObservedObject var host: NativeHostModel
+  let onShowHome: () -> Void
   let onShareFile: (URL) -> Void
   @Environment(\.openURL) private var openURL
   @Environment(\.scenePhase) private var phase
@@ -49,6 +69,7 @@ struct NativeTailscaleView: View {
     Form {
       Group {
         connection
+        friendKeys
         if let message: String = model.message {
           Section {
             Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
@@ -149,6 +170,37 @@ struct NativeTailscaleView: View {
       Text("仅 Magpie 应用内")
     } footer: {
       Text("不接管系统 VPN 或其他 App 的流量。Go 核心支持 iOS 16 及以上，远程 Web 实例的应用内路由需要 iOS 17 及以上。手动登录成功后才能自动连接，手动断开会暂停自动连接。")
+    }
+  }
+
+  private var friendKeys: some View {
+    let available: Bool = !host.isUITest && host.localState == .running && host.localURL != nil
+    return Section {
+      Button {
+        editing = nil
+        authKey = ""
+        guard available, let base: URL = host.localURL,
+              let page: URL = NativeLocalWeb.friendKeysURL(base: base, ready: host.localWebSessionReady) else {
+          host.setNotice("本机密钥管理页暂不可用，请确认本机服务已启动后重试。")
+          return
+        }
+        host.hideLocalGatewayAPIKey()
+        host.home.begin(page, message: "正在打开本机好友密钥管理页。")
+        onShowHome()
+      } label: {
+        Label("创建与管理好友密钥", systemImage: "person.badge.key.fill")
+      }
+      .disabled(!available)
+      .accessibilityHint("打开本机网关，选择模型、供应商和限额，复制、停用或撤销密钥")
+      .accessibilityIdentifier("magpie.tailscale.friendKeys")
+    } header: {
+      Text("好友网关密钥")
+    } footer: {
+      if !available {
+        Text("请先启动本机服务，再管理好友密钥。")
+      } else {
+        Text("为每位朋友单独命名，选择模型或供应商并按需设置限额。启用后只复制对方的密钥，请勿发送自己的主密钥。关闭分享不会撤销密钥。")
+      }
     }
   }
 
@@ -281,7 +333,7 @@ struct NativeTailscaleView: View {
     } header: {
       Text("通过私网分享")
     } footer: {
-      Text("仅分享已鉴权的 Magpie API 网关，不分享管理网页。客户端需信任网关 CA 并使用原 API 密钥。可在「本机代理与局域网」中查看网关信息。每次重新连接默认关闭。")
+      Text("仅分享 Magpie API，不分享管理网页。朋友的设备需有 tailnet 访问权限、信任网关 CA，并使用上方创建的好友密钥。每次重新连接后需重新开启分享。")
     }
     .confirmationDialog("向 tailnet 分享本机 API？", isPresented: $shareConfirmation, titleVisibility: .visible) {
       Button("确认分享") {

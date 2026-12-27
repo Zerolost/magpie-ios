@@ -94,12 +94,13 @@ struct NativeSettingsGroup: Identifiable {
         ],
         keywords: "局域网管理网页 共享地址 HTTPS 指纹 SHA256 Wi-Fi 个人热点 LAN Web Key 3426"),
       NativeSettingsEntry("magpie.settings.tailscale", .push(.tailscale), "link",
-        detail: "仅 Magpie 内的私网连接、设备与路由",
+        detail: "私网连接、设备、路由与好友密钥",
         controls: [
+          "创建与管理好友密钥", "好友网关密钥 › 模型与供应商", "好友网关密钥 › 限额", "好友网关密钥 › 停用与撤销",
           "连接 Tailscale", "启动时自动连接", "前往网页登录", "临时授权密钥", "主机名", "HTTPS 控制服务器",
           "网络状态", "退出节点", "接受子网路由", "分享本机 API", "分享端口", "MagicDNS", "测试延迟", "注销此设备"
         ],
-        keywords: "tailnet tsnet headscale authkey ping exit node ACL 断开 重连 VPN 在线 IP 私有网络")
+        keywords: "tailnet tsnet headscale authkey ping exit node ACL 断开 重连 VPN 在线 IP 私有网络 朋友 独立密钥 朋友密钥 分享密钥 网关密钥")
     ]),
     Self(id: "数据", entries: [
       NativeSettingsEntry("magpie.settings.files", .push(.files), "doc.on.doc",

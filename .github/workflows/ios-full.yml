@@ -53,7 +53,13 @@ env:
 
 jobs:
   unsigned:
-    name: Test and package unsigned device IPA
+    name: Test and package unsigned device IPA (${{ matrix.edition }})
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [standard, extended]
+    env:
+      MAGPIE_IOS_PYTHON: ${{ matrix.edition == 'extended' && '1' || '0' }}
     runs-on: ${{ github.run_attempt == 2 && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 180
     steps:
@@ -102,7 +108,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: magpie-screens-${{ github.run_id }}-${{ github.run_attempt }}
+          name: magpie-screens-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.edition }}
           path: |
             build/full/screens
             build/full/tests/summary.json
@@ -125,10 +131,30 @@ jobs:
       - name: Archive and package unsigned IPA for local signing
         if: ${{ success() && steps.plugins.outcome == 'success' && steps.performance.outcome == 'success' && steps.size.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash ci/full/package.sh unsigned
-      - name: Upload only unsigned deliverables
+      - name: Encrypt extended package for local signing
+        if: success() && matrix.edition == 'extended'
+        run: |
+          directory=build/full/dist/unsigned
+          openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
+          "$openssl_bin" cms -encrypt -binary -aes-256-gcm -outform DER -in "$directory/MagpieFull-unsigned.ipa" -out "$directory/Extended.ipa.cms" -recip ci/full/extended-recipient.crt -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+          test -s "$directory/Extended.ipa.cms"
+      - name: Upload encrypted extended archive
+        if: success() && matrix.edition == 'extended'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: magpie-full-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          name: magpie-extended-encrypted-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/full/dist/unsigned/Extended.ipa.cms
+            build/full/dist/unsigned/SHA256SUMS
+            build/full/dist/unsigned/build-manifest.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Upload only unsigned deliverables
+        if: success() && matrix.edition == 'standard'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: magpie-full-unsigned-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.edition }}
           path: |
             build/full/dist/unsigned/MagpieFull-unsigned.ipa
             build/full/dist/unsigned/SHA256SUMS

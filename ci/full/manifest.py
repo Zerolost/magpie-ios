@@ -118,6 +118,8 @@ def main() -> None:
   sha: str = hashlib.sha256(ipa.read_bytes()).hexdigest()
   manifest: dict[str, Any] = {
     'schema': 1,
+    'edition': 'extended' if os.environ.get('MAGPIE_IOS_PYTHON') == '1' else 'standard',
+    'archive_bytes': ipa.stat().st_size,
     'minimum_ios': '16.0',
     'legacy_runtimes': [json.loads(Path(f'build/full/tests/{name}.json').read_text()) for name in ('legacy16','legacy17','legacy')],
     'app': 'Magpie',

@@ -48,6 +48,10 @@ func mobilePageService(w http.ResponseWriter, r *http.Request, p *pluginPage, re
 	policy := "sandbox allow-scripts; default-src 'none'; script-src " + own + "; connect-src " + own + "; img-src " + own + " data:; style-src 'unsafe-inline' " + own + "; font-src " + own + "; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Security-Policy", policy)
+	if plugin.IOSHostedModule(root) {
+		mobileModuleHTTP(w, r, p, root, part, port)
+		return true
+	}
 	if strings.HasPrefix(part, "_data/") {
 		if strings.TrimPrefix(part, "_data/") == "files" {
 			mobileReferenceFiles(w, r, root)
@@ -318,7 +322,61 @@ const pageFSStatSync=p=>{const value=pagePathValue(p);if(packageFiles.has(value)
 const pageFSOpenSync=(p,flags)=>{const value=pagePathValue(p);if(flags==='wx'&&!pageFSExists(value))files.set(value,new Buffer(0));const data=read(value);const fd=pageDescriptorNext.value++;pageDescriptors.set(fd,{data,value,pos:0,writable:flags==='wx'||String(flags).includes('w')});return fd}
 const pageFSReadSyncFD=(fd,target,offset,length,position)=>{const item=pageDescriptors.get(fd);if(!item)throw Object.assign(Error('Bad file descriptor'),{code:'EBADF'});const start=position==null?item.pos:Math.max(0,Number(position));const n=Math.min(Number(length),item.data.length-start);if(n>0)target.set(item.data.subarray(start,start+n),Number(offset));if(position==null)item.pos=start+Math.max(0,n);return Math.max(0,n)}
 const pageFSWriteSyncFD=(fd,source,offset=0,length=source.length,position)=>{const item=pageDescriptors.get(fd);if(!item||!item.writable)throw Object.assign(Error('Bad file descriptor'),{code:'EBADF'});const start=position==null?item.pos:Math.max(0,Number(position)),part=Buffer.from(source).subarray(Number(offset),Number(offset)+Number(length)),next=new Buffer(Math.max(item.data.length,start+part.length));next.set(item.data);next.set(part,start);item.data=next;if(item.value)files.set(item.value,next);if(position==null)item.pos=start+part.length;return part.length}
-const pageFSNode=Object.freeze({promises:fs,existsSync:p=>pageFSExists(p),readFileSync:(p,o)=>pageFSReadSync(p,typeof o==='string'?o:o?.encoding),openSync:pageFSOpenSync,readSync:pageFSReadSyncFD,writeSync:pageFSWriteSyncFD,closeSync:fd=>pageDescriptors.delete(fd),fsyncSync:()=>{},chmodSync:()=>{},mkdirSync:()=>{},linkSync:(a,b)=>{files.set(String(b),Buffer.from(read(a)))},rmSync:p=>{files.delete(String(p))},statSync:pageFSStatSync,lstatSync:pageFSStatSync,constants:{F_OK:0,R_OK:4,W_OK:2,X_OK:1}})
+function pageIndex(value){
+ if(!Number.isSafeInteger(value)||value<0)throw Object.assign(new RangeError('Invalid file range'),{code:'ERR_OUT_OF_RANGE'})
+ return value
+}
+fs.open=async(p,flags='r')=>{
+ if(flags!=='r'&&flags!==0)throw Object.assign(Error('Read-only file handle'),{code:'EACCES'})
+ const name=pagePathValue(p)
+ let bytes=await fs.readFile(name),cursor=0
+ const active=()=>{if(!bytes)throw Object.assign(Error('File is closed'),{code:'EBADF'});return bytes}
+ return {
+  async read(buffer,offset=0,length,position=null){
+   const value=active()
+   if(!ArrayBuffer.isView(buffer)){
+    const options=buffer??{}
+    buffer=options.buffer??Buffer.alloc(16384)
+    offset=options
+   }
+   if(!ArrayBuffer.isView(buffer))throw new TypeError('Expected a buffer')
+   if(offset&&typeof offset==='object'){
+    position=offset.position??null
+    length=offset.length
+    offset=offset.offset??0
+   }
+   pageIndex(offset)
+   length=pageIndex(length??(buffer.byteLength-offset))
+   if(offset+length>buffer.byteLength)throw Object.assign(new RangeError('Buffer overflow'),{code:'ERR_OUT_OF_RANGE'})
+   const sequential=position==null||position===-1
+   const start=sequential?cursor:pageIndex(position)
+   const bytesRead=Math.max(0,Math.min(length,value.length-start))
+   if(bytesRead)new Uint8Array(buffer.buffer,buffer.byteOffset+offset,bytesRead).set(value.subarray(start,start+bytesRead))
+   if(sequential)cursor+=bytesRead
+   return {bytesRead,buffer}
+  },
+  async stat(){return {size:active().length,isFile:()=>true,isDirectory:()=>false}},
+  async close(){bytes=null}
+ }
+}
+async function* pageReadStream(p,opts={}){
+ const start=pageIndex(opts.start??0),end=opts.end==null||opts.end===Infinity?Infinity:pageIndex(opts.end)
+ const size=pageIndex(opts.highWaterMark??65536)
+ if(!size||start>end)throw Object.assign(new RangeError('Invalid stream range'),{code:'ERR_OUT_OF_RANGE'})
+ const file=await fs.open(p,opts.flags??'r')
+ try{
+  const stop=Math.min((await file.stat()).size,end+1)
+  for(let at=start;at<stop;){
+   if(opts.signal?.aborted)throw opts.signal.reason||new Error('Aborted')
+   const block=Buffer.alloc(Math.min(size,stop-at,1048576))
+   const {bytesRead}=await file.read(block,0,block.length,at)
+   if(!bytesRead)break
+   yield bytesRead===block.length?block:block.subarray(0,bytesRead)
+   at+=bytesRead
+  }
+ }finally{await file.close()}
+}
+const pageFSNode=Object.freeze({promises:fs,createReadStream:pageReadStream,existsSync:p=>pageFSExists(p),readFileSync:(p,o)=>pageFSReadSync(p,typeof o==='string'?o:o?.encoding),openSync:pageFSOpenSync,readSync:pageFSReadSyncFD,writeSync:pageFSWriteSyncFD,closeSync:fd=>pageDescriptors.delete(fd),fsyncSync:()=>{},chmodSync:()=>{},mkdirSync:()=>{},linkSync:(a,b)=>{files.set(String(b),Buffer.from(read(a)))},rmSync:p=>{files.delete(String(p))},statSync:pageFSStatSync,lstatSync:pageFSStatSync,constants:{F_OK:0,R_OK:4,W_OK:2,X_OK:1}})
 const pageURLModule=Object.freeze({URL,URLSearchParams,fileURLToPath:value=>{const u=value instanceof URL?value:new URL(String(value));if(u.protocol!=='file:')throw Error('Invalid file URL');return decodeURIComponent(u.pathname)},pathToFileURL:value=>new URL('file://'+String(value).split('/').map(encodeURIComponent).join('/') )})
 const pageOSModule=Object.freeze({homedir:()=>'/data',tmpdir:()=>'/data',platform:()=>process.platform,EOL:'\\n'})
 const sha256=value=>{

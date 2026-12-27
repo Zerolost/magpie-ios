@@ -287,11 +287,15 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		return vm.mobileDataIO(op, stringAt)
 	case "socketAvailable":
 		return moejs.Bool(!vm.validationOnly && vm.worker == nil), nil
-	case "socketListen", "socketClose", "socketConnect", "socketWrite", "socketEnd", "socketDestroy":
+	case "socketListen", "socketClose", "socketConnect", "socketWrite", "socketEnd", "socketDestroy", "socketTLS":
 		if vm.sockets == nil || vm.validationOnly || vm.worker != nil {
 			return moejs.Undefined(), errMobile
 		}
 		return vm.sockets.io(vm.ctx, op, stringAt)
+	case "pythonRun":
+		raw, err := vm.runPython(stringAt(1), stringAt(2))
+		if err != nil { return moejs.Undefined(), err }
+		return moejs.String(raw), nil
 	case "workerStart":
 		raw, err := vm.startWorker(stringAt(1), stringAt(2))
 		if err != nil {

@@ -1,0 +1,22 @@
+#view-gateway.ios-friends > :not(#gatewayKeysBlock, .slot-error, .view-room) { display: none !important; }
+#view-gateway.ios-friends #gatewayKeysBlock { min-width: 0; padding-top: 8px; }
+.ios-friends #gatewayKeysBlock #addGatewayKey { padding-inline: 12px; border-radius: 10px; color: var(--accent); background: var(--pill); }
+.ios-friends #gatewayKeys .ios-friend > .copy:not(.done)::after { content: "复制"; }
+.ios-friends #gatewayKeysBlock > .row-head { flex-wrap: wrap; justify-content: space-between; height: auto; }
+.ios-friends #gatewayKeysBlock .row-head h2 { margin: 0; font-size: 16px; color: var(--fg); }
+.ios-friends #gatewayKeysBlock .usage-note, .ios-friends #gatewayKeys .none { font-size: 14px; line-height: 1.5; }
+.ios-friends #gatewayKeysBlock button { min-height: 44px; min-width: 44px; font-size: 14px; }
+.ios-friends #gatewayKeys .acc.adding .kf { grid-template-columns: minmax(0, 1fr); }
+.ios-friends #gatewayKeys input:not([type="checkbox"]) { min-height: 44px; font-size: 16px; }
+.ios-friends #gatewayKeys .ios-friend { flex-wrap: wrap; gap: 4px 8px; padding: 8px 12px; }
+.ios-friends #gatewayKeys .ios-friend > :is(.rename, .rename-in) { text-align: start; flex: 1; min-width: 44px; }
+.ios-friends #gatewayKeys .ios-friend > .copy { display: inline-flex; width: auto; gap: 4px; color: var(--accent); margin: 0; }
+.ios-friends #gatewayKeys .ios-friend-actions { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.ios-friends #gatewayKeys .ios-friend-actions .amodels { display: block; opacity: 1; max-width: 100%; width: auto; position: static; pointer-events: auto; color: var(--accent); padding: 0 8px; background: var(--pill); overflow: hidden; text-overflow: ellipsis; }
+.ios-friends #gatewayKeys .ios-friend-actions .remove { color: var(--red); margin-inline-start: auto; }
+.ios-friends #gatewayKeys .ios-friend button:disabled { opacity: .42; }
+.ios-friends #gatewayKeys .ios-friend .key-limit-ed { min-width: 0; padding-inline: 0; width: 100%; }
+.ios-friends #gatewayKeys .ios-friend .acm-foot { flex-wrap: wrap; height: auto; }
+@media (max-width: 520px) {
+  .ios-friends #gatewayKeys .ios-friend .klf { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

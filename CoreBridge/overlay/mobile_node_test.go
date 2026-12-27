@@ -19,14 +19,14 @@ func TestIOSNPMNodeBuiltins(t *testing.T) {
 			seen[name] = true
 		}
 	}
-	for _, id := range []string{"module", "net", "util", "util/types", "events", "querystring", "assert", "assert/strict", "process", "timers", "timers/promises", "string_decoder"} {
+	for _, id := range []string{"module", "net", "tls", "util", "util/types", "events", "querystring", "assert", "assert/strict", "process", "timers", "timers/promises", "string_decoder"} {
 		for _, name := range []string{id, "node:" + id} {
 			if !slices.Contains(plugin, name) || slices.Contains(middleware, name) || !iosWorkerBuiltin(name) {
 				t.Fatalf("wrong bundle scope for %s", name)
 			}
 		}
 	}
-	for _, name := range []string{"node:child_process", "child_process", "node:node:net", "module/extra", "node:tls", "node:bun", "node:events/", "assert/strict/extra", "node:node:querystring"} {
+	for _, name := range []string{"node:child_process", "child_process", "node:node:net", "module/extra", "node:tls/extra", "node:bun", "node:events/", "assert/strict/extra", "node:node:querystring"} {
 		if iosWorkerBuiltin(name) {
 			t.Fatalf("unexpected worker builtin: %s", name)
 		}
@@ -90,7 +90,7 @@ if (mod !== local('node:module') || mod.Module !== mod || module.require('util')
 for (const id of mod.builtinModules) {
   if (!mod.isBuiltin(id) || !mod.isBuiltin('node:'+id) || local(id) !== require('node:'+id) || local.resolve('node:'+id) !== 'node:'+id) return false
 }
-for (const id of ['node:node:net', 'node:node:events', 'events/extra', 'node:assert/strict/more', 'net/sub', 'node:tls', 'node:bun', 'constructor', '__proto__', './x.js', '../x.json', '/package/x.js', 'file:///package/x.js', 'unknown', null]) {
+for (const id of ['node:node:net', 'node:node:events', 'events/extra', 'node:assert/strict/more', 'net/sub', 'node:tls/extra', 'node:bun', 'constructor', '__proto__', './x.js', '../x.json', '/package/x.js', 'file:///package/x.js', 'unknown', null]) {
   if (mod.isBuiltin(id)) return false
   try { local(id); return false } catch {}
   try { local.resolve(id); return false } catch {}

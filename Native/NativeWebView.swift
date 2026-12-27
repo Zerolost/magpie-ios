@@ -447,7 +447,7 @@ struct NativeWebScreen: View {
         Button {
           pageControls.openPluginPage(page.key, model: model)
         } label: {
-          Label(page.title, systemImage: page.isGPTFree ? NativePalette.accountSymbol : "puzzlepiece.extension")
+          Label(page.title, systemImage: "puzzlepiece.extension")
         }
         .disabled(pageControls.catalogStatus == .unavailable || session.pageIsLoading || hasPageFailure)
         .accessibilityIdentifier("magpie.web.pluginPage.\(page.key)")
@@ -782,6 +782,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
       lastReloadRevision = reloadRevision
       responseFailure = nil
       if refreshing, let current = webView.url, isTrustedOrigin(current),
+         session.pageIsRemote || !NativeLocalWeb.isFriendKeysPage(url) || NativeLocalWeb.isFriendKeysPage(current),
          NativeUsageEndpoint(current) == NativeUsageEndpoint(url), let navigation = webView.reload() {
         navigations.request(navigation)
         return
