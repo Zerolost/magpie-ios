@@ -84,7 +84,7 @@ func iosPythonPrepare() *iosPythonEngine {
 	}
 	library := fstest.MapFS{}
 	for _, file := range bundle.File {
-		if strings.HasPrefix(file.Name, "lib/") && strings.HasSuffix(file.Name, ".py") {
+		if strings.HasPrefix(file.Name, "lib/python3.14/") && (strings.HasSuffix(file.Name, ".py") || strings.HasSuffix(file.Name, ".pyc")) {
 			data, err := fs.ReadFile(bundle, file.Name)
 			if err != nil {
 				return nil

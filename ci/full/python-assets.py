@@ -28,7 +28,13 @@ def verify(root: Path) -> None:
     raise ValueError('Missing Python binding in full build')
   with ZipFile(package) as bundle:
     names = set(bundle.namelist())
-    required = {'python.wasm', 'lib/python3.14/encodings/__init__.py', 'lib/python3.14/json/__init__.py', 'licenses/CPython-LICENSE', 'licenses/CHANGES', 'licenses/wazero-LICENSE', 'licenses/wazero-NOTICE'}
+    required = {'python.wasm', 'licenses/CPython-LICENSE', 'licenses/CHANGES', 'licenses/wazero-LICENSE', 'licenses/wazero-NOTICE'}
+    for module in sorted(python.PRECOMPILE):
+      name: str = f'lib/python3.14/{module}.pyc'
+      required.add(name)
+      data: bytes = bundle.read(name)
+      if name[:-1] in names or len(data) <= 16 or data[2:16] != b'\r\n' + bytes(12):
+        raise ValueError(f'Invalid cached module {name}')
     if not required.issubset(names) or len(names) != len(bundle.infolist()) or bundle.testzip() is not None:
       raise ValueError('Missing, duplicated or corrupt Python assets')
     for name in names - required:

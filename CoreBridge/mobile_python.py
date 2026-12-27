@@ -92,21 +92,52 @@ def notices(root: Path) -> Path:
   return Path(info['Dir'])
 
 
+PRECOMPILE = frozenset('''
+encodings/__init__ encodings/aliases encodings/utf_8 encodings/ascii encodings/latin_1
+json/__init__ json/decoder json/encoder json/scanner re/__init__ re/_compiler
+re/_constants re/_parser re/_casefix enum copyreg functools types operator keyword
+reprlib collections/__init__ _collections_abc _weakrefset
+'''.split())
+
+
+def bytecode(root: Path, release: ZipFile, wasm: bytes) -> dict[str, bytes]:
+  tool: Path = Path(__file__).resolve().parent / 'tools/pythoncache/main.go'
+  inputs: list[str] = [f'lib/python3.14/{name}.py' for name in sorted(PRECOMPILE)]
+  with tempfile.TemporaryDirectory(dir=root.parent) as directory:
+    stage: Path = Path(directory).resolve()
+    (stage / 'python.wasm').write_bytes(wasm)
+    for name in sorted(release.namelist()):
+      if not name.startswith('lib/python3.14/') or not name.endswith('.py') or name.split('/')[2].removesuffix('.py') not in LIBRARY or '..' in name.split('/'):
+        continue
+      dest: Path = stage / name
+      dest.parent.mkdir(parents=True, exist_ok=True)
+      dest.write_bytes(release.read(name))
+    env: dict[str, str] = {k: v for k, v in os.environ.items() if k not in ('GOOS', 'GOARCH', 'GOFLAGS', 'GOARM64')}
+    env['CGO_ENABLED'] = '0'
+    subprocess.run([env.get('GO_BINARY', 'go'), 'run', '-mod=readonly', str(tool), str(stage), *['/' + name for name in inputs]], cwd=root, check=True, env=env)
+    return {name: (stage / (name + 'c')).read_bytes() for name in inputs}
+
+
 def pack(source: Path, licenses: Path, target: Path) -> None:
   verify(source)
   with ZipFile(source) as release, ZipFile(target, 'w') as bundle:
     def include(name: str, data: bytes) -> None:
       bundle.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED, compresslevel=9)
 
-    include('python.wasm', executable(release.read('python.wasm')))
+    wasm: bytes = executable(release.read('python.wasm'))
+    cache: dict[str, bytes] = bytecode(target.parents[2], release, wasm)
+    include('python.wasm', wasm)
     include('licenses/CPython-LICENSE', release.read('LICENSE'))
-    include('licenses/CHANGES', f'CPython {VERSION} for WASI. Custom WebAssembly sections removed. Selected standard library Python sources only.\n'.encode())
+    include('licenses/CHANGES', f'CPython {VERSION} for WASI. Custom WebAssembly sections removed. Selected standard library modules, including bytecode compiled by this WASI interpreter.\n'.encode())
     for name in ('LICENSE', 'NOTICE'):
       include(f'licenses/wazero-{name}', (licenses / name).read_bytes())
     prefix = 'lib/python3.14/'
     for name in sorted(release.namelist()):
       if name.startswith(prefix) and name.endswith('.py') and name[len(prefix):].split('/')[0].removesuffix('.py') in LIBRARY:
-        include(name, release.read(name))
+        if name in cache:
+          include(name + 'c', cache[name])
+        else:
+          include(name, release.read(name))
 
 
 def apply(root: Path) -> None:
