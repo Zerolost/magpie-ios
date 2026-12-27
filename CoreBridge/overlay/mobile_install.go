@@ -1539,8 +1539,8 @@ func IOSModuleSource(source, relative string, loader api.Loader) (string, error)
 }
 
 func BuildIOSPluginBundle(staging string, bundle IOSPackageBundle, outputName string) error {
-	if bundle.Name == "magpie-gptfree" {
-		return errors.New("本机暂不支持 GPTFree 的管理页面和文件选择功能。请切换到远程实例。")
+	if len(bundle.ManifestData) == 0 || len(bundle.Files["package.json"]) == 0 {
+		return errors.New("缺少插件清单。请安装完整的插件包，桌面服务请使用远程实例。")
 	}
 	if bundle.Name == "" || bundle.Version == "" || len(bundle.Files) == 0 || len(bundle.Files) > iosNPMFileLimit {
 		return errors.New("npm package bundle metadata is invalid")
@@ -1748,9 +1748,9 @@ func IOSCompilePackage(staging, entry, outputName string, files map[string][]byt
 		Write:         false,
 		Format:        format,
 		TsconfigRaw:   "{}",
-		Platform:      api.PlatformNeutral,
+		Platform:      api.PlatformBrowser,
 		Target:        api.ES2020,
-		MainFields:    []string{"module", "main"},
+		MainFields:    []string{"browser", "module", "main"},
 		External:      IOSPluginModules(only),
 		Plugins:       []api.Plugin{pluginFiles},
 	})

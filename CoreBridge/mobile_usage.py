@@ -33,14 +33,14 @@ def apply(root: Path, edit: Callable[..., None]) -> None:
 ''')
   child: Path = gui / 'pagebridge.js'
   parent: Path = gui / 'assets/pluginpages.js'
-  edit(child, 'context, service, visible, ...theme', 'context, service, visible, chatgptUsageVersion, ...theme')
+  edit(child, 'context, service, visible, panel, ...theme', 'context, service, visible, panel, chatgptUsageVersion, ...theme')
   edit(child, '    api.context = context || {};', (source / 'usage_frame.js').read_text() + '    api.context = context || {};')
   edit(parent, '  async function answer(p, m) {', (source / 'usage_parent.js').read_text() + '  async function answer(p, m) {')
-  edit(parent, 'return { ...theme(), context: p.context || {},', '''let chatgptUsageVersion = 0
+  edit(parent, 'return { ...theme(), panel: !!p.context, context: p.context || {},', '''let chatgptUsageVersion = 0
         if (usageHost && usagePage(p)) {
           try { chatgptUsageVersion = (await usageCall(p,{v:2,op:'supports'})).v === 2 ? 2 : 0 } catch {}
         }
-        return { ...theme(), chatgptUsageVersion, context: p.context || {},''')
+        return { ...theme(), chatgptUsageVersion, panel: !!p.context, context: p.context || {},''')
   edit(parent, '    const src = ev.source;', '''    if (m.method === 'usage.v2') {
       const port = ev.ports[0]
       if (!port) return

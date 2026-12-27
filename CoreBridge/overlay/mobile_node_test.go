@@ -19,14 +19,14 @@ func TestIOSNPMNodeBuiltins(t *testing.T) {
 			seen[name] = true
 		}
 	}
-	for _, id := range []string{"module", "net", "util", "util/types", "events", "querystring", "assert", "assert/strict", "process", "timers", "timers/promises", "string_decoder"} {
+	for _, id := range []string{"module", "net", "tls", "util", "util/types", "events", "querystring", "assert", "assert/strict", "process", "timers", "timers/promises", "string_decoder"} {
 		for _, name := range []string{id, "node:" + id} {
 			if !slices.Contains(plugin, name) || slices.Contains(middleware, name) || !iosWorkerBuiltin(name) {
 				t.Fatalf("wrong bundle scope for %s", name)
 			}
 		}
 	}
-	for _, name := range []string{"node:child_process", "child_process", "node:node:net", "module/extra", "node:tls", "node:bun", "node:events/", "assert/strict/extra", "node:node:querystring"} {
+	for _, name := range []string{"node:child_process", "child_process", "node:node:net", "module/extra", "node:tls/extra", "node:bun", "node:events/", "assert/strict/extra", "node:node:querystring"} {
 		if iosWorkerBuiltin(name) {
 			t.Fatalf("unexpected worker builtin: %s", name)
 		}
@@ -90,7 +90,7 @@ if (mod !== local('node:module') || mod.Module !== mod || module.require('util')
 for (const id of mod.builtinModules) {
   if (!mod.isBuiltin(id) || !mod.isBuiltin('node:'+id) || local(id) !== require('node:'+id) || local.resolve('node:'+id) !== 'node:'+id) return false
 }
-for (const id of ['node:node:net', 'node:node:events', 'events/extra', 'node:assert/strict/more', 'net/sub', 'node:tls', 'node:bun', 'constructor', '__proto__', './x.js', '../x.json', '/package/x.js', 'file:///package/x.js', 'unknown', null]) {
+for (const id of ['node:node:net', 'node:node:events', 'events/extra', 'node:assert/strict/more', 'net/sub', 'node:tls/extra', 'node:bun', 'constructor', '__proto__', './x.js', '../x.json', '/package/x.js', 'file:///package/x.js', 'unknown', null]) {
   if (mod.isBuiltin(id)) return false
   try { local(id); return false } catch {}
   try { local.resolve(id); return false } catch {}
@@ -174,6 +174,29 @@ const c = new AbortController()
 const promise = timer.setTimeout(2000,1,{signal:c.signal})
 c.abort()
 try { await promise; return false } catch (e) { return e.name === 'AbortError' && e.code === 'ABORT_ERR' }`,
+		"response-body": `const assert = require('node:assert/strict')
+for (const status of [204, 205, 304]) {
+  const response = mobileResponse({status, headers:{'x-test':'ok'}, body:'ignored'})
+  assert.strictEqual(response.status, status)
+  assert.strictEqual(response.headers.get('x-test'), 'ok')
+  assert.strictEqual(response.body, null)
+  assert.strictEqual(await response.text(), '')
+}
+assert.strictEqual(mobileResponse({status:200}, 'head').body, null)
+assert(mobileResponse({status:200, body:''}).body !== null)
+return await mobileResponse({status:201, body:'ok'}).text() === 'ok'`,
+		"buffer-write": `const assert = require('node:assert/strict')
+const raw = Buffer.alloc(5, 1), view = raw.subarray(1, 4)
+assert.throws(() => view.write('abc', 1, 4), RangeError)
+assert.throws(() => view.write('abc', 3, 0, 'unknown'), TypeError)
+assert.strictEqual(view.write('abc', 1, 3), 2)
+assert.strictEqual(view.write('abc', 3, 1), 0)
+return raw.equals(Buffer.from([1, 1, 97, 98, 1]))`,
+		"buffer-ascii": `const assert = require('node:assert/strict')
+const bytes = Buffer.from('ÿéĀ🐟', 'ascii')
+assert(bytes.equals(Buffer.from([255, 233, 0, 61, 31])))
+assert.strictEqual(bytes.write('ñü', 1, 1, 'ASCII'), 1)
+return bytes[1] === 241 && bytes.toString('ascii', 1, 2) === 'q'`,
 		"buffer": `const assert = require('node:assert/strict')
 const {SlowBuffer, constants} = require('node:buffer')
 assert.strictEqual(Buffer, globalThis.Buffer)
@@ -211,7 +234,7 @@ assert.throws(() => b.writeInt32LE(1, 29), RangeError)
 const long = '汉'.repeat(1023) + '🐟z'
 assert.strictEqual(Buffer.from(long, 'utf16le').toString('ucs2'), long)
 assert.strictEqual(bytes[34], 9)
-assert.strictEqual(Buffer.from(new DataView(bytes.buffer, 2, 2)).toString('hex'), 'feff')
+assert.strictEqual(Buffer.from(new DataView(bytes.buffer, 2, 2)).toString('hex'), '')
 assert.strictEqual(Buffer.from(bytes.buffer, 2, 2).toString('hex'), 'feff')
 assert(Buffer.from(JSON.parse(JSON.stringify(b))).equals(b))
 const copy = Buffer.from('abcd')
@@ -234,10 +257,19 @@ assert.strictEqual(assert.strict, require('node:assert/strict'))
 assert.throws(() => assert.strictEqual(1,'1'), assert.AssertionError)
 assert.doesNotThrow(() => assert.ifError(null))
 await assert.doesNotReject(async () => 1)
-assert.strictEqual(os.hostname(), 'localhost')
-assert.strictEqual(os.userInfo().homedir, '/data')
-assert.deepStrictEqual(os.networkInterfaces(), {})
+assert.strictEqual(os.platform(), 'ios')
+assert.strictEqual(os.arch(), process.arch)
+assert.strictEqual(os.homedir(), '/data')
 assert.strictEqual(os.endianness(), 'LE')
+assert.strictEqual(os.type(), 'Darwin')
+assert(path.isAbsolute(process.execPath))
+assert(/^\d+(?:\.\d+)*$/.test(os.release().trim()))
+assert.strictEqual(os.release(), require('os').release())
+assert.strictEqual(os.tmpdir(), '/data/.magpie-tmp')
+assert(Number.isSafeInteger(os.availableParallelism()) && os.availableParallelism() > 0)
+for (const read of [os.hostname, os.version, os.cpus, os.totalmem, os.freemem, os.uptime, os.networkInterfaces, os.userInfo]) assert.throws(read, {code:'ENOTSUP'})
+assert.strictEqual(process.platform, 'ios')
+assert.strictEqual(Object.keys(process.env).length, 0)
 assert.strictEqual(path.relative('/data/a/b','/data/main.js'), '../../main.js')
 return path.format(path.parse('/package/dir/x.tar.gz')) === '/package/dir/x.tar.gz'`,
 		"callback-timers": `const timers = require('node:timers'), p = require('timers/promises')
@@ -333,6 +365,11 @@ assert.strictEqual(await Bun.write(path, bytes.subarray(1,-1)), 2)
 const file = Bun.file(path)
 assert.strictEqual(Buffer.from(await file.arrayBuffer()).toString('hex'), 'ff00')
 assert.strictEqual(Buffer.from(await file.bytes()).toString('hex'), 'ff00')
+assert.strictEqual(file.name, 'file')
+assert.strictEqual(file.type, 'text/plain;charset=utf-8')
+assert.strictEqual(file.slice(0,1,'application/octet-stream').type, 'application/octet-stream')
+assert.strictEqual(Buffer.from(await file.slice(0,1).bytes()).toString('hex'), 'ff')
+assert.strictEqual(await new Response(file.stream(1)).text(), '\ufffd\u0000')
 assert.strictEqual(await Bun.write(path, '汉'), 3)
 assert.strictEqual(await file.text(), '汉')
 const p = require('node:fs/promises')

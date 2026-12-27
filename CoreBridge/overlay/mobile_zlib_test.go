@@ -71,3 +71,37 @@ func TestMobileZlibRuntime(t *testing.T) {
 		t.Fatalf("zlib bridge: %+v, %v", result, err)
 	}
 }
+
+func TestMobileZlibWebStreamsRuntime(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	vm, err := mobileLoad(ctx, `module.exports.onRequest = async () => {
+  const web = require('node:stream/web')
+  const consumers = require('node:stream/consumers')
+  const zlib = require('node:zlib')
+  const source = new web.ReadableStream({ start(controller) { controller.enqueue(new Uint8Array([65, 66])); controller.close() } })
+  const text = await consumers.text(source)
+  const response = new Response(new Uint8Array([67, 68]))
+  const responseText = await consumers.text(response.body)
+  const transform = new web.TransformStream({ transform(chunk, controller) { controller.enqueue(chunk.toUpperCase()) } })
+  const reader = transform.readable.getReader()
+  const writer = transform.writable.getWriter()
+  const read = reader.read()
+  await writer.write('ef')
+  await writer.close()
+  const transformed = (await read).value
+  const gzip = zlib.createGzip()
+  const compressedPromise = consumers.buffer(gzip)
+  gzip.end(Buffer.from('stream'))
+  const compressed = await compressedPromise
+  const plain = await zlib.gunzipSync(compressed)
+  return text === 'AB' && responseText === 'CD' && transformed === 'EF' && plain.toString() === 'stream'
+}`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct{ Body bool }
+	if err := vm.call(ctx, "onRequest", map[string]any{}, &result); err != nil || !result.Body {
+		t.Fatalf("web streams bridge: %+v, %v", result, err)
+	}
+}

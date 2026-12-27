@@ -65,7 +65,7 @@ final class WebsiteUsageBridge: NSObject, WKScriptMessageHandlerWithReply {
       UserDefaults.standard.set(true, forKey: self.deniedKey)
     })
     alert = menu
-    root.present(menu, animated: true)
+    root.present(menu, animated: NativeMotionPolicy.current.enabled)
   }
 
   private func notify(_ value: Bool) {
@@ -108,7 +108,7 @@ final class WebsiteUsageBridge: NSObject, WKScriptMessageHandlerWithReply {
       self.approvedPage = page
       if op == "supports" { replyHandler(["v":2],nil); return }
       if op == "site", let presenter = view.window?.rootViewController, presenter.presentedViewController == nil {
-        presenter.present(SFSafariViewController(url: UsageReading.url), animated: true)
+        presenter.present(SFSafariViewController(url: UsageReading.url), animated: NativeMotionPolicy.current.enabled)
         replyHandler(["ok":true],nil)
         return
       }

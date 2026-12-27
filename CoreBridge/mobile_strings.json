@@ -215,7 +215,7 @@
     "de": "Ausblenden betrifft nur dieses Feld. Routing und Nutzung bleiben unverändert. Die Reihenfolge entspricht der Nutzungsseite.",
     "ko": "여기에서 숨겨도 라우팅 및 사용량에 영향을 주지 않습니다. 순서는 사용량 페이지와 같습니다."
   },
-  "When I ask: opening or refreshing the Usage page, a card's refresh, and magpie quota or accounts read them; routing, the menu bar and alerts go by the last reading till then. An account a vendor turns away for its quota is still read.": {
+  "When I ask: opening or refreshing the Usage page or the menu bar panel's allowances, a card's refresh, and magpie quota or accounts read them; routing, the menu bar and alerts go by the last reading till then. An account a vendor turns away for its quota is still read.": {
     "en": "Open or refresh Usage, or refresh a card, to update allowances. Routing and alerts use the last reading. Magpie still checks accounts rejected for quota.",
     "zh": "打开或刷新「用量」页，也可以单独刷新卡片。路由和提醒会沿用上次读到的额度。如果供应商因额度不足拒绝请求，Magpie 仍会检查该账号的额度。",
     "zh-TW": "開啟或重新整理「用量」頁，也可以單獨重新整理卡片。路由和提醒沿用上次讀取的額度。如果供應商因額度不足拒絕請求，Magpie 仍會檢查該帳號的額度。",
@@ -223,7 +223,7 @@
     "de": "Öffne oder aktualisiere die Nutzungsseite oder eine Karte. Routing und Hinweise nutzen den letzten Wert. Bei Ablehnung wegen des Limits prüft Magpie erneut.",
     "ko": "사용량 페이지를 열거나 페이지 또는 카드를 새로 고쳐 한도를 확인합니다. 라우팅과 알림에는 최근 값을 사용하며 한도 초과로 거절되면 다시 확인합니다."
   },
-  "When I ask: opening or refreshing the Usage page, a card's refresh, and magpie quota or accounts read them; routing, the tray and alerts go by the last reading till then. An account a vendor turns away for its quota is still read.": {
+  "When I ask: opening or refreshing the Usage page or the tray panel's allowances, a card's refresh, and magpie quota or accounts read them; routing, the tray and alerts go by the last reading till then. An account a vendor turns away for its quota is still read.": {
     "en": "Open or refresh Usage, or refresh a card, to update allowances. Routing and alerts use the last reading. Magpie still checks accounts rejected for quota.",
     "zh": "打开或刷新「用量」页，也可以单独刷新卡片。路由和提醒会沿用上次读到的额度。如果供应商因额度不足拒绝请求，Magpie 仍会检查该账号的额度。",
     "zh-TW": "開啟或重新整理「用量」頁，也可以單獨重新整理卡片。路由和提醒沿用上次讀取的額度。如果供應商因額度不足拒絕請求，Magpie 仍會檢查該帳號的額度。",

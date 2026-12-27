@@ -1,0 +1,246 @@
+package plugin
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+type iosCatalogCancelContext struct {
+	context.Context
+	cancel   context.CancelFunc
+	checks   atomic.Int32
+	cancelAt int32
+}
+
+func (c *iosCatalogCancelContext) Err() error {
+	if c.checks.Add(1) >= c.cancelAt {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func iosWriteCatalogEntries(t *testing.T, entries []Entry) *IOSCatalog {
+	t.Helper()
+	raw, err := json.Marshal(List{Plugins: entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWhole(ListPath(), raw); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := IOSActiveCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog
+}
+
+func TestIOSCatalogProductionContextCancelsDuringResolution(t *testing.T) {
+	entries := iosCatalogFixture(t, 16)
+	catalog := iosWriteCatalogEntries(t, entries)
+	base, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := &iosCatalogCancelContext{Context: base, cancel: cancel, cancelAt: 4}
+	_, err := catalog.ResolveEntriesContext(ctx, catalog.Entries)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("ResolveEntriesContext error = %v, want context.Canceled", err)
+	}
+}
+
+func TestIOSCatalogProductionResolverMatchesLegacyOutput(t *testing.T) {
+	entries := iosCatalogFixture(t, 16)
+	want, err := IOSWindowPackages(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := &IOSCatalog{}
+	got, err := catalog.ResolveEntriesContext(context.Background(), entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("resolved roots differ from legacy output: got %v want %v", got, want)
+	}
+}
+
+func TestIOSCatalogProductionResolverKeepsFailureIsolation(t *testing.T) {
+	entries := iosCatalogFixture(t, 2)
+	validPath := filepath.Join(t.TempDir(), "path-plugin")
+	if err := os.Mkdir(validPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	badRoot := Target(entries[1].Spec)
+	if err := os.RemoveAll(badRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(badRoot, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	entries = append(entries, Entry{Spec: "file://" + validPath}, Entry{Spec: "@fixture/off", Off: true})
+	catalog := &IOSCatalog{}
+	got, err := catalog.ResolveEntriesContext(context.Background(), entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got[entries[0].Spec]; !ok {
+		t.Fatal("valid package was not isolated from replaced package")
+	}
+	if _, ok := got[entries[1].Spec]; ok {
+		t.Fatal("replaced package was accepted")
+	}
+	if got["file://"+validPath] != validPath {
+		t.Fatalf("valid path = %q, want %q", got["file://"+validPath], validPath)
+	}
+	if _, ok := got[entries[3].Spec]; ok {
+		t.Fatal("off entry was resolved")
+	}
+	link := filepath.Join(t.TempDir(), "path-link")
+	if err := os.Symlink(validPath, link); err != nil {
+		t.Fatal(err)
+	}
+	got, err = (&IOSCatalog{}).ResolveEntriesContext(context.Background(), []Entry{{Spec: "file://" + link}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("symlink path was accepted: %v", got)
+	}
+}
+
+func TestIOSCatalogProductionHostToolFailureIsolation(t *testing.T) {
+	npmEntries := iosCatalogFixture(t, 1)
+	localRoot := filepath.Join(iosPackageBase(), "bundle-"+strings.Repeat("b", 64))
+	if err := os.Mkdir(localRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	localSpec := filepath.Join(localRoot, "path.plugin.js")
+	code, err := PrepareMobile(filepath.Base(localSpec), `import { tool } from "@opencode-ai/plugin"; export default async () => ({tool:{check:tool({args:{},async execute(){return "ready"}})}})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(localSpec, []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	iosWriteCatalogEntries(t, []Entry{{Spec: npmEntries[0].Spec}, {Spec: localSpec}})
+	if err := writeWhole(iosNPMRegistryPath(), []byte(`{"packages":`)); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	loaded, err := mobilePlugins(ctx)
+	if err != nil || len(loaded) != 1 || loaded[0].Spec != localSpec || loaded[0].Error != "" || len(loaded[0].Tools) != 1 || loaded[0].Tools[0].Name != "check" {
+		t.Fatalf("loaded = %+v, err = %v", loaded, err)
+	}
+	answer, err := mobileRunTool(ctx, localSpec, "check", json.RawMessage(`{}`), "test")
+	if err != nil || answer.Text != "ready" {
+		t.Fatalf("tool answer = %+v, err = %v", answer, err)
+	}
+}
+
+func TestIOSCatalogProductionRegistryDecoding(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "registry.json")
+	reader := iosRegistryReader{}
+	for _, raw := range []string{
+		`{"packages":{"a":"插件","b":"/some/path"},"specs":{"b":"c"},"commits":{"x":"y"},"fingerprint":"test"}`,
+		`{"packages":{"a":"one","a":"two"}}`,
+		`{"packages":{"a":"one"},"packages":{"b":"two"}}`,
+		`{"packages":{"x":"\u0041"}}`, `{"PACKAGES":{}}`, `{"packages":{"x":null}}`,
+		`{"packages":null}`, `{"packages":{},"extra":1}`, `{"packages":{"x":2}}`, `{"packages":{}}notjson`,
+	} {
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var want iosNPMRegistryMap
+		valid := json.Unmarshal([]byte(raw), &want) == nil && want.Packages != nil
+		got, err := reader.read(path)
+		if (err == nil) != valid || valid && !reflect.DeepEqual(got, want) {
+			t.Fatalf("registry %s: %+v %v, want %+v valid %v", raw, got, err, want, valid)
+		}
+	}
+}
+
+func TestIOSCatalogProductionManifestBounds(t *testing.T) {
+	entries := iosCatalogFixture(t, 1)
+	root := Target(entries[0].Spec)
+	manifest := filepath.Join(root, "package.json")
+	resolve := func(valid bool) {
+		t.Helper()
+		roots, err := (&IOSCatalog{}).ResolveEntriesContext(context.Background(), entries)
+		if err != nil || (roots[entries[0].Spec] == root) != valid {
+			t.Fatalf("roots %v error %v, want valid %v", roots, err, valid)
+		}
+	}
+	resolve(true)
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.Rename(manifest, outside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, manifest); err != nil {
+		t.Fatal(err)
+	}
+	resolve(false)
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []int{8192, 8193, 1 << 20, 1<<20 + 1} {
+		raw := `{"name":"@fixture/entry-0"}`
+		if err := os.WriteFile(manifest, []byte(raw+strings.Repeat(" ", size-len(raw))), 0600); err != nil {
+			t.Fatal(err)
+		}
+		resolve(size <= 1<<20)
+	}
+}
+
+func TestIOSCatalogProductionRegistryBufferReuse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "registry.json")
+	reader := iosRegistryReader{}
+	for _, size := range []int{32767, 32768, 32769, 65536} {
+		for _, value := range []string{"first", "other", "other", "first"} {
+			raw := `{"packages":{"name":"` + value + `"}}`
+			raw += strings.Repeat(" ", size-len(raw))
+			if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := reader.read(path)
+			if err != nil || got.Packages["name"] != value {
+				t.Fatalf("read %d: got %v %v", size, got, err)
+			}
+		}
+		if err := os.WriteFile(path, []byte(`{"packages":{}}`+strings.Repeat(" ", size)+"x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reader.read(path); err == nil {
+			t.Fatal("accepted malformed tail")
+		}
+	}
+}
+
+func TestIOSCatalogProductionSpecClassification(t *testing.T) {
+	m := iosNPMRegistryMap{}
+	for _, spec := range []string{"", "@scope/pkg@1.0.0", "test", "test@1", "owner/repo#v1", "owner/repo#", "foo/.bar", "a/b/c", "./foo@bar", "file:///path", "/file", `C:\users`, `\\share\folder`, "https://github.com/user/repo", "git+https://example.invalid/foo", "gitlab:owner/repo", "包名@1"} {
+		git, name, _ := m.lookup(spec)
+		if git != IsGit(spec) || iosCatalogIsPath(spec) != IsPath(spec) || !git && name != Name(spec) {
+			t.Errorf("unexpected classification for %q: git=%v name=%q", spec, git, name)
+		}
+	}
+}
+
+func TestIOSCatalogProductionRefreshesChangedManifest(t *testing.T) {
+	entries := iosCatalogFixture(t, 1)
+	path := filepath.Join(Target(entries[0].Spec), "package.json")
+	for _, name := range []string{"@fixture/entry-0", "@fixture/entry-1", "@fixture/entry-0"} {
+		if err := os.WriteFile(path, []byte(`{"name":"`+name+`"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		roots, err := (&IOSCatalog{}).ResolveEntriesContext(context.Background(), entries)
+		if err != nil || (len(roots) == 1) != (name == "@fixture/entry-0") {
+			t.Fatalf("%s: roots %v, err %v", name, roots, err)
+		}
+	}
+}

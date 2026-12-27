@@ -1,15 +1,15 @@
 package plugin
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"unicode/utf8"
@@ -20,12 +20,15 @@ import (
 )
 
 const mobileDataLimit = 32
+const mobileDataFileLimit = 16 << 20
+const mobileFingerprintHistoryLimit = 201
 
 type mobileDataEntry struct {
-	File      bool  `json:"file"`
-	Directory bool  `json:"directory"`
-	Size      int64 `json:"size"`
-	Mtime     int64 `json:"mtimeMs"`
+	Mode      uint32  `json:"mode,omitempty"`
+	File      bool    `json:"file"`
+	Directory bool    `json:"directory"`
+	Size      int64   `json:"size"`
+	Mtime     float64 `json:"mtimeMs"`
 	info      os.FileInfo
 }
 
@@ -36,9 +39,13 @@ type mobileDataDirent struct {
 }
 
 type mobileDataTree struct {
-	root    *os.Root
-	entries map[string]mobileDataEntry
-	memory  map[string]string
+	root          *os.Root
+	entries       map[string]mobileDataEntry
+	memory        map[string]string
+	maxFile       int64
+	specialRoot   string
+	specialLimit  int
+	skipReference bool
 }
 
 func mobileDataResult(raw string, err error) (moejs.Value, error) {
@@ -64,6 +71,29 @@ func mobileDataJSON(value any) (string, error) {
 	return string(data), err
 }
 
+func mobileDataMtimeMs(info os.FileInfo) float64 {
+	stamp := info.ModTime()
+	return float64(stamp.Unix())*1000 + float64(stamp.Nanosecond())/1e6
+}
+
+func mobileDataTimeval(value string) (syscall.Timeval, error) {
+	seconds, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return syscall.Timeval{}, syscall.EINVAL
+	}
+	whole := math.Floor(seconds)
+	if whole < -0x1p63 || whole >= 0x1p63 {
+		return syscall.Timeval{}, syscall.EINVAL
+	}
+	microseconds := math.Floor((seconds - whole) * 1e6)
+	if microseconds < 0 || microseconds >= 1e6 {
+		return syscall.Timeval{}, syscall.EINVAL
+	}
+	timeval := syscall.NsecToTimeval(int64(microseconds) * 1000)
+	timeval.Sec += int64(whole)
+	return timeval, nil
+}
+
 func mobileDataRelPath(name string) bool {
 	if name == "." {
 		return true
@@ -80,12 +110,28 @@ func mobileDataRelPath(name string) bool {
 }
 
 func (vm *mobileVM) mobileDataIO(op string, arg func(int) string) (moejs.Value, error) {
+	if op == "dataSync" && arg(2) == "cp" {
+		original := arg
+		op = "dataCp"
+		arg = func(index int) string {
+			if index == 1 {
+				return original(index)
+			}
+			return original(index + 1)
+		}
+	}
 	name := arg(1)
 	if op == "packageReaddir" {
 		return mobileDataResult(vm.mobilePackageReaddir(name))
 	}
-	if vm.worker != nil || !mobileDataRelPath(name) || op == "dataRename" && !mobileDataRelPath(arg(2)) {
+	if vm.worker != nil || !mobileDataRelPath(name) || op == "dataRename" && !mobileDataRelPath(arg(2)) || op == "dataCp" && (!mobileDataRelPath(arg(2)) || name == "." || arg(2) == ".") {
 		return mobileDataResult("", syscall.EACCES)
+	}
+	if op == "dataCp" {
+		valid := func(flag string) bool { return flag == "0" || flag == "1" }
+		if !valid(arg(3)) || !valid(arg(4)) || !valid(arg(5)) {
+			return mobileDataResult("", syscall.EINVAL)
+		}
 	}
 	if op == "dataMkdir" || op == "dataRm" {
 		valid := func(flag string) bool { return flag == "0" || flag == "1" }
@@ -135,44 +181,24 @@ func mobileDataRoot(file string) (*os.Root, error) {
 	if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() || !mobileFile(file) {
 		return nil, syscall.EACCES
 	}
-	folder, key := mobileProviderDataIdentity(file)
-	parent, err := os.OpenRoot(folder)
+	parent, err := iosStorageBase("XDG_CONFIG_HOME", base)
 	if err != nil {
 		return nil, err
 	}
 	defer parent.Close()
-	name := fmt.Sprintf("data-%x", sha256.Sum256([]byte(key)))
-	info, err := parent.Lstat(name)
-	if errors.Is(err, os.ErrNotExist) && strings.HasPrefix(key, "package:") {
-		legacy := fmt.Sprintf("data-%x", sha256.Sum256([]byte(filepath.Base(filepath.Dir(file)))))
-		info, err = parent.Lstat(legacy)
-		if err == nil {
-			if !info.IsDir() {
-				return nil, syscall.EACCES
-			}
-			if err = parent.Rename(legacy, name); err != nil {
-				return nil, err
-			}
-		}
+	folder := filepath.Dir(file)
+	if name, ok := iosPackageManifestName(folder); ok {
+		return iosOpenData(parent, iosBundleStorageKey(folder, strings.TrimSpace(name)), filepath.Base(folder))
 	}
-	if errors.Is(err, os.ErrNotExist) {
-		if err = parent.Mkdir(name, 0700); err != nil {
-			return nil, err
-		}
-		info, err = parent.Lstat(name)
-	}
-	if err != nil || !info.IsDir() {
+	if !iosStorageHex(filepath.Base(folder)) {
 		return nil, syscall.EACCES
 	}
-	root, err := parent.OpenRoot(name)
+	scriptDir, err := iosChildDir(parent, filepath.Base(folder), false)
 	if err != nil {
 		return nil, err
 	}
-	if actual, err := root.Stat("."); err != nil || !os.SameFile(info, actual) {
-		root.Close()
-		return nil, syscall.EACCES
-	}
-	return root, nil
+	defer scriptDir.Close()
+	return iosOpenData(scriptDir, filepath.Base(file), "")
 }
 
 func mobileDataRegular(info os.FileInfo) bool {
@@ -238,16 +264,71 @@ func (vm *mobileVM) mobilePackageReaddir(name string) (string, error) {
 	return mobileDataJSON(list)
 }
 
+func (tree *mobileDataTree) fileLimit() int64 {
+	if tree.maxFile > 0 {
+		return tree.maxFile
+	}
+	return mobileLimit
+}
+
+func (tree *mobileDataTree) special(name string) bool {
+	return tree.specialRoot != "" && (name == tree.specialRoot || strings.HasPrefix(name, tree.specialRoot+"/"))
+}
+
+func (tree *mobileDataTree) ignored(name string) bool {
+	return tree.skipReference && filepath.Dir(name) == "." && mobileFingerprintReferencePath(name)
+}
+
+func mobileFingerprintReferencePath(name string) bool {
+	if name == "reference.bin" {
+		return true
+	}
+	rawID, ok := strings.CutPrefix(name, ".reference-")
+	if !ok {
+		return false
+	}
+	id, err := uuid.Parse(rawID)
+	return err == nil && id.String() == rawID
+}
+
+func (tree *mobileDataTree) canAdd(name string) bool {
+	limit := mobileDataLimit
+	if tree.special(name) {
+		limit = tree.specialLimit
+	}
+	count := 0
+	for path := range tree.entries {
+		if tree.special(path) == tree.special(name) {
+			count++
+		}
+	}
+	return count < limit
+}
+
+func (tree *mobileDataTree) scanLimit() int {
+	return mobileDataLimit + tree.specialLimit + 1
+}
+
 func (tree *mobileDataTree) scan(dir string) error {
-	names, err := mobileDataNames(tree.root, dir, mobileDataLimit-len(tree.entries))
+	names, err := mobileDataNames(tree.root, dir, tree.scanLimit())
 	if err != nil {
 		return err
 	}
 	for _, child := range names {
-		if len(tree.entries) >= mobileDataLimit {
+		name := filepath.Join(dir, child)
+		if tree.ignored(name) {
+			info, err := tree.root.Lstat(name)
+			if err != nil {
+				return err
+			}
+			if !mobileDataRegular(info) {
+				return syscall.EACCES
+			}
+			continue
+		}
+		if !tree.canAdd(name) {
 			return syscall.ENOSPC
 		}
-		name := filepath.Join(dir, child)
 		if !mobileDataRelPath(name) {
 			return syscall.EACCES
 		}
@@ -255,12 +336,16 @@ func (tree *mobileDataTree) scan(dir string) error {
 		if err != nil {
 			return err
 		}
-		entry := mobileDataEntry{File: !info.IsDir(), Directory: info.IsDir(), Mtime: info.ModTime().UnixMilli(), info: info}
+		entry := mobileDataEntry{File: !info.IsDir(), Directory: info.IsDir(), Mtime: mobileDataMtimeMs(info), info: info}
 		if entry.File {
 			if !mobileDataRegular(info) {
 				return syscall.EACCES
 			}
-			if info.Size() > mobileLimit {
+			fileLimit := tree.maxFile
+			if fileLimit <= 0 {
+				fileLimit = mobileLimit
+			}
+			if info.Size() > fileLimit {
 				return syscall.EFBIG
 			}
 			entry.Size = info.Size()
@@ -295,8 +380,8 @@ func (tree *mobileDataTree) read(name string) ([]byte, error) {
 	if err != nil || !mobileDataRegular(info) || !os.SameFile(info, entry.info) {
 		return nil, syscall.EACCES
 	}
-	data, err := io.ReadAll(io.LimitReader(file, mobileLimit+1))
-	if len(data) > mobileLimit {
+	data, err := io.ReadAll(io.LimitReader(file, tree.fileLimit()+1))
+	if int64(len(data)) > tree.fileLimit() {
 		return nil, syscall.EFBIG
 	}
 	return data, err
@@ -310,10 +395,10 @@ func (tree *mobileDataTree) write(name, raw string, appendMode, exclusive bool) 
 	if entry.Directory {
 		return syscall.EISDIR
 	}
-	if !entry.File && len(tree.entries) >= mobileDataLimit {
+	if !entry.File && !tree.canAdd(name) {
 		return syscall.ENOSPC
 	}
-	if len(raw) > 2*mobileLimit || appendMode && entry.Size+int64(len(raw)/2) > mobileLimit {
+	if int64(len(raw)/2) > tree.fileLimit() || appendMode && entry.Size+int64(len(raw)/2) > tree.fileLimit() {
 		return syscall.EFBIG
 	}
 	data, err := hex.DecodeString(raw)
@@ -325,7 +410,7 @@ func (tree *mobileDataTree) write(name, raw string, appendMode, exclusive bool) 
 		if err != nil {
 			return err
 		}
-		if len(old)+len(data) > mobileLimit {
+		if int64(len(old))+int64(len(data)) > tree.fileLimit() {
 			return syscall.EFBIG
 		}
 		data = append(old, data...)
@@ -346,18 +431,139 @@ func (tree *mobileDataTree) write(name, raw string, appendMode, exclusive bool) 
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
-	if err == nil && entry.File {
-		err = tree.root.Rename(target, name)
-	}
 	if err != nil {
 		tree.root.Remove(target)
+		return err
 	}
-	return err
+	if entry.File {
+		if err := tree.root.Rename(target, name); err != nil {
+			tree.root.Remove(target)
+			return err
+		}
+	}
+	info, err := tree.root.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !mobileDataRegular(info) {
+		return syscall.EACCES
+	}
+	tree.entries[name] = mobileDataEntry{File: true, Size: int64(len(data)), Mtime: mobileDataMtimeMs(info), info: info}
+	return nil
+}
+
+func (tree *mobileDataTree) utimes(name, atimeValue, mtimeValue string) error {
+	atime, err := mobileDataTimeval(atimeValue)
+	if err != nil {
+		return err
+	}
+	mtime, err := mobileDataTimeval(mtimeValue)
+	if err != nil {
+		return err
+	}
+	entry := tree.entries[name]
+	if tree.root == nil {
+		entry.Mtime = float64(mtime.Sec)*1000 + float64(mtime.Usec)/1000
+		tree.entries[name] = entry
+		return nil
+	}
+	file, err := tree.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || entry.info == nil || !os.SameFile(info, entry.info) {
+		return syscall.EACCES
+	}
+	if err := syscall.Futimes(int(file.Fd()), []syscall.Timeval{atime, mtime}); err != nil {
+		return err
+	}
+	if updated, err := file.Stat(); err == nil {
+		entry.Mtime = mobileDataMtimeMs(updated)
+		entry.info = updated
+		tree.entries[name] = entry
+	}
+	return nil
+}
+
+func (tree *mobileDataTree) copy(source, destination string, recursive, force, errorOnExist bool) error {
+	entry, exists := tree.entries[source]
+	if !exists {
+		return syscall.ENOENT
+	}
+	if source == destination || entry.Directory && strings.HasPrefix(destination, source+"/") {
+		return syscall.EINVAL
+	}
+	if entry.Directory && !recursive {
+		return syscall.EISDIR
+	}
+	parent := filepath.Dir(destination)
+	if parent != "." && !tree.entries[parent].Directory {
+		if tree.entries[parent].File {
+			return syscall.ENOTDIR
+		}
+		if err := tree.mkdir(parent, true); err != nil {
+			return err
+		}
+	}
+	return tree.copyEntry(source, destination, recursive, force, errorOnExist)
+}
+
+func (tree *mobileDataTree) copyEntry(source, destination string, recursive, force, errorOnExist bool) error {
+	if !mobileDataRelPath(destination) || destination == "." {
+		return syscall.EACCES
+	}
+	sourceEntry, exists := tree.entries[source]
+	if !exists {
+		return syscall.ENOENT
+	}
+	destinationEntry, destinationExists := tree.entries[destination]
+	if sourceEntry.Directory {
+		if destinationExists && !destinationEntry.Directory {
+			return syscall.ENOTDIR
+		}
+		if !destinationExists {
+			if err := tree.mkdir(destination, false); err != nil {
+				return err
+			}
+		}
+		children := make([]string, 0)
+		for path := range tree.entries {
+			if filepath.Dir(path) == source {
+				children = append(children, path)
+			}
+		}
+		sort.Strings(children)
+		for _, child := range children {
+			if err := tree.copyEntry(child, filepath.Join(destination, filepath.Base(child)), recursive, force, errorOnExist); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if destinationExists && destinationEntry.Directory {
+		return syscall.EISDIR
+	}
+	if destinationExists && !force {
+		if errorOnExist {
+			return syscall.EEXIST
+		}
+		return nil
+	}
+	data, err := tree.read(source)
+	if err != nil {
+		return err
+	}
+	return tree.write(destination, hex.EncodeToString(data), false, false)
 }
 
 func (tree *mobileDataTree) run(op, name string, arg func(int) string) (string, error) {
 	if op == "dataMkdir" {
 		return "", tree.mkdir(name, arg(2) == "1")
+	}
+	if op == "dataCp" {
+		return "", tree.copy(name, arg(2), arg(3) == "1", arg(4) == "1", arg(5) == "1")
 	}
 	entry, exists := tree.entries[name]
 	if name == "." {
@@ -388,7 +594,38 @@ func (tree *mobileDataTree) run(op, name string, arg func(int) string) (string, 
 	}
 	switch op {
 	case "dataStat":
+		if entry.info != nil {
+			entry.Mode = uint32(entry.info.Mode().Perm())
+		}
 		return mobileDataJSON(entry)
+	case "dataSync", "dataChmod":
+		if op == "dataSync" && arg(2) == "utimes" {
+			return "", tree.utimes(name, arg(3), arg(4))
+		}
+		var mode uint64
+		if op == "dataChmod" {
+			var err error
+			mode, err = strconv.ParseUint(arg(2), 10, 9)
+			if err != nil {
+				return "", syscall.EINVAL
+			}
+		}
+		if tree.root == nil {
+			return "", nil
+		}
+		f, err := tree.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || entry.info == nil || !os.SameFile(info, entry.info) {
+			return "", syscall.EACCES
+		}
+		if op == "dataChmod" {
+			return "", f.Chmod(os.FileMode(mode))
+		}
+		return "", f.Sync()
 	case "dataReadHex":
 		data, err := tree.read(name)
 		return hex.EncodeToString(data), err
@@ -459,8 +696,26 @@ func (tree *mobileDataTree) mkdir(name string, recursive bool) error {
 	if !recursive && len(missing) > 1 {
 		return syscall.ENOENT
 	}
-	if len(missing)+len(tree.entries) > mobileDataLimit {
-		return syscall.ENOSPC
+	ordinary, special := 0, 0
+	for path := range tree.entries {
+		if tree.special(path) {
+			special++
+		} else {
+			ordinary++
+		}
+	}
+	for _, path := range missing {
+		if tree.special(path) {
+			if special >= tree.specialLimit {
+				return syscall.ENOSPC
+			}
+			special++
+		} else {
+			if ordinary >= mobileDataLimit {
+				return syscall.ENOSPC
+			}
+			ordinary++
+		}
 	}
 	for i := len(missing) - 1; i >= 0; i-- {
 		if tree.root == nil {
@@ -468,6 +723,7 @@ func (tree *mobileDataTree) mkdir(name string, recursive bool) error {
 		} else if err := tree.root.Mkdir(missing[i], 0700); err != nil {
 			return err
 		}
+		tree.entries[missing[i]] = mobileDataEntry{Directory: true}
 	}
 	return nil
 }
@@ -533,4 +789,122 @@ func (tree *mobileDataTree) rename(old, next string) error {
 		delete(tree.memory, key)
 	}
 	return nil
+}
+
+func IOSWithPageData(bundleRoot string, work func(*os.Root) error) error {
+	base := iosPackageBase()
+	if !filepath.IsAbs(bundleRoot) || filepath.Dir(bundleRoot) != base || filepath.Base(bundleRoot) != "bundle-"+strings.TrimPrefix(filepath.Base(bundleRoot), "bundle-") {
+		return syscall.EACCES
+	}
+	pkg, ok := iosPackageManifestName(bundleRoot)
+	if !ok || pkg == "" {
+		return syscall.EACCES
+	}
+	mapping, err := readIOSRegistry()
+	if err != nil {
+		return err
+	}
+	registered := false
+	for _, root := range iosPackageRoots(mapping) {
+		if root == bundleRoot || iosCurrentBundle(root) == bundleRoot {
+			registered = true
+			break
+		}
+	}
+	if !registered {
+		list, listErr := LoadNow()
+		if listErr != nil {
+			return listErr
+		}
+		for _, entry := range list.Plugins {
+			if IsPath(entry.Spec) && iosCurrentBundle(strings.TrimPrefix(entry.Spec, "file://")) == bundleRoot {
+				registered = true
+				break
+			}
+		}
+	}
+	if !registered {
+		return syscall.EACCES
+	}
+	mobileStorage.Lock()
+	defer mobileStorage.Unlock()
+	file := filepath.Join(bundleRoot, "magpie.ios.page.js")
+	root, err := mobileDataRoot(file)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return work(root)
+}
+
+func IOSPageDataIO(bundleRoot, operation, name, destination string, data []byte) (string, error) {
+	if !mobileDataRelPath(name) || operation == "rename" && !mobileDataRelPath(destination) || operation != "rename" && destination != "" {
+		return "", syscall.EACCES
+	}
+	var value string
+	err := IOSWithPageData(bundleRoot, func(root *os.Root) error {
+		fingerprint := IOSFingerprintVerified(bundleRoot)
+		if fingerprint && (mobileFingerprintReferencePath(name) || operation == "rename" && mobileFingerprintReferencePath(destination)) {
+			return syscall.EACCES
+		}
+		tree := mobileDataTree{root: root, entries: map[string]mobileDataEntry{}, maxFile: mobileDataFileLimit}
+		if fingerprint {
+			tree.specialRoot = "jobs"
+			tree.specialLimit = mobileFingerprintHistoryLimit
+			tree.skipReference = true
+		}
+		if err := tree.scan("."); err != nil {
+			return err
+		}
+		arg := func(index int) string {
+			if index != 2 {
+				return ""
+			}
+			if operation == "rename" {
+				return destination
+			}
+			return hex.EncodeToString(data)
+		}
+		var err error
+		switch operation {
+		case "read":
+			value, err = tree.run("dataReadHex", name, arg)
+		case "write":
+			if len(data) > mobileDataFileLimit {
+				return syscall.EFBIG
+			}
+			value, err = tree.run("dataWriteHex", name, arg)
+		case "append":
+			if len(data) > mobileDataFileLimit {
+				return syscall.EFBIG
+			}
+			value, err = tree.run("dataAppendHex", name, arg)
+		case "mkdir":
+			value, err = tree.run("dataMkdir", name, func(index int) string {
+				if index == 2 {
+					return "1"
+				}
+				return ""
+			})
+		case "readdir":
+			value, err = tree.run("dataReaddir", name, arg)
+		case "stat", "access":
+			value, err = tree.run("dataStat", name, arg)
+		case "rename":
+			value, err = tree.run("dataRename", name, arg)
+		case "unlink":
+			value, err = tree.run("dataUnlink", name, arg)
+		case "rm":
+			value, err = tree.run("dataRm", name, func(index int) string {
+				if index == 2 || index == 3 {
+					return "1"
+				}
+				return ""
+			})
+		default:
+			err = syscall.EINVAL
+		}
+		return err
+	})
+	return value, err
 }

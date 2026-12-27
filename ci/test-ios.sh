@@ -35,7 +35,7 @@ for major, label in ((18, 'legacy'), (17, 'legacy17'), (16, 'legacy16')):
 print(main)
 PY
 )"
-xcrun simctl bootstatus "$SIMULATOR_ID" -b
+python3 ci/full/boot-simulator.py "$SIMULATOR_ID"
 xcodebuild test \
   -project MagpieFull.xcodeproj \
   -scheme MagpieFull \
@@ -84,7 +84,14 @@ for major in 18 17 16; do
     cases+=(-only-testing:MagpieUITests/NativeSmokeTests/testLocalCoreStartsAndRealWebUIResponds)
   fi
   if [[ "$major" == 16 ]]; then
-    cases+=(-only-testing:MagpieUITests/NativeSmokeTests/testPageMenuWebNavigationBackAndReload)
+    cases+=(
+      -only-testing:MagpieUITests/NativeSmokeTests/testPageMenuWebNavigationBackAndReload
+      -only-testing:MagpieUITests/NativeUpdatePromptTests/testRootAutomaticallyDiscoversOfflineReleaseAndReachesRealDetails
+      -only-testing:MagpieUITests/NativeUpdatePromptTests/testForegroundAutomaticallyDiscoversAfterAttemptAndSuccessCooldownsExpire
+      -only-testing:MagpieUITests/NativeUpdatePromptTests/testActiveMagpieAlertBlocksPromptUntilTheExistingAlertIsDismissed
+      -only-testing:MagpieUITests/NativeSettingsNavigationTests/testAppearanceSettingsKeepsControlsReachable
+      -only-testing:MagpieUITests/NativeDiagnosticsNavigationTests/testOptionalOverlaySurvivesTabChangesAndStops
+    )
   fi
   report="build/full/tests/$label"
   legacy_id="$(cat "$report-id")"
@@ -103,7 +110,7 @@ for major in 18 17 16; do
   fi
   echo "Running iOS $major.$minor simulator smoke tests on $(uname -m)"
   xcrun simctl shutdown "$active_id"
-  xcrun simctl bootstatus "$legacy_id" -b
+  python3 ci/full/boot-simulator.py "$legacy_id"
   active_id="$legacy_id"
   xcodebuild test-without-building \
     -project MagpieFull.xcodeproj -scheme MagpieFull -configuration Debug \

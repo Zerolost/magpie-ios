@@ -167,17 +167,20 @@ struct NativeBrowserStartScreen: View {
         .padding(16)
       }
       .magpiePage()
+      .magpieMotion(value: validationMessage)
       .navigationTitle("浏览网页")
       .navigationBarTitleDisplayMode(.inline)
+      .magpieToolbarTitle("浏览网页", page: .sheet)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("完成") { dismiss() }
+            .magpieToolbarEntrance(pair: .leadingCancel, page: .sheet)
         }
       }
     }
     .presentationDetents([.large])
     .presentationDragIndicator(.visible)
-    .sheet(item: $destination) { item in
+    .magpieSheet(item: $destination) { item in
       NativeBrowserScreen(url: item.url)
         .ignoresSafeArea()
     }

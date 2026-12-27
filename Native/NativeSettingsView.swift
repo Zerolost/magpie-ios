@@ -5,6 +5,7 @@ struct NativeSettingsScreen: View {
   @ObservedObject var model: NativeHostModel
   @ObservedObject var updates: NativeUpdateCenter
   let onOpenSync: () -> Void
+  let onShowHome: () -> Void
   let onShareFile: (URL) -> Void
 
   var body: some View {
@@ -20,6 +21,7 @@ struct NativeSettingsScreen: View {
       .navigationDestination(for: NativeSettingsPage.self) { page in
         destination(for: page)
           .navigationBarTitleDisplayMode(.inline)
+          .magpieToolbarTitle(page.rawValue, page: .detail(page))
       }
     }
     .onAppear {
@@ -47,15 +49,22 @@ struct NativeSettingsScreen: View {
     case .webShare:
       NativeSettingsSharingView(model: model, onShareFile: onShareFile)
         .navigationTitle(page.rawValue)
+    case .tailscale:
+      NativeTailscaleView(model: .shared, host: model, onShowHome: onShowHome, onShareFile: onShareFile)
+        .navigationTitle(page.rawValue)
     case .files:
       NativeSettingsFilesView(model: model, onShareFile: onShareFile)
         .navigationTitle(page.rawValue)
+    case .storage:
+      NativeStorageView(available: model.localState == .running)
     case .diagnostics:
       NativeDiagnosticsView()
     case .updates:
       NativeUpdatesView(center: updates)
     case .about:
       NativeAboutScreen(version: updates.currentVersion)
+    case .appearance:
+      NativeSettingsAppearanceView()
     }
   }
 }
@@ -100,11 +109,9 @@ private struct NativeSettingsList: View {
     .scrollDismissesKeyboard(.interactively)
     .navigationTitle("设置")
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      ToolbarItem(placement: .principal) {
-        Text("设置").font(.headline).accessibilityAddTraits(.isHeader).magpieToolbarEntrance()
-      }
-    }
+    .magpieToolbarTitle("设置", page: .settings)
+    .magpieMotion(value: filtering)
+    .magpieMotion(value: groups.isEmpty)
     .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索设置")
   }
 
@@ -163,8 +170,9 @@ private struct NativeSettingsList: View {
       }
     case .gateway: return localState == .running ? (gatewayEnabled ? "已共享" : "仅本机") : nil
     case .webShare: return webShare.info.enabled ? "已开启" : "已关闭"
+    case .tailscale: return "仅 Magpie"
     case .about: return version
-    case .files, .diagnostics, .updates: return nil
+    case .files, .storage, .diagnostics, .updates, .appearance: return nil
     }
   }
 }

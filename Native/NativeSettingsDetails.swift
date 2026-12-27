@@ -50,6 +50,8 @@ struct NativeSettingsServiceView: View {
       .listRowBackground(NativePalette.card)
     }
     .magpiePage()
+    .magpieMotion(value: model.localState)
+    .magpieMotion(value: backgroundEnabled)
     .confirmationDialog("停止本机服务？", isPresented: $showingStop, titleVisibility: .visible) {
       Button("停止", role: .destructive) { model.stopLocal() }
       Button("取消", role: .cancel) { }
@@ -90,7 +92,8 @@ struct NativeSettingsFilesView: View {
       .listRowBackground(NativePalette.card)
     }
     .magpiePage()
-    .sheet(isPresented: $showingFileImporter) {
+    .magpieMotion(value: model.selectedDocumentURL)
+    .magpieSheet(isPresented: $showingFileImporter) {
       NativeDocumentPicker(contentTypes: [.item], allowsMultipleSelection: true) { result in
         showingFileImporter = false
         Task { @MainActor in
@@ -138,6 +141,8 @@ struct NativeSettingsGatewayView: View {
       .listRowBackground(NativePalette.card)
     }
     .magpiePage()
+    .magpieMotion(value: info.enabled)
+    .magpieMotion(value: model.isConfiguringLocalGateway)
     .toolbar {
       ToolbarItemGroup(placement: .keyboard) {
         Spacer()

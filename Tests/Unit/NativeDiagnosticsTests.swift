@@ -67,6 +67,72 @@ final class NativeDiagnosticsTests: XCTestCase {
     XCTAssertFalse(report.contains("\"memoryWarnings\""))
   }
 
+  func testChartUsesOnlyEnabledMetricsAndRestoresPreferredMetric() {
+    let selected: NativeDiagnosticsMetric = .latency
+    var sampling: NativeDiagnosticsSampling = NativeDiagnosticsSampling(frames: true, cpu: true, memory: true, battery: true)
+    XCTAssertEqual(NativeDiagnosticsMetric.available(sampling), [.fps, .cpu, .memory, .latency, .battery])
+    XCTAssertEqual(selected.resolved(for: sampling), selected)
+    sampling.frames = false
+    XCTAssertEqual(selected.resolved(for: sampling), .cpu)
+    sampling.frames = true
+    XCTAssertEqual(selected.resolved(for: sampling), selected)
+    XCTAssertTrue(NativeDiagnosticsMetric.available(NativeDiagnosticsSampling(thermal: true, lowPower: true)).isEmpty)
+    XCTAssertEqual(NativeDiagnosticsMetric.allCases.map(\.unit), ["FPS", "%", "MiB", "ms", "%"])
+  }
+
+  func testChartSeparatesMissingSamplesAndDelayedUpdatesAndDoesNotReviveLastReading() {
+    var history: NativeDiagnosticsHistory = NativeDiagnosticsHistory(sampling: NativeDiagnosticsSampling(cpu: true))
+    let values: [Double?] = [32, 144, nil, 0, 173.5, -1, Double.infinity, Double.nan, nil]
+    for (index, value) in values.enumerated() {
+      history.append(nil, timerSeconds: index == 4 ? 4 : 1, cpu: value, footprint: nil, thermal: nil, lowPower: nil, battery: nil)
+    }
+    let snapshot: NativeDiagnosticsCurveSnapshot = NativeDiagnosticsCurveSnapshot(history: history, metric: .cpu, seconds: 15)
+    XCTAssertEqual(snapshot.segments.map { $0.map(\.value) }, [[32, 144], [0], [173.5]])
+    XCTAssertEqual(snapshot.sampleCount, 4)
+    XCTAssertEqual(snapshot.endSeconds, 12)
+    XCTAssertNil(snapshot.latestValue)
+    XCTAssertEqual(snapshot.minimum, 0)
+    XCTAssertEqual(snapshot.maximum, 173.5)
+    XCTAssertGreaterThanOrEqual(snapshot.upperBound, 173.5)
+    XCTAssertEqual(snapshot.ticks.first, 0)
+    XCTAssertEqual(snapshot.ticks.last, snapshot.upperBound)
+    XCTAssertEqual(NativeDiagnosticsMetric.cpu.reading(history.points.last), "—")
+  }
+
+  func testChartWindowIncludesBoundaryAndUsesElapsedTimeNotIndices() {
+    let sampling: NativeDiagnosticsSampling = NativeDiagnosticsSampling(memory: true, intervalSeconds: 5)
+    var history: NativeDiagnosticsHistory = NativeDiagnosticsHistory(sampling: sampling)
+    for value: Double in [500, 6.5, 5, 7.25, 4] {
+      history.append(nil, timerSeconds: 5, cpu: nil, footprint: value, thermal: nil, lowPower: nil, battery: nil)
+    }
+    let recent: NativeDiagnosticsCurveSnapshot = NativeDiagnosticsCurveSnapshot(history: history, metric: .memory, seconds: 15)
+    XCTAssertEqual(recent.segments.first?.map(\.elapsedSeconds), [10, 15, 20, 25])
+    XCTAssertEqual(recent.maximum, 7.25)
+    XCTAssertEqual(recent.minimum, 4)
+    XCTAssertEqual(recent.latestValue, 4)
+    XCTAssertEqual(NativeDiagnosticsCurveSnapshot(history: history, metric: .memory, seconds: 30).maximum, 500)
+    XCTAssertEqual(NativeDiagnosticsCurveSnapshot(history: history, metric: .memory, seconds: 600).seconds, 120)
+  }
+
+  func testEmptySingleAndUnavailableBatterySamples() {
+    var history: NativeDiagnosticsHistory = NativeDiagnosticsHistory(sampling: NativeDiagnosticsSampling(battery: true))
+    let empty: NativeDiagnosticsCurveSnapshot = NativeDiagnosticsCurveSnapshot(history: history, metric: .battery, seconds: .nan)
+    XCTAssertEqual(empty.seconds, 30)
+    XCTAssertTrue(empty.segments.isEmpty)
+    XCTAssertEqual(empty.sampleCount, 0)
+    XCTAssertNil(empty.latestValue)
+    XCTAssertNil(empty.minimum)
+    XCTAssertNil(empty.maximum)
+    for battery: Int in [-1, 101, 66] {
+      history.append(nil, timerSeconds: 1, cpu: nil, footprint: nil, thermal: nil, lowPower: nil, battery: battery)
+    }
+    let single: NativeDiagnosticsCurveSnapshot = NativeDiagnosticsCurveSnapshot(history: history, metric: .battery, seconds: 30)
+    XCTAssertEqual(single.ticks, [0, 25, 50, 75, 100])
+    XCTAssertEqual(single.segments, [[.init(elapsedSeconds: 3, value: 66)]])
+    XCTAssertEqual(single.latestValue, 66)
+    XCTAssertEqual(single.sampleCount, 1)
+  }
+
   func testExportContainsOnlyBoundedReadingsAndSessionTotals() throws {
     let sampling: NativeDiagnosticsSampling = NativeDiagnosticsSampling(
       frames: true, cpu: true, memory: true, thermal: true, lowPower: true, battery: true,

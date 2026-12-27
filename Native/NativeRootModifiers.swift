@@ -31,7 +31,6 @@ struct NativeRootPresentationStateModifier: ViewModifier {
   @ObservedObject var model: NativeHostModel
   @Binding var showingImport: Bool
   @Binding var showingRemoteLink: Bool
-  @Binding var showingNotice: Bool
   @Binding var shareItem: NativeShareItem?
 
   func body(content: Content) -> some View {
@@ -41,9 +40,6 @@ struct NativeRootPresentationStateModifier: ViewModifier {
       }
       .magpieOnChange(of: model.pendingRemoteLink?.id, initial: true) { _, value in
         showingRemoteLink = value != nil
-      }
-      .magpieOnChange(of: model.notice != nil && !model.pluginScreenIsVisible && !model.incomingSheetActive, initial: true) { _, visible in
-        showingNotice = visible
       }
       .magpieOnChange(of: model.selectedDocumentURL) { _, value in
         if let value, !model.pluginScreenIsVisible {
@@ -58,7 +54,7 @@ struct NativeIncomingPluginModifier: ViewModifier {
   let inPluginsScreen: Bool
 
   func body(content: Content) -> some View {
-    content.sheet(item: Binding<NativeIncomingPlugin?>(get: {
+    content.magpieSheet(item: Binding<NativeIncomingPlugin?>(get: {
       model.pluginScreenIsVisible == inPluginsScreen ? model.pendingIncomingPlugin : nil
     }, set: { value in
       if value == nil { model.deferIncomingPlugin() }
@@ -72,6 +68,7 @@ struct NativeIncomingPluginModifier: ViewModifier {
             Text("安装后可能立即启用并执行插件代码，读取或修改本机请求。仅在信任文件来源和内容时继续。")
               .foregroundStyle(.secondary)
           }
+          .listRowBackground(NativePalette.card)
           Section {
             Button("信任并导入") { model.confirmIncomingPlugin(plugin) }
               .disabled(model.localState != .running || model.isImportingLocalPlugin)
@@ -80,13 +77,16 @@ struct NativeIncomingPluginModifier: ViewModifier {
               Button("从收件箱移除", role: .destructive) { model.cancelIncomingPlugin() }
             }
           }
+          .listRowBackground(NativePalette.card)
         }
         .magpiePage()
         .navigationTitle("导入插件？")
         .navigationBarTitleDisplayMode(.inline)
+        .magpieToolbarTitle("导入插件？", page: .sheet)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button("取消") { model.deferIncomingPlugin() }
+              .magpieToolbarEntrance(pair: .leadingCancel, page: .sheet)
           }
         }
       }
@@ -108,24 +108,24 @@ struct NativeRootSheetsModifier: ViewModifier {
   func body(content: Content) -> some View {
     content
       .modifier(NativeIncomingPluginModifier(model: model, inPluginsScreen: false))
-      .sheet(isPresented: $showingImport, onDismiss: {
+      .magpieSheet(isPresented: $showingImport, onDismiss: {
         model.cancelImport()
         model.incomingSheetDidDismiss()
       }) {
         importSheet
       }
-      .sheet(isPresented: $showingRemoteLink, onDismiss: {
+      .magpieSheet(isPresented: $showingRemoteLink, onDismiss: {
         model.cancelRemoteSignInLink()
         model.incomingSheetDidDismiss()
       }) {
         remoteLinkSheet
       }
-      .sheet(item: $shareItem) { item in
+      .magpieSheet(item: $shareItem) { item in
         NativeActivitySheet(items: [item.url])
           .magpieSheet()
           .presentationDetents([.medium, .large])
       }
-      .sheet(item: $browserDestination) { item in
+      .magpieSheet(item: $browserDestination) { item in
         NativeBrowserScreen(url: item.url)
           .ignoresSafeArea()
       }
@@ -166,9 +166,24 @@ struct NativeRootSheetsModifier: ViewModifier {
 
 struct NativeRootAlertsModifier: ViewModifier {
   @ObservedObject var model: NativeHostModel
-  @Binding var showingNotice: Bool
   @Binding var browserDestination: NativeBrowserDestination?
   var inPluginsScreen = false
+  var noticeSuppressed = false
+
+  private var noticeIsPresented: Binding<Bool> {
+    Binding(get: {
+      isNoticeEligible
+    }, set: { isPresented in
+      if !isPresented && isNoticeEligible { model.clearNotice() }
+    })
+  }
+
+  private var isNoticeEligible: Bool {
+    model.notice != nil &&
+      model.pluginScreenIsVisible == inPluginsScreen &&
+      !model.incomingSheetActive &&
+      !noticeSuppressed
+  }
 
   func body(content: Content) -> some View {
     content
@@ -213,7 +228,7 @@ struct NativeRootAlertsModifier: ViewModifier {
           Text("可在 Magpie 内置浏览器或系统默认浏览器打开。链接中的查询参数不会显示在此处。")
         }
       }
-      .alert("Magpie", isPresented: $showingNotice) {
+      .alert("Magpie", isPresented: noticeIsPresented) {
         Button("知道了") { model.clearNotice() }
       } message: {
         Text(model.notice ?? "")

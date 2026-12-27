@@ -15,6 +15,60 @@ enum NativeWebViewport {
   }
 }
 
+enum NativeWebAppearance {
+  private static let token: String = "__MAGPIE_REQUESTED_APPEARANCE__"
+  private static let template: String = """
+  (() => {
+    const root = document.documentElement
+    if (!root || !document.body?.matches('body.web.window')) return false
+    const requested = __MAGPIE_REQUESTED_APPEARANCE__
+    const key = '__magpieNativeThemeOverride'
+    const attribute = 'data-magpie-web-theme'
+    const valid = value => value === 'dark' || value === 'light'
+    const current = () => valid(root.dataset.theme) ? root.dataset.theme : 'system'
+    let state = window[key]
+    if (!requested) {
+      const own = root.getAttribute(attribute)
+      if (!state && own === null) return true
+      state?.observer?.disconnect()
+      if (own === 'dark' || own === 'light') root.dataset.theme = own
+      else root.removeAttribute('data-theme')
+      root.removeAttribute(attribute)
+      delete window[key]
+      return true
+    }
+    if (!state) {
+      state = { own: current(), observer: null }
+      window[key] = state
+    }
+    state.requested = requested
+    state.observer?.disconnect()
+    state.observer = new MutationObserver(() => {
+      const own = current()
+      state.own = own
+      root.setAttribute(attribute, own)
+      root.dataset.theme = state.requested
+      state.observer.takeRecords()
+    })
+    state.observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
+    root.setAttribute(attribute, state.own)
+    root.dataset.theme = requested
+    state.observer.takeRecords()
+    return true
+  })()
+  """
+
+  static let applyScript: String = "return " + template.replacingOccurrences(
+    of: token,
+    with: "(typeof appearance === 'string' && (appearance === 'dark' || appearance === 'light')) ? appearance : null"
+  )
+
+  static func script(for appearance: NativeInterfaceAppearance) -> String {
+    let requested: String = appearance == .system ? "null" : "\"\(appearance.rawValue)\""
+    return template.replacingOccurrences(of: token, with: requested)
+  }
+}
+
 struct NativeWebScreen: View {
   @ObservedObject var model: NativeHostModel
   @ObservedObject var session: NativePageSession
@@ -22,13 +76,15 @@ struct NativeWebScreen: View {
   var requestedView: String
   var onOpenPlugins: (() -> Void)? = nil
   var pluginTools: NativePluginTools? = nil
+  var toolbarPage: NativeToolbarPage = .home
 
   @State private var immersive = false
   @State private var showingBrowser: Bool = false
   @State private var showingContinuation: Bool = false
   @State private var showingUsage: Bool = false
   @State private var openDetailedUsage: Bool = false
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.nativeMotion) private var motion
+  @AppStorage(NativeInterfacePreferences.appearanceKey) private var appearance: NativeInterfaceAppearance = .system
 
   private var selection: NativePageCommand? {
     hasPageFailure ? nil : pageControls.selection(for: model)
@@ -36,10 +92,6 @@ struct NativeWebScreen: View {
 
   private var pageTitle: String {
     (hasPageFailure ? nil : pageControls.activePlugin?.title) ?? selection?.title ?? (requestedView == "plugins" ? "插件" : "Magpie")
-  }
-
-  private var navigationAnimation: Animation? {
-    reduceMotion ? nil : .magpieNavigation
   }
 
   var body: some View {
@@ -51,7 +103,7 @@ struct NativeWebScreen: View {
         } else if session.pageURL != nil && !session.evicted {
           GeometryReader { area in
             let extensionHeight: CGFloat = NativeWebViewport.underlap(area.safeAreaInsets.bottom, immersive: immersive)
-            NativeMagpieWebView(model: model, session: session, bottom: immersive ? 0 : extensionHeight)
+            NativeMagpieWebView(model: model, session: session, bottom: immersive ? 0 : extensionHeight, appearance: appearance)
               .equatable()
               .id(session.generation)
               .frame(width: area.size.width, height: area.size.height + extensionHeight)
@@ -89,7 +141,7 @@ struct NativeWebScreen: View {
           .accessibilityIdentifier("magpie.web")
         }
       }
-      .animation(navigationAnimation, value: session.pluginDestination.mode)
+      .magpieMotion(value: session.pluginDestination.mode)
       .ignoresSafeArea(.keyboard, edges: .bottom)
       .navigationTitle(session.showsWeb ? pageTitle : "插件")
       .navigationBarTitleDisplayMode(.inline)
@@ -107,7 +159,7 @@ struct NativeWebScreen: View {
       .overlay(alignment: .topTrailing) {
         if immersive {
           Button {
-            withAnimation(navigationAnimation) { immersive = false }
+            motion.perform { immersive = false }
           } label: {
             Image(systemName: "arrow.down.right.and.arrow.up.left")
               .frame(width: 44, height: 44)
@@ -120,18 +172,23 @@ struct NativeWebScreen: View {
           .transition(.scale.combined(with: .opacity))
         }
       }
-      .sheet(isPresented: $showingContinuation) {
+      .magpieSheet(isPresented: $showingContinuation) {
         NavigationStack {
           Form {
-            Toggle("后台继续处理", isOn: $model.backgroundGraceEnabled)
-            NativeGatewayContinuationRow(continuation: model.gatewayContinuation, enabled: model.backgroundGraceEnabled && model.localState == .running && !model.isUITest)
+            Group {
+              Toggle("后台继续处理", isOn: $model.backgroundGraceEnabled)
+              NativeGatewayContinuationRow(continuation: model.gatewayContinuation, enabled: model.backgroundGraceEnabled && model.localState == .running && !model.isUITest)
+            }
+            .listRowBackground(NativePalette.card)
           }
           .magpiePage()
           .navigationTitle("锁屏处理")
           .navigationBarTitleDisplayMode(.inline)
+          .magpieToolbarTitle("锁屏处理", page: .sheet)
           .toolbar {
             ToolbarItem(placement: .confirmationAction) {
               Button("完成") { showingContinuation = false }
+                .magpieToolbarEntrance(pair: .trailingConfirm, page: .sheet)
             }
           }
         }
@@ -139,13 +196,13 @@ struct NativeWebScreen: View {
         .presentationDragIndicator(.visible)
         .presentationDetents([.medium, .large])
       }
-      .sheet(isPresented: $showingBrowser) {
+      .magpieSheet(isPresented: $showingBrowser) {
         NativeBrowserStartScreen()
           .magpieSheet()
           .presentationDetents([.large])
           .presentationDragIndicator(.visible)
       }
-      .sheet(isPresented: $showingUsage, onDismiss: {
+      .magpieSheet(isPresented: $showingUsage, onDismiss: {
         if openDetailedUsage {
           openDetailedUsage = false
           pageControls.perform(.usage, model: model)
@@ -187,10 +244,10 @@ struct NativeWebScreen: View {
         .lineLimit(1)
         .minimumScaleFactor(0.8)
         .contentTransition(.opacity)
-        .animation(navigationAnimation, value: pageStatusSummary)
-        .animation(navigationAnimation, value: session.currentPageStatus)
+        .magpieMotion(value: pageStatusSummary)
+        .magpieMotion(value: session.currentPageStatus)
       }
-      .magpieToolbarEntrance()
+      .magpieToolbarEntrance(pair: .principalTitle, page: toolbarPage)
       .accessibilityElement(children: .contain)
     }
   }
@@ -207,9 +264,11 @@ struct NativeWebScreen: View {
             Image(systemName: "arrow.clockwise").transition(.scale.combined(with: .opacity))
           }
         }
-        .animation(navigationAnimation, value: session.pageIsLoading)
-        .magpieToolbarEntrance()
-        .frame(minWidth: 44, minHeight: 44)
+        .frame(width: 28, height: 28)
+        .magpieMotion(value: session.pageIsLoading)
+        .magpieToolbarEntrance(pair: .trailingReload, page: toolbarPage)
+        .frame(width: 44, height: 44)
+        .clipped()
         .contentShape(Rectangle())
       }
       .accessibilityLabel("刷新")
@@ -305,7 +364,7 @@ struct NativeWebScreen: View {
           }
           .accessibilityIdentifier("magpie.web.pages")
           Button {
-            withAnimation(navigationAnimation) { immersive = true }
+            motion.perform { immersive = true }
           } label: {
             Label("全屏浏览", systemImage: "arrow.up.left.and.arrow.down.right")
           }
@@ -365,14 +424,15 @@ struct NativeWebScreen: View {
             ZStack {
               if session.pageIsRemote { instanceLabel } else { Image(systemName: "ellipsis") }
             }
-            .animation(navigationAnimation, value: session.pageDataStoreIdentifier)
-            .magpieToolbarEntrance()
+            .magpieMotion(value: session.pageDataStoreIdentifier)
+            .magpieToolbarEntrance(pair: .leadingInstance, page: toolbarPage)
           }
             .overlay(alignment: .topTrailing) {
               Circle().fill(statusColor).frame(width: 6, height: 6).offset(x: 4, y: -6)
             }
         } else {
           instanceLabel
+            .magpieToolbarEntrance(pair: .leadingInstance, page: toolbarPage)
         }
       }
       .accessibilityLabel("\(session.instanceLabel)，切换实例与页面")
@@ -387,7 +447,7 @@ struct NativeWebScreen: View {
         Button {
           pageControls.openPluginPage(page.key, model: model)
         } label: {
-          Label(page.title, systemImage: page.isGPTFree ? NativePalette.accountSymbol : "puzzlepiece.extension")
+          Label(page.title, systemImage: "puzzlepiece.extension")
         }
         .disabled(pageControls.catalogStatus == .unavailable || session.pageIsLoading || hasPageFailure)
         .accessibilityIdentifier("magpie.web.pluginPage.\(page.key)")
@@ -513,15 +573,17 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
   let model: NativeHostModel
   let session: NativePageSession
   let bottom: CGFloat
+  let appearance: NativeInterfaceAppearance
   private let url: URL?
   private let reload: Int
   private let generation: UUID
   private let failed: Bool
 
-  init(model: NativeHostModel, session: NativePageSession, bottom: CGFloat) {
+  init(model: NativeHostModel, session: NativePageSession, bottom: CGFloat, appearance: NativeInterfaceAppearance = .system) {
     self.model = model
     self.session = session
     self.bottom = bottom.rounded(.up)
+    self.appearance = appearance
     url = session.pageURL
     reload = session.pageReloadRevision
     generation = session.generation
@@ -530,27 +592,31 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.model === rhs.model && lhs.session === rhs.session && lhs.generation == rhs.generation &&
-      lhs.url == rhs.url && lhs.reload == rhs.reload && lhs.bottom == rhs.bottom && lhs.failed == rhs.failed
+      lhs.url == rhs.url && lhs.reload == rhs.reload && lhs.bottom == rhs.bottom && lhs.failed == rhs.failed &&
+      lhs.appearance == rhs.appearance
   }
   private static let nativeShellScript = NativePageControls.shellScript
-
   static func preload(_ model: NativeHostModel, session: NativePageSession) {
-    let link: Coordinator = Coordinator(model: model, session: session)
-    let web: WKWebView = build(link, session: session)
+    let link: Coordinator = Coordinator(model: model, session: session, appearance: NativeInterfacePreferences.appearance)
+    let web: WKWebView = build(link, session: session, appearance: NativeInterfacePreferences.appearance)
     web.frame = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.bounds }.first ?? CGRect(x: 0, y: 0, width: 390, height: 844)
     link.update(url: session.pageURL, reloadRevision: session.pageReloadRevision)
   }
 
   func makeCoordinator() -> Coordinator {
     if let current = session.retained?.navigationDelegate as? Coordinator { return current }
-    return Coordinator(model: model, session: session)
+    return Coordinator(model: model, session: session, appearance: appearance)
   }
 
-  func makeUIView(context: Context) -> WKWebView {
-    session.retained ?? Self.build(context.coordinator, session: session)
+  func makeUIView(context: Context) -> NativeWebSurface {
+    let link: Coordinator = context.coordinator
+    let web: WKWebView = session.retained ?? Self.build(link, session: session, appearance: appearance)
+    let surface: NativeWebSurface = NativeWebSurface(webView: web, firstFrame: link.firstFrame)
+    surface.overrideUserInterfaceStyle = appearance.interfaceStyle
+    return surface
   }
 
-  private static func build(_ link: Coordinator, session: NativePageSession) -> WKWebView {
+  private static func build(_ link: Coordinator, session: NativePageSession, appearance: NativeInterfaceAppearance) -> WKWebView {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = session.websiteDataStore
     configuration.allowsInlineMediaPlayback = true
@@ -565,6 +631,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
     scripts.add(link, contentWorld: .defaultClient, name: NativePageControls.channel)
     scripts.add(link, contentWorld: .defaultClient, name: NativePageControls.pluginPagesChannel)
     scripts.addUserScript(WKUserScript(source: session.pageIsRemote ? NativePageControls.navigationScript : NativePageControls.localNavigationScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+    scripts.addUserScript(WKUserScript(source: NativeWebAppearance.script(for: appearance), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
     scripts.addUserScript(WKUserScript(source: NativePageTheme.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
     let webView = WKWebView(frame: .zero, configuration: configuration)
     webView.navigationDelegate = link
@@ -576,6 +643,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
     webView.scrollView.isDirectionalLockEnabled = true
     webView.scrollView.keyboardDismissMode = .interactive
     webView.isOpaque = false
+    webView.overrideUserInterfaceStyle = appearance.interfaceStyle
     webView.backgroundColor = NativePalette.uiBackground
     webView.scrollView.backgroundColor = NativePalette.uiBackground
     webView.underPageBackgroundColor = NativePalette.uiBackground
@@ -584,7 +652,11 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
     return webView
   }
 
-  func updateUIView(_ webView: WKWebView, context: Context) {
+  func updateUIView(_ surface: NativeWebSurface, context: Context) {
+    if surface.overrideUserInterfaceStyle != appearance.interfaceStyle {
+      surface.overrideUserInterfaceStyle = appearance.interfaceStyle
+    }
+    context.coordinator.applyAppearance(appearance)
     context.coordinator.applyBottom(bottom)
     context.coordinator.update(url: url, reloadRevision: reload)
   }
@@ -595,8 +667,8 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
       guard isActive, message.frameInfo.isMainFrame, let model, let session, let view = webView,
             message.webView === view, pageControls?.webView === view,
             instance == session.pageDataStoreIdentifier,
-            let url = message.frameInfo.request.url, isTrustedOrigin(url),
-            let raw = message.body as? String else { return }
+            let url = message.frameInfo.request.url, isTrustedOrigin(url) else { return }
+      guard let raw = message.body as? String else { return }
       if message.name == NativePageControls.channel {
         if raw == "back-on" || raw == "back-off" {
           let allowed: Bool = raw == "back-on"
@@ -633,12 +705,14 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
     private let instance: UUID?
 
     private weak var session: NativePageSession?
+    private var appearance: NativeInterfaceAppearance
     private var bottom: Int = 0
     private var appliedBottom: Int?
 
-    init(model: NativeHostModel, session: NativePageSession) {
+    init(model: NativeHostModel, session: NativePageSession, appearance: NativeInterfaceAppearance = .system) {
       self.model = model
       self.session = session
+      self.appearance = appearance
       self.pageControls = session.controls
       instance = session.pageDataStoreIdentifier
       super.init()
@@ -647,8 +721,23 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
 
     func attach(_ webView: WKWebView) {
       self.webView = webView
+      firstFrame.checkCanvas = session?.pageIsRemote == false && session?.isPlugin == false
       firstFrame.attach(webView)
+      firstFrame.setActive(session?.canPresent == true)
+      firstFrame.stalled = { [weak self] in
+        guard let self, self.isActive, self.canPresent, self.canRefresh else { return }
+        self.session?.fail(.stalled)
+      }
       NotificationCenter.default.addObserver(self, selector: #selector(restoreViewport), name: UIResponder.keyboardDidHideNotification, object: nil)
+    }
+
+    func applyAppearance(_ appearance: NativeInterfaceAppearance, newDocument: Bool = false) {
+      guard newDocument || self.appearance != appearance else { return }
+      self.appearance = appearance
+      guard let webView else { return }
+      webView.overrideUserInterfaceStyle = appearance.interfaceStyle
+      guard webView.url != nil else { return }
+      webView.magpieScript(NativeWebAppearance.applyScript, arguments: ["appearance": appearance.rawValue]) { _ in }
     }
 
     @objc private func restoreViewport() {
@@ -693,6 +782,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
       lastReloadRevision = reloadRevision
       responseFailure = nil
       if refreshing, let current = webView.url, isTrustedOrigin(current),
+         session.pageIsRemote || !NativeLocalWeb.isFriendKeysPage(url) || NativeLocalWeb.isFriendKeysPage(current),
          NativeUsageEndpoint(current) == NativeUsageEndpoint(url), let navigation = webView.reload() {
         navigations.request(navigation)
         return
@@ -740,6 +830,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
         return
       }
       canRefresh = true
+      applyAppearance(appearance, newDocument: true)
       appliedBottom = nil
       applyBottom(CGFloat(bottom))
       firstFrame.revealWhenPainted()
@@ -838,7 +929,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
       }
       alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(nil) })
       alert.addAction(UIAlertAction(title: "知道了", style: .default) { _ in completionHandler(alert.textFields?.first?.text) })
-      topViewController()?.present(alert, animated: true)
+      topViewController()?.present(alert, animated: NativeMotionPolicy.current.enabled)
     }
 
     @available(iOS 15.0, *)
@@ -864,7 +955,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
           decisionHandler(granted ? .grant : .deny)
         }
       })
-      topViewController()?.present(alert, animated: true)
+      topViewController()?.present(alert, animated: NativeMotionPolicy.current.enabled)
     }
 
     @available(iOS 18.4, *)
@@ -877,7 +968,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
       let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
       picker.allowsMultipleSelection = parameters.allowsMultipleSelection
       picker.delegate = self
-      topViewController()?.present(picker, animated: true)
+      topViewController()?.present(picker, animated: NativeMotionPolicy.current.enabled)
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
@@ -953,7 +1044,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
       for (index, item) in buttons.enumerated() {
         alert.addAction(UIAlertAction(title: item.0, style: item.1) { _ in completion(index) })
       }
-      topViewController()?.present(alert, animated: true)
+      topViewController()?.present(alert, animated: NativeMotionPolicy.current.enabled)
     }
 
     private func requestCapturePermission(type: WKMediaCaptureType, completion: @escaping (Bool) -> Void) {

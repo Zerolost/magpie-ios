@@ -120,15 +120,47 @@ final class NativeAppearanceTests: XCTestCase {
   }
 
   @MainActor
+  func testFirstPaintRejectsBlackButPreservesBothThemeColors() {
+    func painted(_ color: UIColor) -> UIImage {
+      let size: CGSize = CGSize(width: 24, height: 48)
+      return UIGraphicsImageRenderer(size: size).image { context in
+        color.setFill()
+        context.fill(CGRect(origin: .zero, size: size))
+      }
+    }
+    XCTAssertFalse(NativeFirstFrame.hasCanvas(painted(.black)))
+    for style: UIUserInterfaceStyle in [.light, .dark] {
+      let traits: UITraitCollection = UITraitCollection(userInterfaceStyle: style)
+      XCTAssertTrue(NativeFirstFrame.hasCanvas(painted(NativePalette.uiBackground.resolvedColor(with: traits))))
+    }
+  }
+
+  @MainActor
   func testFirstFrameCoverSurvivesStaleRevealAndThenClears() async throws {
     let web: WKWebView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let frame: NativeFirstFrame = NativeFirstFrame()
     frame.attach(web)
-    let cover: UIView = try XCTUnwrap(web.subviews.first { $0.accessibilityIdentifier == "magpie.web.preparing" })
-    XCTAssertEqual(cover.frame, web.bounds)
+    let surface: NativeWebSurface = NativeWebSurface(webView: web, firstFrame: frame)
+    let size: CGSize = CGSize(width: 390, height: 844)
+    surface.frame = CGRect(origin: .zero, size: size)
+    surface.layoutIfNeeded()
+    let cover: UIView = try XCTUnwrap(surface.subviews.first { $0.accessibilityIdentifier == "magpie.web.preparing" })
+    XCTAssertTrue(surface.subviews.last === cover)
+    XCTAssertFalse(cover.isDescendant(of: web))
+    XCTAssertEqual(cover.frame, surface.bounds)
     XCTAssertEqual(cover.backgroundColor, NativePalette.uiBackground)
+    try await web.loadLayoutFixture("<body class='web window'><main>首页</main></body>", verifying: "document.body.innerText.includes('首页')")
     frame.revealWhenPainted()
+    try await Task.sleep(nanoseconds: 1_400_000_000)
+    XCTAssertFalse(frame.shown)
     frame.beginNavigation()
+    let scene: UIWindowScene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window: UIWindow = UIWindow(windowScene: scene)
+    let root: UIViewController = UIViewController()
+    window.rootViewController = root
+    root.view.addSubview(surface)
+    window.isHidden = false
+    defer { window.isHidden = true }
     try await Task.sleep(nanoseconds: 1_400_000_000)
     XCTAssertFalse(frame.shown)
     frame.revealWhenPainted()
@@ -136,9 +168,65 @@ final class NativeAppearanceTests: XCTestCase {
     XCTAssertTrue(frame.shown)
     XCTAssertNil(cover.superview)
     frame.protect()
+    frame.checkCanvas = true
+    _ = try await web.magpieScript("document.body.style.backgroundColor = '#f3f3f5'; window.requestAnimationFrame = () => 1; return true")
+    let delayedCover: UIView = try XCTUnwrap(surface.subviews.last)
+    frame.revealWhenPainted()
+    for _ in 0..<60 where delayedCover.superview != nil { try await Task.sleep(nanoseconds: 100_000_000) }
+    XCTAssertTrue(frame.shown)
+    XCTAssertNil(delayedCover.superview)
+    frame.protect()
     XCTAssertFalse(frame.shown)
     frame.detach()
+    XCTAssertFalse(surface.subviews.contains { $0.accessibilityIdentifier == "magpie.web.preparing" })
     XCTAssertFalse(web.subviews.contains { $0.accessibilityIdentifier == "magpie.web.preparing" })
+  }
+
+  @MainActor
+  func testForcedWebAppearanceRestoresEachConnectionTheme() async throws {
+    for (own, forced) in [("dark", NativeInterfaceAppearance.light), ("light", NativeInterfaceAppearance.dark)] {
+      let web: WKWebView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 780))
+      let html: String = """
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      <body class="web window"><main>主题</main><script>document.documentElement.dataset.theme = '\(own)'</script></body>
+      """
+      try await web.loadLayoutFixture(html, verifying: "document.documentElement.dataset.theme === '\(own)'")
+      let inherited: Any? = try await web.magpieScript(NativeWebAppearance.applyScript, arguments: ["appearance": NativeInterfaceAppearance.system.rawValue])
+      let inheritedTheme: String? = try await web.evaluateJavaScript("document.documentElement.dataset.theme") as? String
+      XCTAssertEqual(inherited as? Bool, true)
+      XCTAssertEqual(inheritedTheme, own)
+      let applied: Any? = try await web.magpieScript(NativeWebAppearance.applyScript, arguments: ["appearance": forced.rawValue])
+      let forcedTheme: String? = try await web.evaluateJavaScript("document.documentElement.dataset.theme") as? String
+      let savedTheme: String? = try await web.evaluateJavaScript("document.documentElement.getAttribute('data-magpie-web-theme')") as? String
+      XCTAssertEqual(applied as? Bool, true)
+      XCTAssertEqual(forcedTheme, forced.rawValue)
+      XCTAssertEqual(savedTheme, own)
+      let restored: Any? = try await web.magpieScript(NativeWebAppearance.applyScript, arguments: ["appearance": NativeInterfaceAppearance.system.rawValue])
+      let restoredTheme: String? = try await web.evaluateJavaScript("document.documentElement.dataset.theme") as? String
+      let clearedTheme: String? = try await web.evaluateJavaScript("document.documentElement.getAttribute('data-magpie-web-theme')") as? String
+      XCTAssertEqual(restored as? Bool, true)
+      XCTAssertEqual(restoredTheme, own)
+      XCTAssertNil(clearedTheme)
+    }
+  }
+
+  @MainActor
+  func testForcedWebAppearanceRestoresLatestPageThemeChoice() async throws {
+    for choice: String in ["light", "dark", "system"] {
+      let web: WKWebView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 780))
+      let html: String = "<body class='web window'><script>document.documentElement.dataset.theme = 'dark'</script></body>"
+      try await web.loadLayoutFixture(html, verifying: "document.documentElement.dataset.theme === 'dark'")
+      _ = try await web.magpieScript(NativeWebAppearance.applyScript, arguments: ["appearance": NativeInterfaceAppearance.light.rawValue])
+      _ = try await web.evaluateJavaScript("document.documentElement.dataset.theme = '\(choice)'")
+      let forcedTheme: String? = try await web.evaluateJavaScript("document.documentElement.dataset.theme") as? String
+      let savedTheme: String? = try await web.evaluateJavaScript("document.documentElement.getAttribute('data-magpie-web-theme')") as? String
+      XCTAssertEqual(forcedTheme, "light")
+      XCTAssertEqual(savedTheme, choice)
+      _ = try await web.magpieScript(NativeWebAppearance.applyScript, arguments: ["appearance": NativeInterfaceAppearance.system.rawValue])
+      let restoredTheme: String? = try await web.evaluateJavaScript("document.documentElement.getAttribute('data-theme')") as? String
+      let expectedTheme: String? = choice == "system" ? nil : choice
+      XCTAssertEqual(restoredTheme, expectedTheme)
+    }
   }
 
   func testActiveConnectionIsPinnedOnlyInsideFilteredResults() {

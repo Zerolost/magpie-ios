@@ -1,5 +1,4 @@
 from pathlib import Path
-import json
 
 
 def apply(root: Path) -> None:
@@ -29,27 +28,38 @@ def apply(root: Path) -> None:
       continue
     destination: Path = gui if '_gui' in file.name else plugins
     (destination / file.name).write_bytes(file.read_bytes())
+  (plugins / 'mobile_host.go').write_bytes((overlay / 'mobile_host.go').read_bytes())
+  from mobile_friends import apply as wire_friends
+  from mobile_python import apply as wire_python
+  wire_python(root)
+  runtime: str = (overlay / 'bun_compat.js').read_text()
+  modules: str = '\n'.join((overlay / name).read_text() for name in ['mobile_tls.js', 'mobile_http_service.js'])
+  (plugins / 'bun_compat.js').write_text(runtime.replace('const require = (() => {', modules + '\nconst require = (() => {'))
   from mobile_usage import apply as wire_usage
   wire_usage(root, edit)
-  wrapper: str = json.dumps((overlay / 'bun_compat.js').read_text(), ensure_ascii=False)
-  (plugins / 'mobile_host.go').write_text((overlay / 'mobile_host.go').read_text() + '\nconst mobileWrapper = ' + wrapper + '\n')
-  edit(plugins / 'mobile_provider.go', 'if _, only := Middleware(spec); only {', 'if w, only := Window(spec); w != nil && (only || w.Page != nil && w.Page.Service != nil) { return "", false }\n\tif _, only := Middleware(spec); only {')
+  edit(plugins / 'mobile_provider.go', 'if _, only := Middleware(spec); only {', 'if w, only := Window(spec); w != nil && (only || w.Page != nil && w.Page.Service != nil && !IOSHostedModule(spec)) { return "", false }\n\tif _, only := Middleware(spec); only {')
   pages = gui / 'pluginpage.go'
   edit(pages, 'if strings.HasPrefix(rel, pageServicePath) {', 'if page != nil && page.service != nil && mobilePageService(rw, r, page, rel) { return }\n\tif strings.HasPrefix(rel, pageServicePath) {')
   edit(pages, 'if hosted && rel == entry {', 'if hosted && rel == entry && !mobilePageInstalled(dir) {')
   edit(pages, 'if web && out[i].servicePort() > 0 {', 'if (web || mobilePageInstalled(out[i].dir)) && out[i].servicePort() > 0 {')
   edit(plugins / 'providers.go', 'ctx.Err() == nil && (Running() || HasBun())', 'ctx.Err() == nil && (HasMobileBundle() || Running() || HasBun())')
+  edit(plugins / 'providers.go', 'func CancelAuthorization(session string) {', 'func CancelAuthorization(session string) {\n\tctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)\n\tdefer cancel()\n\t_ = mobileProviderCancel(ctx, session)', '\n}')
+  edit(plugins / 'providers.go', 'func SetProviderOptions(ctx context.Context) error {\n\tif !Running() {', 'func SetProviderOptions(ctx context.Context) error {\n\tif !HasMobileBundle() && !Running() {')
+  edit(plugins / 'providers.go', 'func SignOut(ctx context.Context, provider, account string) error {\n\tif Running() {', 'func SignOut(ctx context.Context, provider, account string) error {\n\tif HasMobileBundle() || Running() {')
   edit(root / 'internal/provider/plugin_relist.go', '!plugin.Running() && !plugin.HasBun()', '!plugin.HasMobileBundle() && !plugin.Running() && !plugin.HasBun()')
   for signature, cleanup in [('func EndHosts() {','iosWorkerState(true)'),('func RestartFor(specs ...string) {','iosStopWorkers(specs...)')]:
     edit(plugins / 'host.go', signature, signature + '\n\t' + cleanup)
   gateway: Path = plugins / 'gateway.go'
-  edit(gateway, '\n\t"sync"\n', '\n')
   edit(gateway, '\n\t"context"\n', '\n')
-  edit(gateway, '\tfor _, e := range Load().Plugins {\n\t\tif !e.Off && Gateway(Target(e.Spec)) != "" {', """  catalog,_ := IOSActiveCatalog()
-  for _, e := range catalog.Entries {
-    if root:=catalog.Resolve(e.Spec); root!="" && Gateway(root)!="" {""")
+  edit(gateway, '\tfor _, e := range list().Plugins {\n\t\tif e.Off {\n\t\t\tcontinue\n\t\t}\n\t\tt := Target(e.Spec)', '''	catalog, _ := IOSActiveCatalog()
+	for _, e := range catalog.Entries {
+		t := catalog.Resolve(e.Spec)
+		if t == "" {
+			continue
+		}''')
   edit(gateway, '// GatewayStates asks', '', '// HasGateway avoids')
-  edit(gateway, '// GatewayRun belongs', '', '// SignInEvent is')
+  edit(gateway, 'type GatewayRun struct {', 'type GatewayRun struct {\n\tobservers []mobileObserver')
+  edit(gateway, '// GatewayBegin bounds startup', '', '// SignInEvent is')
   source: str = gateway.read_text()
   gateway.write_text(source[:source.index('// GatewaySignIn hands')])
   edit(plugins / 'agent.go', 'if Gateway(target) != "" {', 'if mobileFile(target) { return true }\n\tif Gateway(target) != "" {')
@@ -128,7 +138,7 @@ func compile(e plugin.Entry, file string) (*mw, error) {''')
   assets: Path = gui / 'assets'
   marker: str = 'document.getElementById("magpie-ios-native-shell")'
   edit(assets / 'app.js', 'async function show(v) {', f'async function show(v) {{\n  if (v === "agents" && {marker}) v = "providers";')
-  edit(assets / 'start.js', '  const asked = params.get("view");', f'  const asked = params.get("view");\n  if ({marker} && (!asked || asked === "agents")) return "providers";')
+  edit(assets / 'start.js', '  const asked = earlyView || params.get("view");', f'  const asked = earlyView || params.get("view");\n  if ({marker} && (!asked || asked === "agents")) return "providers";')
   edit(assets / 'plugins.js', '  let query = "";', f'  if ({marker}) tab = "installed";\n  let query = "";')
   line: str = '    if (e.tools?.length && !e.off && !ask) who.append(toolsLine(e.tools, e));'
   edit(assets / 'plugins.js', line, line + '\n' + (overlay / 'try_tool.js').read_text())
@@ -144,8 +154,9 @@ func compile(e plugin.Entry, file string) (*mw, error) {''')
 }
 
 func iosWindowParts() (pages []pluginPage, panels []pluginPanel, partial bool, failure error) {''')
-  edit(pages, '\tfor _, e := range plugin.Load().Plugins {\n\t\tif e.Off {\n\t\t\tcontinue\n\t\t}\n\t\tw, only := plugin.Window(plugin.Target(e.Spec))', '''  catalog,err := plugin.IOSActiveCatalog()
+  edit(pages, '\tl := plugin.Load()\n\t// a service another plugin\'s shares a port with runs on one of its own\n\tmoved := plugin.MovedServices(l)\n\tfor _, e := range l.Plugins {\n\t\tif e.Off {\n\t\t\tcontinue\n\t\t}\n\t\tw, only := plugin.Window(plugin.Target(e.Spec))', '''  catalog,err := plugin.IOSActiveCatalog()
   if err!=nil {return nil,nil,false,err}
+  moved:=plugin.MovedServices(plugin.List{Plugins:catalog.Entries})
   for _,e:=range catalog.Entries {
     root:=catalog.Resolve(e.Spec)
     if root=="" {continue}
@@ -201,39 +212,43 @@ func iosWindowParts() (pages []pluginPage, panels []pluginPanel, partial bool, f
   edit(market, '  async function loadMine() {', """  let installedRevision = 0
   function applyInstalled(result) {
     if (!Array.isArray(result?.plugins)) throw new Error(result?.error || '未能读取已安装插件')
+    const dirty = changed('m', result) || !!failed || !mine
     mine = result
     failed = ''
     if (result.jsRoutings) state.jsRoutings = result.jsRoutings
     merge()
+    return dirty
   }
   async function loadMine(catalog = true) {
     const revision = ++installedRevision
     try {
       const result = await api('plugins')
       if (revision !== installedRevision) return false
-      applyInstalled(result)
-      if (catalog) window.loadPluginPages?.()
+      const dirty = applyInstalled(result)
+      if (catalog && dirty) window.loadPluginPages?.()
+      return dirty
     } catch (e) {
       if (revision !== installedRevision) return false
+      const dirty = failed !== e.message
       failed = e.message
+      return dirty
     }
-    return true
   }
   window.magpieRefreshInstalled = async () => {
     if (view !== 'plugins' || !await loadMine(false)) return
     if (view === 'plugins') draw()
     window.renderPluginDot?.()
   }
-""", '  // a repository tagged')
+""", '  const ghListing =')
   edit(market, '  async function refresh() {', (overlay / 'installed.js').read_text(), '  // A plugin installed')
   edit(market, '      await refresh();\n      if (done) done();', '      if (op === "remove" || op === "batch-remove") await refresh(r, true)\n      else await refresh()\n      if (done) done();')
-  edit(market, 'if (op === "batch-off" || op === "batch-remove") await refresh().catch(() => {});', 'if (op === "remove" || op === "batch-off" || op === "batch-remove") await refresh(null, true).catch(() => {});')
+  edit(market, 'if (op === "update" || op === "batch-off" || op === "batch-remove") await refresh().catch(() => {});', 'if (op === "update" || op === "remove" || op === "batch-off" || op === "batch-remove") await refresh(null, true).catch(() => {});')
   edit(market, 'const mark = backAt = performance.now();', 'const revision = installedRevision; const mark = backAt = performance.now();')
   edit(market, 'if (backAt !== mark) return;', 'if (revision !== installedRevision || backAt !== mark) return;')
   edit(market, '      const mark = backAt;', '      const revision = installedRevision; const mark = backAt;')
   edit(market, 'if (backAt !== mark || view !== "plugins" || midway())', 'if (revision !== installedRevision || backAt !== mark || view !== "plugins" || midway())')
   edit(market, '      const r = await api("plugins/check", { spec });', '      const revision = installedRevision; const r = await api("plugins/check", { spec });')
-  edit(market, '      mine = r.state || mine;', '      if (revision !== installedRevision) { checking = false; draw(); return }\n      if (r.state) applyInstalled(r.state)')
+  edit(market, '      if (r.state) changed("m", mine = r.state);', '      if (revision !== installedRevision) { checking = false; draw(); return }\n      if (r.state) applyInstalled(r.state)')
   store: Path = plugins / 'store.go'
   edit(store, 'func LoadChecked() (List, error) {', '''func LoadChecked() (List, error) {
   if os.Getenv("MAGPIE_IOS_GATEWAY")=="1" {return LoadNow()}''')
@@ -254,3 +269,4 @@ func checkedListBytes(b []byte) (List,error) {
   } else if err:=json.Unmarshal(b,&l); err!=nil {return List{},err}''')
   edit(assets / 'plugins.js', '    if (JSON.stringify([mine, providers?.plugins]) === was) return;', '''    if (JSON.stringify([mine, providers?.plugins]) === was) return;
     window.dispatchEvent(new Event('magpie-plugin-change'))''')
+  wire_friends(root)

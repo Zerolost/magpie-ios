@@ -240,11 +240,15 @@ struct NativeUsageSummary: View {
         }
       }
       .magpiePage()
+      .magpieMotion(value: period)
+      .magpieMotion(value: result != nil)
       .navigationTitle("用量速览")
       .navigationBarTitleDisplayMode(.inline)
+      .magpieToolbarTitle("用量速览", page: .sheet)
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("完成") { dismiss() }
+            .magpieToolbarEntrance(pair: .trailingConfirm, page: .sheet)
             .accessibilityIdentifier("magpie.usage.dismiss")
         }
       }

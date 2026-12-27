@@ -9,10 +9,12 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
+	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"golang.org/x/net/idna"
 	"hash"
 	"io"
 	"math/big"
@@ -21,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,12 +31,16 @@ import (
 
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/eventloop"
+	"github.com/MoeForge/moejs/webapi"
 	"github.com/evanw/esbuild/pkg/api"
 	"github.com/google/uuid"
 	"github.com/yetone/magpie/internal/settings"
 )
 
 const mobileLimit = 1 << 20
+
+//go:embed bun_compat.js
+var mobileWrapper string
 
 func MobileKind(file string) string {
 	name := strings.ToLower(filepath.Base(file))
@@ -138,7 +145,9 @@ type mobileVM struct {
 	bundleRoot      string
 	providerIDs     map[string]struct{}
 	authScope       map[string]string
+	authBefore      map[string]map[string]any
 	failure         string
+	fetchPoint      string
 	outcome         string
 	count           uint64
 }
@@ -202,6 +211,9 @@ func mobileBundleResource(vm *mobileVM, name string) (string, os.FileInfo, error
 		for _, part := range strings.Split(name, "/") {
 			current = filepath.Join(current, part)
 			info, err = os.Lstat(current)
+			if errors.Is(err, os.ErrNotExist) {
+				return "", nil, os.ErrNotExist
+			}
 			if err != nil || info.Mode()&os.ModeSymlink != 0 {
 				return "", nil, errMobile
 			}
@@ -231,6 +243,12 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 	if vm.ctx.Err() != nil {
 		return moejs.Undefined(), vm.ctx.Err()
 	}
+	if op == "nextTick" {
+		if err := realm.EnqueuePriorityJob(moejs.Arg(args, 1)); err != nil {
+			return moejs.Undefined(), err
+		}
+		return moejs.Undefined(), nil
+	}
 	if op == "workerArgv" {
 		if vm.worker == nil {
 			return moejs.String(""), nil
@@ -252,15 +270,15 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 			if w.listener == "" || w.listener != stringAt(1) {
 				return moejs.Undefined(), errMobile
 			}
-		case "packageRead", "packageText", "packageStat", "packageReaddir", "hmac", "cipher", "pbkdf2", "scrypt", "timingSafeEqual", "time", "uuid", "uuid7", "randomHex", "hash", "base64Encode", "base64Decode", "parseURL", "zlib":
+		case "packageRead", "packageText", "packageStat", "packageReaddir", "hmac", "cipher", "pbkdf2", "scrypt", "timingSafeEqual", "time", "uuid", "uuid7", "randomHex", "hash", "base64Encode", "base64Decode", "parseURL", "domainASCII", "domainUnicode", "processInfo", "zlib":
 		default:
 			return moejs.Undefined(), errMobile
 		}
 	}
 	switch op {
-	case "hmac", "cipher", "pbkdf2", "scrypt", "timingSafeEqual":
+	case "hmac", "cipher", "pbkdf2", "scrypt", "timingSafeEqual", "p256Generate", "p256Sign", "p256Verify":
 		return vm.mobileCryptoIO(op, stringAt)
-	case "dataStat", "dataReadHex", "dataWriteHex", "dataAppendHex", "dataMkdir", "dataReaddir", "dataRm", "dataRename", "dataUnlink", "packageReaddir":
+	case "dataSync", "dataChmod", "dataStat", "dataReadHex", "dataWriteHex", "dataAppendHex", "dataMkdir", "dataReaddir", "dataRm", "dataRename", "dataUnlink", "packageReaddir":
 		if op == "dataWriteHex" || op == "dataAppendHex" {
 			if !moejs.Arg(args, 2).IsString() || len(args) > 3 && (op != "dataWriteHex" || stringAt(3) != "wx") {
 				return moejs.String("!FS:EINVAL"), nil
@@ -269,11 +287,15 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		return vm.mobileDataIO(op, stringAt)
 	case "socketAvailable":
 		return moejs.Bool(!vm.validationOnly && vm.worker == nil), nil
-	case "socketListen", "socketClose", "socketConnect", "socketWrite", "socketEnd", "socketDestroy":
+	case "socketListen", "socketClose", "socketConnect", "socketWrite", "socketEnd", "socketDestroy", "socketTLS":
 		if vm.sockets == nil || vm.validationOnly || vm.worker != nil {
 			return moejs.Undefined(), errMobile
 		}
 		return vm.sockets.io(vm.ctx, op, stringAt)
+	case "pythonRun":
+		raw, err := vm.runPython(stringAt(1), stringAt(2))
+		if err != nil { return moejs.Undefined(), err }
+		return moejs.String(raw), nil
 	case "workerStart":
 		raw, err := vm.startWorker(stringAt(1), stringAt(2))
 		if err != nil {
@@ -284,6 +306,9 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		return moejs.Bool(vm.stopWorker(stringAt(1))), nil
 	case "packageRead", "packageText", "packageStat":
 		target, info, err := mobileBundleResource(vm, stringAt(1))
+		if op == "packageStat" && errors.Is(err, os.ErrNotExist) {
+			return moejs.String("!FS:ENOENT"), nil
+		}
 		if err != nil {
 			return moejs.Undefined(), err
 		}
@@ -304,7 +329,7 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 			if !info.IsDir() && (!info.Mode().IsRegular() || info.Size() > mobileLimit) {
 				return moejs.Undefined(), errMobile
 			}
-			value, err := json.Marshal(map[string]any{"file": info.Mode().IsRegular(), "directory": info.IsDir(), "size": info.Size()})
+			value, err := json.Marshal(map[string]any{"file": info.Mode().IsRegular(), "directory": info.IsDir(), "size": info.Size(), "mtimeMs": info.ModTime().UnixMilli()})
 			if err != nil {
 				return moejs.Undefined(), errMobile
 			}
@@ -312,6 +337,18 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		default:
 			return moejs.Undefined(), errMobile
 		}
+	case "lookupHost":
+		return moejs.String(vm.lookupHost(stringAt(1), stringAt(2), stringAt(3))), nil
+	case "processInfo":
+		executable, err := os.Executable()
+		if err != nil || !filepath.IsAbs(executable) {
+			return moejs.Undefined(), errMobile
+		}
+		info, err := json.Marshal(map[string]any{"execPath": executable, "arch": runtime.GOARCH, "release": iosRuntimeOSRelease(), "availableParallelism": runtime.GOMAXPROCS(0)})
+		if err != nil {
+			return moejs.Undefined(), errMobile
+		}
+		return moejs.String(string(info)), nil
 	case "zlib":
 		return mobileZlibIO(stringAt)
 	case "time":
@@ -395,6 +432,15 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 	case "rsaForget":
 		mobileRSAForget(stringAt(1))
 		return moejs.Bool(true), nil
+	case "domainASCII", "domainUnicode":
+		domain, err := idna.Lookup.ToASCII(stringAt(1))
+		if err == nil && op == "domainUnicode" {
+			domain, err = idna.Lookup.ToUnicode(domain)
+		}
+		if err != nil {
+			return moejs.String(""), nil
+		}
+		return moejs.String(domain), nil
 	case "parseURL":
 		target, err := url.Parse(stringAt(1))
 		if err != nil {
@@ -488,9 +534,25 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		}
 		return moejs.Undefined(), nil
 	case "failure":
+		switch point := stringAt(2); point {
+		case "loader_response", "response_decode", "loader_missing", "loader_exception":
+			vm.fetchPoint = point
+		}
 		vm.failure = stringAt(1)
 		if len(vm.failure) > 2048 {
 			vm.failure = vm.failure[:2048]
+		}
+		return moejs.Undefined(), nil
+	case "providerSignIn":
+		provider, account, said := stringAt(1), stringAt(2), stringAt(3)
+		if _, ok := vm.providerIDs[provider]; !ok || account == "" || vm.authScope[provider] != account || (said != "expired" && said != "kept" && said != "renewed") {
+			return moejs.Undefined(), errMobile
+		}
+		onSignInMu.Lock()
+		notify := onSignIn
+		onSignInMu.Unlock()
+		if notify != nil {
+			tell(func() { notify(provider, account, said) })
 		}
 		return moejs.Undefined(), nil
 	case "authSet":
@@ -503,22 +565,28 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 			return moejs.Undefined(), errMobile
 		}
 		if _, ok := vm.providerIDs[provider]; !ok || vm.authScope[provider] != account {
+			vm.fetchPoint = "auth"
 			return moejs.Undefined(), errors.New("插件只能更新当前服务商已选账户的认证")
 		}
-		if err := mobileStoreAuth(vm.ctx, provider, account, auth, true); err != nil {
+		if err := mobileStoreCurrentAuth(vm.ctx, provider, account, auth, true, vm.authBefore[provider]); err != nil {
+			vm.fetchPoint = "auth"
 			return moejs.Undefined(), err
 		}
+		vm.authBefore[provider] = auth
 		return moejs.Bool(true), nil
 	case "fetch":
 		if vm.validationOnly {
+			vm.fetchPoint = "bridge"
 			return moejs.Undefined(), errMobile
 		}
 		if _, bundled := mobileProviderEntry(vm.file); !bundled {
+			vm.fetchPoint = "bridge"
 			return moejs.Undefined(), errMobile
 		}
 		var request mobileFetchInput
 		target, raw := stringAt(1), stringAt(2)
-		if target == "" || json.Unmarshal([]byte(raw), &request) != nil {
+		if json.Unmarshal([]byte(raw), &request) != nil {
+			vm.fetchPoint = "decode"
 			return moejs.Undefined(), errMobile
 		}
 		if request.Proxy == "" {
@@ -530,6 +598,7 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		}
 		value, err := vm.rt.FromGo(response)
 		if err != nil {
+			vm.fetchPoint = "bridge"
 			return moejs.Undefined(), errMobile
 		}
 		return value, nil
@@ -569,6 +638,9 @@ func mobileLoadWorker(ctx context.Context, source, file, root string, worker *io
 	if err != nil {
 		return nil, errMobile
 	}
+	if _, err := webapi.Install(loop, webapi.Options{}); err != nil {
+		return nil, err
+	}
 	vm := &mobileVM{worker: worker, rt: rt, loop: loop, entry: entry, file: file, bundleRoot: root, ctx: ctx, validationOnly: file == "", validationFiles: make(map[string]string), outcome: "skipped"}
 	if err := rt.SetGlobal("mobileIO", moejs.NativeFunc(vm.io)); err != nil {
 		return nil, errMobile
@@ -596,21 +668,33 @@ func (vm *mobileVM) arm(ctx context.Context) func() {
 	}
 }
 
-func (vm *mobileVM) call(ctx context.Context, op string, input, output any) error {
+func (vm *mobileVM) call(ctx context.Context, op string, input, output any) (callErr error) {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	stop := vm.arm(ctx)
 	defer stop()
-	vm.failure = ""
+	vm.failure, vm.fetchPoint = "", ""
 	vm.bindAuth(op, input)
-	defer func() { vm.authScope, vm.failure = nil, "" }()
+	defer func() {
+		if callErr != nil && vm.fetchPoint != "" && (op == "providerLoad" || op == "providerFetch") {
+			if attempt, _ := ctx.Value(mobileFetchTraceKey{}).(*mobileFetchAttempt); attempt != nil {
+				attempt.FailurePoint = vm.fetchPoint
+			}
+		}
+		vm.authScope, vm.authBefore, vm.failure, vm.fetchPoint = nil, nil, "", ""
+	}()
 	data, err := json.Marshal(input)
 	if err != nil || len(data) > 8<<20 {
+		vm.fetchPoint = "bridge"
+		if len(data) > 8<<20 {
+			vm.fetchPoint = "limit"
+		}
 		return errors.New("插件输入格式无效或超过 8 MiB 限制")
 	}
 	payload, err := vm.rt.ParseJSON(data)
 	if err != nil {
+		vm.fetchPoint = "decode"
 		return mobileFailure(op, "invalid response")
 	}
 	if !vm.validationOnly && vm.worker == nil {
@@ -646,9 +730,11 @@ func (vm *mobileVM) call(ctx context.Context, op string, input, output any) erro
 	}
 	raw, err := vm.rt.AppendJSON(nil, value)
 	if len(raw) > 8<<20 {
+		vm.fetchPoint = "limit"
 		return errors.New("插件返回结果超过 8 MiB 限制")
 	}
 	if err != nil || json.Unmarshal(raw, output) != nil {
+		vm.fetchPoint = "response_decode"
 		return mobileFailure(op, "invalid response")
 	}
 	return ctx.Err()
@@ -962,14 +1048,26 @@ func mobilePlugins(ctx context.Context) ([]Loaded, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	resolver := newIOSCatalogResolver(ctx, catalog)
+	defer resolver.close()
 	for _, e := range catalog.Entries {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		if MobileKind(e.Spec) == "hooks" {
 			continue
 		}
-		if entry, ok := catalog.provider(e); ok {
+		root, err := resolver.resolve(e)
+		if err != nil {
+			return nil, err
+		}
+		if root == "" && IsPath(e.Spec) {
+			root = Target(e.Spec)
+		}
+		if entry, ok := mobileProviderEntry(root); ok {
 			list = append(list, mobileProviderLoaded(ctx, e, entry))
 			continue
 		}
@@ -982,8 +1080,8 @@ func mobilePlugins(ctx context.Context) ([]Loaded, error) {
 		}
 		list = append(list, item)
 	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	noteTools(list)
 	return list, nil
@@ -994,15 +1092,30 @@ func mobileRunTool(ctx context.Context, spec, name string, args json.RawMessage,
 	if err != nil {
 		return ToolAnswer{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return ToolAnswer{}, err
+	}
+	resolver := newIOSCatalogResolver(ctx, catalog)
+	defer resolver.close()
 	for _, e := range catalog.Entries {
+		if err := ctx.Err(); err != nil {
+			return ToolAnswer{}, err
+		}
 		if e.Spec != spec || name == "" || MobileKind(e.Spec) == "hooks" {
 			continue
+		}
+		root, err := resolver.resolve(e)
+		if err != nil {
+			return ToolAnswer{}, err
 		}
 		if len(args) == 0 || string(args) == "null" {
 			args = json.RawMessage(`{}`)
 		}
 		var out ToolAnswer
-		if entry, bundled := catalog.provider(e); bundled {
+		if root == "" && IsPath(e.Spec) {
+			root = Target(e.Spec)
+		}
+		if entry, bundled := mobileProviderEntry(root); bundled {
 			h, err := mobileResolvedRuntime(ctx, e, entry)
 			if err != nil {
 				return ToolAnswer{}, err

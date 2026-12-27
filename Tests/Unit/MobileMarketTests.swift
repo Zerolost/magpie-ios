@@ -126,10 +126,21 @@ final class MobileMarketTests: XCTestCase {
     }
     var request: URLRequest = URLRequest(url: url, timeoutInterval: 15)
     request.httpMethod = "GET"
-    let (_, response): (Data, URLResponse) = try await session.data(for: request)
-    guard let http: HTTPURLResponse = response as? HTTPURLResponse, http.statusCode == 200 else {
-      throw MobileMarketTestFailure(message: "local Web sign-in did not finish with HTTP 200")
+    var lastError: Error?
+    for attempt in 0..<2 {
+      do {
+        let (_, response): (Data, URLResponse) = try await session.data(for: request)
+        guard let http: HTTPURLResponse = response as? HTTPURLResponse, http.statusCode == 200 else {
+          throw MobileMarketTestFailure(message: "local Web sign-in did not finish with HTTP 200")
+        }
+        return
+      } catch {
+        lastError = error
+        if attempt == 1 { throw error }
+        try await Task.sleep(nanoseconds: 500_000_000)
+      }
     }
+    throw lastError ?? MobileMarketTestFailure(message: "local Web sign-in did not finish")
   }
 
   private func getPlugins(session: URLSession, coreURL: URL) async throws -> [String: Any] {

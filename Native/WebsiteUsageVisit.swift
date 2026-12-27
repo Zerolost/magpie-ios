@@ -122,7 +122,7 @@ final class WebsiteUsageVisit: UIViewController, WKNavigationDelegate {
       let navigation = UINavigationController(rootViewController: self)
       navigation.isModalInPresentation = true
       navigation.modalPresentationStyle = .pageSheet
-      presenter.present(navigation, animated: true)
+      presenter.present(navigation, animated: NativeMotionPolicy.current.enabled)
       load()
       expiry = Task { [weak self] in
         try? await Task.sleep(for: .seconds(265))
@@ -138,7 +138,7 @@ final class WebsiteUsageVisit: UIViewController, WKNavigationDelegate {
     guard let reply = response else { return }
     response = nil
     if let navigationController, navigationController.presentingViewController != nil {
-      navigationController.dismiss(animated: true) { reply(value) }
+      navigationController.dismiss(animated: NativeMotionPolicy.current.enabled) { reply(value) }
     } else { reply(nil) }
   }
 
@@ -161,7 +161,7 @@ final class WebsiteUsageVisit: UIViewController, WKNavigationDelegate {
         guard let self, self.revision == version, !self.browser.isLoading, UsageReading.official(self.browser.url) else { return }
         self.end(data)
       })
-      present(confirm, animated: true)
+      present(confirm, animated: NativeMotionPolicy.current.enabled)
     }
   }
 }

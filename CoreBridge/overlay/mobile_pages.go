@@ -7,13 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/evanw/esbuild/pkg/api"
 	"github.com/yetone/magpie/internal/settings"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
-
-	"github.com/evanw/esbuild/pkg/api"
 )
 
 func iosPackageArchive(ctx context.Context, name, wanted string, top bool) ([]byte, string, error) {
@@ -127,19 +128,87 @@ func PrepareIOSPage(root string, m map[string]json.RawMessage, files map[string]
 	if (name == "@magpie-community/page-fingerprint" || name == "magpie-fingerprint") && len(files["dist/ui/index.html"]) == 0 {
 		return errors.New("Fingerprint 缺少 dist/ui/index.html")
 	}
-	src := string(files[entry])
-	dir := "/package/" + filepath.ToSlash(filepath.Dir(entry))
-	d, _ := json.Marshal(dir)
-	result := api.Transform(src, api.TransformOptions{Loader: api.LoaderJS, Format: api.FormatCommonJS, Target: api.ES2020, Define: map[string]string{"import.meta.dir": string(d), "import.meta.dirname": string(d), "import.meta.url": `"file:///package/"`}, TsconfigRaw: "{}"})
-	if len(result.Errors) > 0 || len(result.Code) == 0 || len(result.Code) > 12<<20 {
-		return errors.New("页面服务脚本格式无效")
+	var code string
+	var err error
+	if iosHostsBoth(m) {
+		built := IOSCompilePackage(root, entry, IOSPageScript, files, false)
+		if len(built.Errors) > 0 { return errors.New(built.Errors[0].Text) }
+		if len(built.OutputFiles) != 1 || len(built.OutputFiles[0].Contents) > mobileProviderPackageLimit { return errors.New("invalid service bundle") }
+		code = string(built.OutputFiles[0].Contents)
+	} else {
+		code, err = iosPageServiceBundle(entry, files)
+	}
+	if err != nil {
+		return err
 	}
 	f, err := os.OpenFile(filepath.Join(root, IOSPageScript), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(result.Code)
+	_, err = f.WriteString(code)
 	return errors.Join(err, f.Close())
+}
+
+func iosPageServiceBundle(entry string, files map[string][]byte) (string, error) {
+	bundle := api.Plugin{Name: "ios-page", Setup: func(build api.PluginBuild) {
+		build.OnResolve(api.OnResolveOptions{Filter: ".*"}, func(args api.OnResolveArgs) (api.OnResolveResult, error) {
+			name := args.Path
+			if args.Importer != "" {
+				if !strings.HasPrefix(name, ".") {
+					return api.OnResolveResult{Path: name, External: true}, nil
+				}
+				name = path.Join(path.Dir(args.Importer), name)
+			}
+			if _, err := safeIOSPackagePath(name); err != nil {
+				return api.OnResolveResult{}, err
+			}
+			for _, suffix := range []string{"", ".js", ".mjs", ".cjs", ".json", ".ts", ".tsx", ".jsx", "/index.js", "/index.mjs", "/index.ts"} {
+				key := name + suffix
+				if _, ok := files[key]; ok {
+					return api.OnResolveResult{Path: key, Namespace: "ios-page"}, nil
+				}
+			}
+			return api.OnResolveResult{}, fmt.Errorf("找不到页面模块 %s", name)
+		})
+		build.OnLoad(api.OnLoadOptions{Filter: ".*", Namespace: "ios-page"}, func(args api.OnLoadArgs) (api.OnLoadResult, error) {
+			key := args.Path
+			data := files[key]
+			if len(data) > 8<<20 || key == IOSPageScript || key == "package.source.json" {
+				return api.OnLoadResult{}, errors.New("无效的页面模块")
+			}
+			loader := api.LoaderJS
+			switch strings.ToLower(path.Ext(key)) {
+			case ".ts":
+				loader = api.LoaderTS
+			case ".tsx":
+				loader = api.LoaderTSX
+			case ".jsx":
+				loader = api.LoaderJSX
+			case ".json":
+				text := string(data)
+				return api.OnLoadResult{Contents: &text, Loader: api.LoaderJSON}, nil
+			case ".js", ".mjs", ".cjs":
+			default:
+				return api.OnLoadResult{}, errors.New("页面模块类型不支持")
+			}
+			file := "/package/" + key
+			quote := func(value string) string { encoded, _ := json.Marshal(value); return string(encoded) }
+			uri := (&url.URL{Scheme: "file", Path: file}).String()
+			result := api.Transform(string(data), api.TransformOptions{Sourcefile: key, Loader: loader, Target: api.ES2020, Define: map[string]string{
+				"import.meta.url": quote(uri), "import.meta.dir": quote(path.Dir(file)), "import.meta.dirname": quote(path.Dir(file)), "import.meta.filename": quote(file), "__dirname": quote(path.Dir(file)), "__filename": quote(file),
+			}, TsconfigRaw: "{}"})
+			if len(result.Errors) > 0 {
+				return api.OnLoadResult{Errors: result.Errors}, nil
+			}
+			text := string(result.Code)
+			return api.OnLoadResult{Contents: &text, Loader: api.LoaderJS}, nil
+		})
+	}}
+	result := api.Build(api.BuildOptions{EntryPoints: []string{entry}, Bundle: true, Write: false, Plugins: []api.Plugin{bundle}, Format: api.FormatCommonJS, Target: api.ES2020, Platform: api.PlatformNeutral, TsconfigRaw: "{}", LogLevel: api.LogLevelSilent})
+	if len(result.Errors) > 0 || len(result.OutputFiles) != 1 || len(result.OutputFiles[0].Contents) == 0 || len(result.OutputFiles[0].Contents) > 12<<20 {
+		return "", errors.New("页面服务脚本格式无效")
+	}
+	return string(result.OutputFiles[0].Contents), nil
 }
 
 func iosPageHook(spec string) string {
@@ -160,6 +229,14 @@ func iosRememberFingerprint(bundle IOSPackageBundle) {
 	iosFingerprintRoots.Store(root, true)
 }
 func IOSFingerprintVerified(root string) bool {
+	name := iosPackageRootName(root)
+	if name != iosFingerprintPackage && name != "magpie-fingerprint" {
+		return false
+	}
+	if iosFingerprintRelease(root, name) {
+		return true
+	}
+
 	m, err := readIOSRegistry()
 	if err != nil || root == "" || m.Fingerprint == "" || m.Fingerprint != m.Packages[iosFingerprintPackage] {
 		return false

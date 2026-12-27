@@ -230,6 +230,7 @@ final class NativePageSession: ObservableObject {
   }
 
   func pageDidStart() {
+    NativeRuntimeLog.shared.drainCoreEvents()
     usageBridge.invalidate()
     if let documentID { previousDocument = documentID; self.documentID = nil }
     if !pageIsLoading { pageIsLoading = true }
@@ -237,6 +238,7 @@ final class NativePageSession: ObservableObject {
   }
 
   func pageDidFinish() {
+    NativeRuntimeLog.shared.drainCoreEvents()
     pauseRecovery()
     recovery.finish()
     previousDocument = nil
@@ -245,12 +247,21 @@ final class NativePageSession: ObservableObject {
     documentID = UUID()
     announced = nil
     host?.finished(self)
+    if !pageIsRemote, let target: URL = pageURL, NativeLocalWeb.isFriendKeysPage(target), let web: WKWebView = retained {
+      let document: UUID? = documentID
+      web.magpieScript("return !!document.querySelector('#view-gateway.ios-friends:not([hidden]) #addGatewayKey')") { [weak self] result in
+        guard let self, self.documentID == document, self.pageURL == target else { return }
+        if case .success(let value) = result, value as? Bool == true { return }
+        self.host?.setNotice("好友密钥页面暂不可用。请确认「插件」中的内置网关已启用，再从 Tailscale 设置重试。")
+      }
+    }
     if let view = pendingView { openWebView(view) }
     synchronize()
   }
 
   func pageDidFail(_ error: Error, provisional: Bool = false) {
     let failure = error as NSError
+    NativeRuntimeLog.shared.drainCoreEvents()
     if failure.domain == NSURLErrorDomain {
       switch failure.code {
       case NSURLErrorCancelled:
@@ -373,6 +384,7 @@ final class NativePageSession: ObservableObject {
     retained = nil
     controls.webView = nil
     controls.reset()
+    (web.navigationDelegate as? NativeMagpieWebView.Coordinator)?.firstFrame.detach()
     web.stopLoading()
     web.navigationDelegate = nil
     web.uiDelegate = nil
@@ -475,6 +487,7 @@ final class NativePageSession: ObservableObject {
   }
 
   func synchronize(resuming: Bool = false) {
+    (retained?.navigationDelegate as? NativeMagpieWebView.Coordinator)?.firstFrame.setActive(canPresent)
     if !recoveryAllowed { pauseRecovery() }
     switch recovery.action(active: recoveryAllowed && !pageIsLoading, local: !pageIsRemote, resuming: resuming) {
     case .rebuild: retry(automatic: true); return

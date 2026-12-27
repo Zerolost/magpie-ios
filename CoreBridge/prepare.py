@@ -68,11 +68,14 @@ def prepare(source: Path | None) -> None:
   excluded: dict[str, str] = {
     "internal/proc/conn_darwin.go": "darwin && cgo && !ios",
     "internal/proc/disclaim_darwin.go": "darwin && cgo && !ios",
+    "internal/proc/spawn_darwin.go": "darwin && cgo && !ios",
+    "internal/proc/spawn_other.go": "!ios && (!darwin || !cgo)",
     "internal/autostart/autostart_sm_darwin.go": "darwin && cgo && !ios",
     "internal/dirent/watch_darwin.go": "darwin && cgo && !ios",
     "internal/agent/applink_darwin.go": "darwin && cgo && !ios",
     "internal/awake/nap_darwin.go": "darwin && cgo && !ios",
     "internal/gui/trayimage_darwin.go": "darwin && cgo && !ios",
+    "internal/gui/traymotion_darwin.go": "darwin && cgo && !ios",
     "internal/gui/trayimage_click_darwin.go": "darwin && cgo && !ios",
     "internal/gui/dockflap_darwin.go": "darwin && cgo && !ios",
     "internal/gui/terminal_apps_darwin.go": "darwin && cgo && !ios",
@@ -85,6 +88,7 @@ def prepare(source: Path | None) -> None:
     "internal/agent/applink_other.go": "ios || (!windows && !(darwin && cgo))",
     "internal/awake/nap_other.go": "ios || !darwin || !cgo",
     "internal/gui/trayimage_other.go": "ios || !darwin || !cgo",
+    "internal/gui/traymotion_other.go": "ios || !darwin || !cgo",
     "internal/gui/dockflap_other.go": "ios || !darwin || !cgo",
     "internal/gui/terminal_apps_other.go": "ios || !darwin || !cgo",
   }
@@ -92,7 +96,9 @@ def prepare(source: Path | None) -> None:
   condition: str
   for path, condition in (excluded | fallbacks).items():
     retag(path, condition)
-  replace("internal/gateway/busy.go", '\t\t\t\ts.armRelease(s.idle.restFor())\n\t\t\t}', '\t\t\t\ts.armRelease(s.idle.restFor())\n\t\t\t}\n\t\t\tiosBatchWorkChanged(s)')
+  write("internal/proc/spawn_ios.go", (REPOSITORY / "CoreBridge" / "overlay" / "spawn_ios.go").read_text())
+  counted_end: str = '\n\t\t}()\n\t\th.ServeHTTP(w, r)'
+  replace("internal/gateway/busy.go", counted_end, '\n\t\t\tiosBatchWorkChanged(s)' + counted_end)
   write("internal/gateway/ios_mobile.go", (REPOSITORY / "CoreBridge" / "overlay" / "ios_gateway.go").read_text())
   write("internal/gateway/ios_gateway_batch.go", (REPOSITORY / "CoreBridge" / "overlay" / "ios_gateway_batch.go").read_text())
   write("internal/gateway/ios_gateway_batch_test.go", (REPOSITORY / "CoreBridge" / "overlay" / "ios_gateway_batch_test.go").read_text())
@@ -106,6 +112,55 @@ def prepare(source: Path | None) -> None:
     }
     if err := access.ConfigureLAN(in.On, in.NewKey); err != nil {''')
   write("internal/provider/ios_mobile_login.go", (REPOSITORY / "CoreBridge" / "overlay" / "mobile_login.go").read_text())
+  provider_diagnostics: Path = REPOSITORY / "CoreBridge" / "overlay" / "ios_provider_diagnostics.go"
+  write("internal/provider/ios_provider_diagnostics.go", provider_diagnostics.read_text())
+  provider_diagnostics_test: Path = REPOSITORY / "CoreBridge" / "overlay" / "ios_provider_diagnostics_test.go"
+  write("internal/provider/ios_provider_diagnostics_test.go", provider_diagnostics_test.read_text())
+  notapi: str = "internal/provider/notapi.go"
+  replace(notapi, """\tif res == nil || res.StatusCode < 200 || res.StatusCode >= 300 || res.StatusCode == http.StatusNoContent || res.Body == nil {
+\t\treturn res
+\t}
+\tct := strings.ToLower(res.Header.Get(\"Content-Type\"))
+\tif strings.HasPrefix(ct, \"text/html\") {
+\t\treturn asBadGateway(res, name, servedPage(res, ct))
+\t}""", """\tif res == nil || res.StatusCode < 200 || res.StatusCode >= 300 || res.StatusCode == http.StatusNoContent {
+\t\treturn res
+\t}
+\tif res.Body == nil {
+\t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserEmptyOutcome)
+\t\treturn res
+\t}
+\tct := strings.ToLower(res.Header.Get(\"Content-Type\"))
+\tif strings.HasPrefix(ct, \"text/html\") {
+\t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserHTMLOutcome)
+\t\treturn asBadGateway(res, name, servedPage(res, ct))
+\t}""")
+  replace(notapi, """\tif _, err := br.Peek(1); err == io.EOF {
+\t\treturn asBadGateway(res, name, \"answered \"+res.Status+\" with nothing in it, not an API reply\")
+\t} else if err != nil {
+\t\treturn res
+\t}
+\tif ce := res.Header.Get(\"Content-Encoding\"); ce != \"\" && ce != \"identity\" {
+\t\treturn res // compressed: its first bytes say nothing of what it is
+\t}""", """\tif _, err := br.Peek(1); err == io.EOF {
+\t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserEmptyOutcome)
+\t\treturn asBadGateway(res, name, \"answered \"+res.Status+\" with nothing in it, not an API reply\")
+\t} else if err != nil {
+\t\treturn res
+\t}
+\tif ce := res.Header.Get(\"Content-Encoding\"); ce != \"\" && ce != \"identity\" {
+\t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserStreamOutcome)
+\t\treturn res // compressed: its first bytes say nothing of what it is
+\t}""")
+  replace(notapi, """\tcase HTMLStart.Match(head) && !strings.Contains(ct, \"xml\"):
+\t\treturn asBadGateway(res, name, servedPage(res, ct))
+\tcase strings.Contains(ct, \"json\") && len(head) > 0 && head[0] != '{' && head[0] != '[' && !EventsStart(head):
+\t\tb, _ := io.ReadAll(io.LimitReader(res.Body, 1<<10))""", """\tcase HTMLStart.Match(head) && !strings.Contains(ct, \"xml\"):
+\t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserHTMLOutcome)
+\t\treturn asBadGateway(res, name, servedPage(res, ct))
+\tcase strings.Contains(ct, \"json\") && len(head) > 0 && head[0] != '{' && head[0] != '[' && !EventsStart(head):
+\t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserJSONOutcome)
+\t\tb, _ := io.ReadAll(io.LimitReader(res.Body, 1<<10))""")
   replace("internal/gui/web.go", '\tkey                 string\n', '\tkey                 string\n\tiosPage             http.Handler\n')
   replace("internal/gui/web.go", '\tw.srv = &http.Server{\n\t\tHandler:           webServed(port, key, where, box, Handler(webHost{quit}, startBackend())),\n', '\tpage := Handler(webHost{quit}, startBackend())\n\tw.iosPage = page\n\tw.srv = &http.Server{\n\t\tHandler:           webServed(port, key, where, box, page),\n')
   write("internal/gui/ios_web_share.go", (REPOSITORY / "CoreBridge" / "overlay" / "ios_web_share.go").read_text())
@@ -130,7 +185,7 @@ def prepare(source: Path | None) -> None:
   bridge.mkdir(parents=True, exist_ok=True)
   write("cmd/magpieios/revision.go", f'package main\n\nconst iosCoreVersion = "ios-{UPSTREAM_SHA[:12]}"\n')
   filename: str
-  for filename in ("main.go", "gateway_batch.go", "lan.go", "web_share.go", "log.go", "startup.go", "plugins.go", "free.c"):
+  for filename in ("main.go", "storage.go", "gateway_batch.go", "lan.go", "web_share.go", "log.go", "startup.go", "plugins.go", "free.c"):
     shutil.copyfile(REPOSITORY / "CoreBridge" / filename, bridge / filename)
   shutil.copyfile(REPOSITORY / "CoreBridge" / "lan_test.go", bridge / "lan_test.go")
   shutil.copyfile(REPOSITORY / "CoreBridge" / "web_share_test.go", bridge / "web_share_test.go")
@@ -148,7 +203,13 @@ def prepare(source: Path | None) -> None:
   install_proxy(DESTINATION)
   install_legacy(DESTINATION)
   from mobile_copy import apply as install_mobile_copy
+  from mobile_moejs import apply as install_moejs_priority
+  from mobile_platform import apply as install_platform
+  from mobile_editor import apply as install_editor
+  install_platform(DESTINATION)
   install_mobile_copy(DESTINATION)
+  install_editor(DESTINATION)
+  install_moejs_priority(DESTINATION)
   app_script: str = "internal/gui/assets/app.js"
   replace(app_script, '  if (await copyQuietly(text) || copyByCommand(text)) return done();', """  const login = !!btn?.closest?.('.signlink');
   if (btn && navigator.userActivation?.isActive !== false) {
@@ -169,6 +230,10 @@ def prepare(source: Path | None) -> None:
     status(t("Couldn't copy. Select it here and copy it yourself: {text}", {text: ''}).replace(/[:：] *$/, ''), 'err');
     return;
   }""")
+  from mobile_tail import apply as install_tail
+  from mobile_size import apply as pack_assets
+  pack_assets(DESTINATION)
+  install_tail(DESTINATION)
   include: Path = REPOSITORY / "build" / "core" / "include"
   include.mkdir(parents=True, exist_ok=True)
   shutil.copyfile(REPOSITORY / "CoreBridge" / "MagpieCore.h", include / "MagpieCore.h")

@@ -281,6 +281,9 @@ func currentGatewayReply(reveal bool) localGatewayReply {
 		r.LANURL = "https://" + activeLAN.socket.Addr().String() + "/v1"
 		r.CAFingerprint = activeLAN.fingerprint
 		r.CACertificate = activeLAN.ca
+	} else if private := tailCurrentShare.Load(); private != nil && !private.ended.Load() && addr != "" {
+		r.CAFingerprint = private.fingerprint
+		r.CACertificate = private.ca
 	}
 	return r
 }

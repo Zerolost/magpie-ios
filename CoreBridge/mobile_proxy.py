@@ -120,7 +120,7 @@ type choiceKey struct{}''')
   edit(proxy, 'type route struct {', 'type route struct {\n\towner iosOwner')
   edit(proxy, 'r := route{choice: choice,', 'iosHandshakeSent(req.Context(),choice)\n\tr := route{owner: iosRequestPool(req), choice: choice,')
   edit(proxy, 'if t, ok := d.own[r]; ok {', 'if iosProxyPolicy() {d.recency.touch(r)}\n\tif t, ok := d.own[r]; ok {')
-  edit(proxy, 'if len(d.own) >= 32 {', 'if iosProxyPolicy() && len(d.own)>=32 {d.iosEvict()} else if len(d.own) >= 32 {')
+  edit(proxy, 'if len(d.own) >= 4*laneMost {', 'if iosProxyPolicy() && len(d.own)>=32 {d.iosEvict()} else if !iosProxyPolicy() && len(d.own) >= 4*laneMost {')
   edit(proxy, 'd.own[r] = t', 'if iosProxyPolicy() && (t.IdleConnTimeout==0 || t.IdleConnTimeout>90*time.Second) { t.IdleConnTimeout=90*time.Second }\n\td.own[r] = t')
   edit(proxy, 'if err != nil || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") {', 'if err != nil || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") || u.Path!="" && u.Path!="/" || u.RawQuery!="" || u.ForceQuery || u.Fragment!="" {')
   provider: Path = root / 'internal/provider/proxy.go'

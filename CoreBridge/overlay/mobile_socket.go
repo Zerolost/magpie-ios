@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net"
 	"strconv"
@@ -24,16 +25,21 @@ type mobileSockets struct {
 	ports                map[int]bool
 	pairs                map[string]*mobileSocketPair
 	dials, writes, bytes int
+	tlsSteps, tlsBytes   int
 }
 
 type mobileSocketPair struct {
 	conn  [2]*net.TCPConn
 	ended [2]bool
+	tls   *mobileTLSClient
 }
 
 func (s *mobileSockets) destroy(id string) {
 	if pair := s.pairs[id]; pair != nil {
 		delete(s.pairs, id)
+		if pair.tls != nil {
+			pair.tls.shutdown()
+		}
 		for _, conn := range pair.conn {
 			_ = conn.Close()
 		}
@@ -167,6 +173,38 @@ func (s *mobileSockets) io(ctx context.Context, op string, arg func(int) string)
 		id := uuid.NewString()
 		s.pairs[id] = pair
 		return moejs.String(id), nil
+	case "socketTLS":
+		pair := s.pairs[arg(1)]
+		action, raw := arg(2), arg(3)
+		if pair == nil || (pair.tls == nil) != (action == "start") {
+			return moejs.String("!ENOTCONN"), nil
+		}
+		if action == "start" {
+			config, err := mobileTLSConfig(raw)
+			if err != nil || pair.ended[0] || pair.ended[1] {
+				return moejs.String("!EINVAL"), nil
+			}
+			pair.tls, err = newMobileTLSClient(ctx, config)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+		} else {
+			if len(raw) > 2*mobileSocketChunk || s.tlsSteps >= 512 || s.tlsBytes+len(raw)/2 > mobileSocketBudget {
+				return moejs.String("!ENOBUFS"), nil
+			}
+			data, err := hex.DecodeString(raw)
+			if err != nil || ((action == "input" || action == "write") != (len(data) > 0)) {
+				return moejs.String("!EINVAL"), nil
+			}
+			s.tlsSteps++
+			s.tlsBytes += len(data)
+			if err = pair.tls.step(ctx, action, data); err != nil {
+				return moejs.String("!EPROTO"), nil
+			}
+		}
+		out, err := json.Marshal(pair.tls.events)
+		pair.tls.events = nil
+		return moejs.String(string(out)), err
 	case "socketDestroy":
 		s.destroy(arg(1))
 		return moejs.String(""), nil

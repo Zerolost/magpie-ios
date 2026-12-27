@@ -3,7 +3,9 @@ package plugin
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -223,4 +225,116 @@ func TestIOSNPMNodeDataConcurrentAppend(t *testing.T) {
 		}
 	}
 	iosDataWant(t, vm, strings.Repeat("80ff", n), "dataReadHex", "log")
+}
+
+func TestIOSPageDataReferenceAndHistoryQuotas(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < mobileDataLimit; i++ {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("ordinary-%02d", i)), []byte("old"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file, err := os.OpenFile(filepath.Join(dir, "reference.bin"), os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(64 << 20); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "jobs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < mobileFingerprintHistoryLimit-1; i++ {
+		if err := os.WriteFile(filepath.Join(dir, "jobs", fmt.Sprintf("job-%03d.json", i)), []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	tree := mobileDataTree{root: root, entries: map[string]mobileDataEntry{}, maxFile: mobileDataFileLimit, specialRoot: "jobs", specialLimit: mobileFingerprintHistoryLimit, skipReference: true}
+	if err := tree.scan("."); err != nil {
+		t.Fatal(err)
+	}
+	if len(tree.entries) != mobileDataLimit+mobileFingerprintHistoryLimit {
+		t.Fatalf("isolated entry count: %d", len(tree.entries))
+	}
+	if err := tree.write("ordinary-00", "01", false, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := tree.read("ordinary-00")
+	if err != nil || string(data) != "\x01" {
+		t.Fatalf("ordinary read after reference scan: %q %v", data, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "jobs", "job-overflow.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	overflow := mobileDataTree{root: root, entries: map[string]mobileDataEntry{}, maxFile: mobileDataFileLimit, specialRoot: "jobs", specialLimit: mobileFingerprintHistoryLimit, skipReference: true}
+	if err := overflow.scan("."); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("history overflow: %v", err)
+	}
+}
+
+func TestIOSNPMPageDataPersistenceAndIsolation(t *testing.T) {
+	entries := iosCatalogFixture(t, 2)
+	roots := make([]string, len(entries))
+	for i, entry := range entries {
+		var ok bool
+		roots[i], ok = IOSPackageTarget(entry.Spec)
+		if !ok {
+			t.Fatal("fixture package did not resolve")
+		}
+		if err := os.WriteFile(filepath.Join(roots[i], IOSPageScript), []byte("page"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payload := []byte("fingerprint-reference-data")
+	if _, err := IOSPageDataIO(roots[0], "write", "reference.bin", "", payload); err != nil {
+		t.Fatal(err)
+	}
+	got, err := IOSPageDataIO(roots[0], "read", "reference.bin", "", nil)
+	if err != nil || got != hex.EncodeToString(payload) {
+		t.Fatalf("first plugin data mismatch: %q %v", got, err)
+	}
+	if _, err := IOSPageDataIO(roots[1], "read", "reference.bin", "", nil); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("plugin data leaked across packages: %v", err)
+	}
+	mapping, err := readIOSRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := iosStorageEntry(entries[0], mapping)
+	base, err := iosStorageBase("XDG_CONFIG_HOME", iosPackageBase())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Close()
+	iosStorageInspect(base, row, false)
+	if row.Bytes != int64(len(payload)) || row.Files != 1 {
+		t.Fatalf("storage count mismatch: %+v", row.IOSStorageSize)
+	}
+}
+
+func TestIOSNPMFSMetadataAndTemporaryDirectories(t *testing.T) {
+	vm, dir := iosDataFixture(t)
+	iosDataWant(t, vm, "", "dataWriteHex", "saved", "deadbeef")
+	iosDataWant(t, vm, "", "dataSync", "saved")
+	iosDataWant(t, vm, "", "dataChmod", "saved", "256")
+	info, err := os.Stat(filepath.Join(dir, "saved"))
+	if err != nil || info.Mode().Perm() != 0400 {
+		t.Fatal("file permission mismatch", err)
+	}
+	iosDataWant(t, vm, "!FS:EINVAL", "dataChmod", "saved", "512")
+	iosDataWant(t, vm, "!FS:EACCES", "dataChmod", "../saved", "0")
+	iosDataWant(t, vm, "!FS:ENOENT", "dataSync", "absent")
+	got := iosFSPromisesRuntime(t, `module.exports.onRequest=async()=>{const fs=require('fs'),p=fs.promises;const a=fs.mkdtempSync('/data/a-'),b=await p.mkdtemp('/data/a-');return JSON.stringify([a!==b,a.length,b.length,fs.statSync(a).isDirectory(),fs.statSync(b).isDirectory()])}`)
+	if got != `[true,14,14,true,true]` {
+		t.Fatal(got)
+	}
 }

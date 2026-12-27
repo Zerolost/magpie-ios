@@ -1,0 +1,194 @@
+{
+  "schema": 2,
+  "provenance": {
+    "source": "anonymized production-shaped catalog matrix; no device catalog snapshot is checked in",
+    "status": "synthetic_until_device_snapshot",
+    "device_snapshot_note": "Replace or extend profiles with a redacted export before calling a result production evidence. Do not commit user paths, tokens, or package contents."
+  },
+  "scale_tiers": [
+    {"id": "T0", "name": "empty-or-single", "meaning": "zero or one active package; fixed overhead", "performance_gate": false},
+    {"id": "T1", "name": "small", "meaning": "small installed catalog with registry noise", "performance_gate": false},
+    {"id": "T2", "name": "production-typical", "meaning": "normal active package count with npm and git specs", "performance_gate": true},
+    {"id": "T3", "name": "production-mixed-or-heavy", "meaning": "local paths, disabled entries, larger registry and manifests", "performance_gate": false},
+    {"id": "T4", "name": "stress", "meaning": "scaling and allocation ceiling, not normal user latency", "performance_gate": false}
+  ],
+  "implementation_difficulties": {
+    "D0": {
+      "name": "fixed-overhead",
+      "basis": "No shared resolver state is exercised; only empty/single-entry behavior and compatibility matter.",
+      "target_band": "no performance gain claim; no regression only",
+      "target_latency_decrease_percent": 0,
+      "max_p95_regression_percent": 0,
+      "max_allocation_regression_percent": 0
+    },
+    "D1": {
+      "name": "batch-root-reuse",
+      "basis": "Open and identity-check one package root, then reuse it across valid package manifests without weakening path checks.",
+      "target_band": "simple: at least 50% latency decrease",
+      "target_latency_decrease_percent": 50,
+      "max_p95_regression_percent": 3,
+      "max_allocation_regression_percent": 2
+    },
+    "D2": {
+      "name": "resolver-state-and-failure-isolation",
+      "basis": "Share registry/root state across several entries while preserving registry failure isolation, manifest validation and result equivalence.",
+      "target_band": "moderate: 30% to 50% latency decrease; the gate threshold is 30%",
+      "target_latency_decrease_percent": 30,
+      "target_latency_decrease_max_percent": 50,
+      "max_p95_regression_percent": 5,
+      "max_allocation_regression_percent": 0
+    },
+    "D3": {
+      "name": "mixed-security-boundary",
+      "basis": "Keep npm/git/path/off behavior, symlink and relocation checks, and partial-result semantics while reducing repeated work.",
+      "target_band": "difficult: 5% to 10% latency decrease; the gate threshold is 5%",
+      "target_latency_decrease_percent": 5,
+      "target_latency_decrease_max_percent": 10,
+      "max_p95_regression_percent": 8,
+      "max_allocation_regression_percent": 5
+    },
+    "D4": {
+      "name": "production-context-and-cancellation",
+      "basis": "The mobilePlugins/mobileRunTool callers must use newIOSCatalogResolver; list, single-spec and cancellation results must remain equivalent.",
+      "target_band": "difficult: 5% to 10% latency decrease; the T2 production gate threshold is 5%",
+      "target_latency_decrease_percent": 5,
+      "target_latency_decrease_max_percent": 10,
+      "max_p95_regression_percent": 5,
+      "max_allocation_regression_percent": 5
+    }
+  },
+  "production_gate": {
+    "id": "production-resolver-t2-d4",
+    "profile_id": "production-typical",
+    "scale_tier": "T2",
+    "implementation_difficulty": "D4",
+    "resolver_kinds": ["list", "single"],
+    "cache_modes": ["warm_registry", "cold_registry"],
+    "target_latency_decrease_percent": 5,
+    "p95_gate_min_samples": 200,
+    "require_result_equivalence": true,
+    "require_candidate_cancellation_contract": true
+  },
+  "profiles": [
+    {
+      "id": "empty-0",
+      "scale_tier": "T0",
+      "implementation_difficulty": "D0",
+      "active_npm": 0,
+      "active_git": 0,
+      "active_paths": 0,
+      "off_entries": 2,
+      "registry_noise": 0,
+      "manifest_bytes": 256,
+      "cache_modes": ["warm_registry"],
+      "pairable": true,
+      "performance_gate": false,
+      "notes": "Fixed call and empty-result overhead; no optimization claim."
+    },
+    {
+      "id": "single-1",
+      "scale_tier": "T0",
+      "implementation_difficulty": "D0",
+      "active_npm": 1,
+      "active_git": 0,
+      "active_paths": 0,
+      "off_entries": 0,
+      "registry_noise": 0,
+      "manifest_bytes": 256,
+      "cache_modes": ["warm_registry"],
+      "pairable": true,
+      "performance_gate": false,
+      "notes": "One-package compatibility baseline."
+    },
+    {
+      "id": "small-4",
+      "scale_tier": "T1",
+      "implementation_difficulty": "D1",
+      "active_npm": 4,
+      "active_git": 0,
+      "active_paths": 0,
+      "off_entries": 1,
+      "registry_noise": 8,
+      "manifest_bytes": 512,
+      "cache_modes": ["warm_registry"],
+      "pairable": true,
+      "performance_gate": false,
+      "notes": "Small catalog; D1 target is diagnostic, not production evidence."
+    },
+    {
+      "id": "production-typical",
+      "scale_tier": "T2",
+      "implementation_difficulty": "D2",
+      "active_npm": 5,
+      "active_git": 1,
+      "active_paths": 0,
+      "off_entries": 2,
+      "registry_noise": 32,
+      "manifest_bytes": 2048,
+      "cache_modes": ["warm_registry", "cold_registry"],
+      "pairable": true,
+      "performance_gate": false,
+      "notes": "Legacy IOSWindowPackages helper diagnostic only; its former D2 15% target is not applicable. The separate T2 D4 production gate covers list and single resolver calls."
+    },
+    {
+      "id": "production-mixed",
+      "scale_tier": "T3",
+      "implementation_difficulty": "D3",
+      "active_npm": 4,
+      "active_git": 1,
+      "active_paths": 1,
+      "off_entries": 2,
+      "registry_noise": 32,
+      "manifest_bytes": 2048,
+      "cache_modes": ["warm_registry", "cold_registry"],
+      "pairable": false,
+      "performance_gate": false,
+      "notes": "Contract-only case for npm, git, local path and off entries; legacy path-skip differences are not speedup evidence."
+    },
+    {
+      "id": "production-heavy",
+      "scale_tier": "T3",
+      "implementation_difficulty": "D3",
+      "active_npm": 16,
+      "active_git": 2,
+      "active_paths": 2,
+      "off_entries": 4,
+      "registry_noise": 128,
+      "manifest_bytes": 8192,
+      "cache_modes": ["warm_registry", "cold_registry"],
+      "pairable": false,
+      "performance_gate": false,
+      "notes": "Upper mixed contract and tail behavior; not a typical p50 gate."
+    },
+    {
+      "id": "stress-128",
+      "scale_tier": "T4",
+      "implementation_difficulty": "D1",
+      "active_npm": 128,
+      "active_git": 0,
+      "active_paths": 0,
+      "off_entries": 0,
+      "registry_noise": 128,
+      "manifest_bytes": 4096,
+      "cache_modes": ["warm_registry"],
+      "pairable": true,
+      "performance_gate": false,
+      "notes": "Scaling check for D1 root reuse."
+    },
+    {
+      "id": "stress-1024",
+      "scale_tier": "T4",
+      "implementation_difficulty": "D1",
+      "active_npm": 1024,
+      "active_git": 0,
+      "active_paths": 0,
+      "off_entries": 0,
+      "registry_noise": 1024,
+      "manifest_bytes": 4096,
+      "cache_modes": ["warm_registry"],
+      "pairable": true,
+      "performance_gate": false,
+      "notes": "Allocation and worst-case scaling ceiling; not device evidence."
+    }
+  ]
+}

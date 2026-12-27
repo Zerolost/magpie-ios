@@ -28,6 +28,11 @@ var runtimeError string
 var runtimeStarted bool
 var runtimeLog *safeLog
 
+func init() {
+	plugin.SetMobileFetchTraceHook(gui.IOSRecordRuntimeTrace)
+	provider.SetIOSNotAPIReplyDiagnosticHook(gui.IOSRecordNotAPIReplyDiagnostic)
+}
+
 type startReply struct {
 	URL   string `json:"url,omitempty"`
 	Error string `json:"error,omitempty"`
@@ -178,6 +183,9 @@ func MagpieStart(rootPath *C.char) (result *C.char) {
 
 //export MagpieStop
 func MagpieStop() {
+	phoneTail.Lock()
+	defer phoneTail.Unlock()
+	phoneTail.stopShare()
 	runtimeLock.Lock()
 	defer runtimeLock.Unlock()
 	defer func() {
@@ -200,6 +208,25 @@ func MagpieLastError() *C.char {
 	runtimeLock.Lock()
 	defer runtimeLock.Unlock()
 	return C.CString(runtimeError)
+}
+
+//export MagpieSetDiagnosticsEnabled
+func MagpieSetDiagnosticsEnabled(enabled C.int) {
+	gui.IOSSetRuntimeDiagnostics(enabled != 0)
+}
+
+//export MagpieDrainDiagnostics
+func MagpieDrainDiagnostics() *C.char {
+	data, err := json.Marshal(gui.IOSDrainRuntimeDiagnostics())
+	if err != nil {
+		return C.CString("[]")
+	}
+	return C.CString(string(data))
+}
+
+//export MagpieClearDiagnostics
+func MagpieClearDiagnostics() {
+	gui.IOSClearRuntimeDiagnostics()
 }
 
 func main() {}

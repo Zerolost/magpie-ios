@@ -1,19 +1,39 @@
 import SwiftUI
 
 struct NativeRootView: View {
-  @StateObject private var updates: NativeUpdateCenter = NativeUpdateCenter()
+  var body: some View {
+    NativeRootContent().magpieMotionScope(initialPage: .home)
+  }
+}
+
+private struct NativeRootContent: View {
+  @StateObject private var updates: NativeUpdateCenter = NativeUpdateCenter.forApplication()
   @StateObject private var model = NativeHostModel()
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.nativeMotion) private var motion
+  @EnvironmentObject private var toolbarMotion: NativeToolbarMotionRegistry
+  @AppStorage(NativeInterfacePreferences.appearanceKey) private var appearance: NativeInterfaceAppearance = .system
+  @AppStorage(NativeInterfacePreferences.accentKey) private var accentRawValue = NativeAccentChoice.indigo.rawValue
   @State private var selectedTab = 0
   @State private var showingImport = false
   @State private var showingRemoteLink = false
-  @State private var showingNotice = false
   @State private var shareItem: NativeShareItem?
   @State private var browserDestination: NativeBrowserDestination?
 
+  private var tabSelection: Binding<Int> {
+    Binding(get: { selectedTab }, set: { tab, transaction in
+      guard tab != selectedTab else { return }
+      motion.perform(in: transaction) {
+        toolbarMotion.activateTab(tab, durationNanoseconds: transaction.disablesAnimations ? 0 : motion.pairingDuration)
+        selectedTab = tab
+      }
+    })
+  }
+
   var body: some View {
     rootTabs
-      .tint(.indigo)
+      .tint(NativeAccentChoice(rawValue: accentRawValue)?.color ?? .indigo)
+      .magpieMotion(value: accentRawValue)
       .background(NativePalette.background.ignoresSafeArea())
       .magpieTabBehavior()
       .overlay { NativeDiagnosticsOverlay() }
@@ -26,25 +46,28 @@ struct NativeRootView: View {
       .magpieOnChange(of: model.pluginImportRevision) { _, _ in
         guard model.plugins.shouldShowImportedPlugin else { return }
         model.plugins.openLocalView("plugins")
-        selectedTab = 3
+        tabSelection.wrappedValue = 3
       }
       .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
         if selectedTab != 3 { model.plugins.evict() }
         if selectedTab != 0 { model.home.evict() }
       }
       .modifier(NativeRootLifecycleModifier(model: model))
-      .modifier(NativeRootPresentationStateModifier(model: model, showingImport: $showingImport, showingRemoteLink: $showingRemoteLink, showingNotice: $showingNotice, shareItem: $shareItem))
-      .modifier(NativeRootSheetsModifier(model: model, selectedTab: $selectedTab, showingImport: $showingImport, showingRemoteLink: $showingRemoteLink, shareItem: $shareItem, browserDestination: $browserDestination))
-      .modifier(NativeRootAlertsModifier(model: model, showingNotice: $showingNotice, browserDestination: $browserDestination))
+      .modifier(NativeRootPresentationStateModifier(model: model, showingImport: $showingImport, showingRemoteLink: $showingRemoteLink, shareItem: $shareItem))
+      .modifier(NativeRootSheetsModifier(model: model, selectedTab: tabSelection, showingImport: $showingImport, showingRemoteLink: $showingRemoteLink, shareItem: $shareItem, browserDestination: $browserDestination))
+      .modifier(NativeRootAlertsModifier(model: model, browserDestination: $browserDestination))
       .magpieOnChange(of: scenePhase, initial: true) { _, phase in
+        #if DEBUG && targetEnvironment(simulator)
+        NativeUpdateUITestFixture.current?.sceneChanged(phase, model: model)
+        #endif
         if phase == .active {
           updates.checkIfNeeded()
         }
       }
-      .nativeUpdatePrompt(updates, blocked: showingImport || showingRemoteLink || showingNotice ||
+      .nativeUpdatePrompt(updates, blocked: showingImport || showingRemoteLink ||
         shareItem != nil || browserDestination != nil || model.incomingSheetActive ||
         model.pendingIncomingPlugin != nil || model.pendingExternalURL != nil || model.notice != nil)
-      .preferredColorScheme(testAppearance ?? model.pageTheme.scheme)
+      .preferredColorScheme(testAppearance ?? appearance.scheme)
   }
 
   private var testAppearance: ColorScheme? {
@@ -53,7 +76,7 @@ struct NativeRootView: View {
   }
 
   private var rootTabs: some View {
-    TabView(selection: $selectedTab) {
+    TabView(selection: tabSelection) {
       magpieTab
       NativePluginsScreen(model: model, session: model.plugins)
         .magpieTabSurface()
@@ -70,7 +93,7 @@ struct NativeRootView: View {
       session: model.home,
       pageControls: model.home.controls,
       requestedView: "providers",
-      onOpenPlugins: { selectedTab = 3 }
+      onOpenPlugins: { tabSelection.wrappedValue = 3 }
     )
       .magpieTabSurface()
       .tabItem { Label("Magpie", systemImage: "bird") }
@@ -81,7 +104,7 @@ struct NativeRootView: View {
   private var connectionsTab: some View {
     NativeConnectionsScreen(model: model) { connection in
       model.openRemote(connection)
-      selectedTab = 0
+      tabSelection.wrappedValue = 0
     }
     .magpieTabSurface()
     .tabItem { Label("连接", systemImage: "network") }
@@ -91,7 +114,9 @@ struct NativeRootView: View {
 
   private var settingsTab: some View {
     NativeSettingsScreen(model: model, updates: updates, onOpenSync: {
-      if model.home.openLocalSync() { selectedTab = 0 }
+      if model.home.openLocalSync() { tabSelection.wrappedValue = 0 }
+    }, onShowHome: {
+      tabSelection.wrappedValue = 0
     }) { url in
       shareItem = NativeShareItem(url: url)
     }
@@ -117,20 +142,25 @@ struct NativeRemoteSignInConfirmation: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
+        .listRowBackground(NativePalette.card)
         Section {
           Text("登录链接中的密钥不会留在链接里。保存的服务地址不包含查询参数。")
             .foregroundStyle(.secondary)
         }
+        .listRowBackground(NativePalette.card)
       }
       .magpiePage()
       .navigationTitle("连接到 Magpie？")
       .navigationBarTitleDisplayMode(.inline)
+      .magpieToolbarTitle("连接到 Magpie？", page: .sheet)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("取消", action: onCancel)
+            .magpieToolbarEntrance(pair: .leadingCancel, page: .sheet)
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("连接", action: onConfirm)
+            .magpieToolbarEntrance(pair: .trailingConfirm, page: .sheet)
         }
       }
     }
@@ -157,6 +187,7 @@ struct NativeImportConfirmation: View {
             Label("链接中包含 API 密钥，密钥内容已隐藏。", systemImage: "key.fill")
           }
         }
+        .listRowBackground(NativePalette.card)
         Section("服务地址") {
           if preview.endpoints.isEmpty {
             Text("链接没有提供服务地址。")
@@ -168,27 +199,33 @@ struct NativeImportConfirmation: View {
               .textSelection(.enabled)
           }
         }
+        .listRowBackground(NativePalette.card)
         if let rejection = preview.rejection {
           Section("无法导入") {
             Text(rejection)
               .foregroundStyle(.red)
           }
+          .listRowBackground(NativePalette.card)
         } else {
           Section {
             Text("继续打开 Magpie 原版导入预览。保存前，请在原版页面检查服务商、路由组、插件或资源库条目。")
               .foregroundStyle(.secondary)
           }
+          .listRowBackground(NativePalette.card)
         }
       }
       .magpiePage()
       .navigationTitle("检查导入链接")
       .navigationBarTitleDisplayMode(.inline)
+      .magpieToolbarTitle("检查导入链接", page: .sheet)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("取消", action: onCancel)
+            .magpieToolbarEntrance(pair: .leadingCancel, page: .sheet)
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("确认") { onConfirm() }
+            .magpieToolbarEntrance(pair: .trailingConfirm, page: .sheet)
             .disabled(preview.rejection != nil)
         }
       }

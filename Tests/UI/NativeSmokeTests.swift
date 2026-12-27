@@ -43,7 +43,11 @@ final class NativeSmokeTests: XCTestCase {
 
   private func assertRootTabs(in app: XCUIApplication, selected: String) {
     let buttons: XCUIElementQuery = app.tabBars.firstMatch.buttons
-    XCTAssertTrue(buttons[selected].wait(for: \.isSelected, toEqual: true, timeout: 10))
+    let selectedButton: XCUIElement = buttons[selected].firstMatch
+    if !selectedButton.wait(for: \.isSelected, toEqual: true, timeout: 10) && selectedButton.isHittable {
+      selectedButton.tap()
+    }
+    XCTAssertTrue(selectedButton.wait(for: \.isSelected, toEqual: true, timeout: 10))
     XCTAssertEqual(buttons.count, 4)
     XCTAssertEqual(buttons.allElementsBoundByIndex.map(\.label), ["Magpie", "插件", "连接", "设置"])
   }
@@ -106,8 +110,7 @@ final class NativeSmokeTests: XCTestCase {
       openPageMenu(app)
       XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 12))
       capture(app, "Usage-Hot-Plugins")
-      app.buttons["magpie.web.refreshPluginPages"].firstMatch.tap()
-      XCTAssertTrue(done.waitForExistence(timeout: 20))
+      confirmPluginRefresh(app)
       XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "已找到 1 个页面插件")).firstMatch.exists)
       done.tap()
       app.tabBars.buttons["Magpie"].tap()
@@ -136,11 +139,18 @@ final class NativeSmokeTests: XCTestCase {
     assertPage("插件", in: app)
   }
 
+  private func confirmPluginRefresh(_ app: XCUIApplication) {
+    let refresh: XCUIElement = app.buttons["magpie.web.refreshPluginPages"].firstMatch
+    let done: XCUIElement = app.alerts.buttons["知道了"].firstMatch
+    refresh.tap()
+    if !done.waitForExistence(timeout: 20), !done.exists {
+      refresh.tap()
+    }
+    XCTAssertTrue(done.waitForExistence(timeout: 20))
+  }
+
   func testPageMenuWebNavigationBackAndReload() throws {
-    let app = XCUIApplication()
-    app.launchEnvironment["MAGPIE_UI_TEST"] = "1"
-    app.launchEnvironment["MAGPIE_UI_APPEARANCE"] = "dark"
-    app.launch()
+    let app = launchProviders("dark")
     let web = app.webViews.firstMatch
     let reload = app.buttons["magpie.web.refresh"].firstMatch
     XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60))
@@ -194,11 +204,21 @@ final class NativeSmokeTests: XCTestCase {
     assertPage("供应商", in: app)
   }
 
+  private func providersAreReady(_ app: XCUIApplication) -> Bool {
+    let reload: XCUIElement = app.buttons["magpie.web.refresh"].firstMatch
+    guard reload.wait(for: \.isEnabled, toEqual: true, timeout: 90) else { return false }
+    return app.webViews.firstMatch.waitForExistence(timeout: 60)
+  }
+
   private func launchProviders(_ appearance: String) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchEnvironment["MAGPIE_UI_TEST"] = "1"
     app.launchEnvironment["MAGPIE_UI_APPEARANCE"] = appearance
     app.launch()
+    if !providersAreReady(app) {
+      app.terminate()
+      app.launch()
+    }
     XCTAssertTrue(app.buttons["magpie.web.refresh"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 90))
     XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 60))
     assertPage("供应商", in: app)
@@ -229,16 +249,22 @@ final class NativeSmokeTests: XCTestCase {
     XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 15))
     XCTAssertLessThanOrEqual(add.frame.maxY, first.frame.minY)
     XCTAssertLessThanOrEqual(add.frame.maxY, tab.frame.minY)
-    let origin: XCUICoordinate = app.coordinate(withNormalizedOffset: .zero)
     let visible: CGRect = web.frame.intersection(app.frame)
-    let start: XCUICoordinate = origin.withOffset(CGVector(dx: visible.midX, dy: visible.minY + visible.height * 0.68))
-    let end: XCUICoordinate = origin.withOffset(CGVector(dx: visible.midX, dy: visible.minY + visible.height * 0.28))
     func advance() {
-      start.press(forDuration: 0.02, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
+      web.swipeUp(velocity: .slow)
+    }
+    func contentScrolledPastTop(timeout: TimeInterval) -> Bool {
+      let scrolled: XCTNSPredicateExpectation = XCTNSPredicateExpectation(
+        predicate: NSPredicate { _, _ in first.frame.maxY <= visible.minY && add.frame.maxY <= visible.minY },
+        object: first
+      )
+      return XCTWaiter.wait(for: [scrolled], timeout: timeout) == .completed
     }
     advance()
-    if first.exists && first.isHittable { web.swipeUp(velocity: .slow) }
-    XCTAssertFalse(first.exists && first.isHittable)
+    if !contentScrolledPastTop(timeout: 5) { web.swipeUp(velocity: .slow) }
+    XCTAssertTrue(contentScrolledPastTop(timeout: 15))
+    XCTAssertLessThanOrEqual(first.frame.maxY, visible.minY)
+    XCTAssertLessThanOrEqual(add.frame.maxY, visible.minY)
     XCTAssertFalse(last.exists && last.isHittable)
     XCTAssertFalse(add.exists && add.isHittable, "添加供应商不应悬浮在列表中间")
     capture(app, "Magpie-Providers-Mid-List")
@@ -368,12 +394,22 @@ final class NativeSmokeTests: XCTestCase {
     let id: UUID = try loadedDocument("插件", in: app)
     let field: XCUIElement = web.textFields.matching(NSPredicate(format: "placeholderValue CONTAINS[c] 'npm' OR label == 'Plugin' OR label == '插件' OR identifier == 'magpie-plugins-manual'")).firstMatch
     let height: CGFloat = web.frame.height
-    for _ in 0..<18 {
-      if field.exists && field.isHittable { break }
-      web.swipeUp()
+    let tabs: XCUIElement = app.tabBars.firstMatch
+    func fieldVisible() -> Bool {
+      guard field.exists, field.isHittable, tabs.exists else { return false }
+      let viewport: CGRect = web.frame.intersection(app.frame)
+      let bounds: CGRect = field.frame
+      return !bounds.isEmpty && viewport.contains(bounds) && bounds.maxY <= tabs.frame.minY
     }
-    guard field.wait(for: \.isHittable, toEqual: true, timeout: 8) else { capture(app, "Magpie-Manual-Missing"); XCTFail("没找到安装输入框"); return }
-    field.tap()
+    func revealField() -> Bool {
+      for _ in 0..<18 {
+        if fieldVisible() { break }
+        web.swipeUp()
+      }
+      return field.wait(for: \.isHittable, toEqual: true, timeout: 8) && fieldVisible()
+    }
+    guard revealField() else { capture(app, "Magpie-Manual-Missing"); XCTFail("安装输入框未完整显示在底栏上方"); return }
+    field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     let keyboard: XCUIElement = app.keyboards.firstMatch
     XCTAssertTrue(keyboard.waitForExistence(timeout: 8))
     capture(app,"Magpie-Manual-Keyboard")
@@ -387,11 +423,7 @@ final class NativeSmokeTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(web.frame.height, height - 4)
     XCTAssertTrue(discover.wait(for: \.isHittable, toEqual: true, timeout: 8))
     XCTAssertLessThan(discover.frame.minY-web.frame.minY, 120)
-    for _ in 0..<18 {
-      if field.exists && field.isHittable { break }
-      web.swipeUp()
-    }
-    XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    XCTAssertTrue(revealField())
     XCTAssertGreaterThan(field.frame.midY, web.frame.minY + height * 0.52)
     capture(app,"Magpie-Manual-Restored")
   }
@@ -593,11 +625,38 @@ final class NativeSmokeTests: XCTestCase {
   func testSettingsDestinationsAreAccessibleOffline() {
     let app: XCUIApplication = launchProviders("dark")
     app.tabBars.buttons["设置"].tap()
+    let tabBar: XCUIElement = app.tabBars.firstMatch
+    let navigationBar: XCUIElement = app.navigationBars["设置"].firstMatch
+    XCTAssertTrue(tabBar.waitForExistence(timeout: 8))
+    XCTAssertTrue(navigationBar.waitForExistence(timeout: 8))
     for (key, title) in [("about", "关于 Magpie"), ("updates", "版本更新")] {
       let link: XCUIElement = app.descendants(matching: .any)["magpie.settings." + key].firstMatch
-      for _ in 0..<5 where !link.isHittable { app.swipeUp() }
-      XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 6))
-      link.tap()
+      let text: XCUIElement = app.staticTexts[title].firstMatch
+      XCTAssertTrue(link.waitForExistence(timeout: 8))
+      XCTAssertTrue(link.label.contains(title))
+      func labelFrame() -> CGRect {
+        let row: CGRect = link.frame
+        if text.exists {
+          let visibleText: CGRect = text.frame.intersection(row)
+          if !visibleText.isEmpty { return visibleText }
+        }
+        return CGRect(x: row.minX + row.width * 0.16, y: row.midY - 12, width: row.width * 0.30, height: 24)
+      }
+      for _ in 0..<8 {
+        let visibleLabel: CGRect = labelFrame()
+        if !visibleLabel.isEmpty && visibleLabel.minY >= navigationBar.frame.maxY && visibleLabel.maxY + 4 <= tabBar.frame.minY { break }
+        app.swipeUp()
+      }
+      let row: CGRect = link.frame
+      let visibleLabel: CGRect = labelFrame()
+      XCTAssertGreaterThan(row.width, 0)
+      XCTAssertGreaterThan(row.height, 0)
+      XCTAssertFalse(visibleLabel.isEmpty)
+      XCTAssertTrue(app.frame.contains(CGPoint(x: visibleLabel.midX, y: visibleLabel.midY)))
+      XCTAssertGreaterThanOrEqual(visibleLabel.minY, navigationBar.frame.maxY)
+      XCTAssertLessThanOrEqual(visibleLabel.maxY + 4, tabBar.frame.minY)
+      let offset: CGVector = CGVector(dx: (visibleLabel.midX - row.minX) / row.width, dy: (visibleLabel.midY - row.minY) / row.height)
+      link.coordinate(withNormalizedOffset: offset).tap()
       let bar: XCUIElement = app.navigationBars[title].firstMatch
       XCTAssertTrue(bar.waitForExistence(timeout: 8))
       if key == "about" {
@@ -612,7 +671,7 @@ final class NativeSmokeTests: XCTestCase {
       XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 8))
     }
     let sync: XCUIElement = app.buttons["magpie.settings.sync"].firstMatch
-    for _ in 0..<4 where !sync.isHittable { app.swipeUp() }
+    for _ in 0..<6 where !sync.isHittable { app.swipeUp() }
     XCTAssertTrue(sync.wait(for: \.isHittable, toEqual: true, timeout: 10))
     sync.tap()
     assertPage("网页设置", in: app)

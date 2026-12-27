@@ -7,6 +7,10 @@ extern "C" {
 
 char *MagpieStart(char *rootPath);
 void MagpieStop(void);
+char *MagpieTailCommand(const char *root, const char *request);
+void MagpieSetDiagnosticsEnabled(int enabled);
+char *MagpieDrainDiagnostics(void);
+void MagpieClearDiagnostics(void);
 char *MagpieLastError(void);
 char *MagpieImportURL(char *link);
 char *MagpieSetLocalGateway(char *host, char *port, int enabled, int rotate);
@@ -23,6 +27,8 @@ int MagpieSystemLogin(char *address, int enabled);
 char *MagpieImportPlugin(char *name, char *source);
 char *MagpieImportPluginBundle(const void *archiveBytes, int archiveLength, int isSource);
 char *MagpieWebsiteAccounts(const char *frame, int list);
+char *MagpieStorageUsage(void);
+char *MagpieClearStorage(const char *kind, const char *id);
 void MagpieFree(char *value);
 
 #ifdef __cplusplus

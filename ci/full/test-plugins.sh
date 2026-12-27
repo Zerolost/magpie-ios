@@ -2,9 +2,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 mkdir -p build/full/tests
-for script in plugins/library/client.js plugins.js pluginpages.js app.js start.js; do
+python3 ci/full/python-assets.py
+for script in plugins/library/client.js plugins/gateway/client.js plugins/gateway/keys.js plugins.js pluginpages.js app.js start.js; do
   node --check --input-type=module < "build/core/source/internal/gui/assets/$script"
 done
+node ci/full/page-files.mjs
 node ci/full/catalog.mjs
 node ci/full/installed.mjs
 bun_version=1.4.2
@@ -29,6 +31,22 @@ export MAGPIE_TEST_FINGERPRINT_TGZ="$RUNNER_TEMP/magpie-community-page-fingerpri
 export MAGPIE_TEST_FINGERPRINT_ORIGINAL_TGZ="$RUNNER_TEMP/magpie-fingerprint-0.2.0.tgz"
 curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_FINGERPRINT_TGZ" https://raw.githubusercontent.com/magpie-community/plugins/dist/tgz/magpie-community-page-fingerprint-0.2.7.tgz
 curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_FINGERPRINT_ORIGINAL_TGZ" https://github.com/KaranocaVe/magpie-fingerprint/releases/download/v0.2.0/magpie-fingerprint-0.2.0.tgz
+export MAGPIE_TEST_FINGERPRINT_08_TGZ="$RUNNER_TEMP/magpie-community-page-fingerprint-0.2.8.tgz"
+curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_FINGERPRINT_08_TGZ" https://raw.githubusercontent.com/magpie-community/plugins/dist/tgz/magpie-community-page-fingerprint-0.2.8.tgz
+export MAGPIE_TEST_RACCOON_TGZ="$RUNNER_TEMP/magpie-community-opencode-raccoon-auth-0.1.46.tgz"
+curl -fsSL --retry 3 --max-time 90 -o "$MAGPIE_TEST_RACCOON_TGZ" "https://raw.githubusercontent.com/magpie-community/plugins/dist/tgz/${MAGPIE_TEST_RACCOON_TGZ##*/}"
+export MAGPIE_TEST_FINGERPRINT_09_TGZ="$RUNNER_TEMP/magpie-community-page-fingerprint-0.2.9.tgz"
+export MAGPIE_TEST_FINGERPRINT_10_TGZ="$RUNNER_TEMP/magpie-community-page-fingerprint-0.2.10.tgz"
+export MAGPIE_TEST_MODEL_QUOTA_TGZ="$RUNNER_TEMP/magpie-community-page-model-quota-0.1.2.tgz"
+for fixture in "$MAGPIE_TEST_FINGERPRINT_09_TGZ" "$MAGPIE_TEST_FINGERPRINT_10_TGZ" "$MAGPIE_TEST_MODEL_QUOTA_TGZ"; do
+  curl -fsSL --retry 3 --max-time 90 -o "$fixture" "https://raw.githubusercontent.com/magpie-community/plugins/dist/tgz/${fixture##*/}"
+done
+for fixture in "$MAGPIE_TEST_FINGERPRINT_ORIGINAL_TGZ" "$MAGPIE_TEST_FINGERPRINT_TGZ" "$MAGPIE_TEST_FINGERPRINT_08_TGZ" "$MAGPIE_TEST_FINGERPRINT_09_TGZ" "$MAGPIE_TEST_FINGERPRINT_10_TGZ" "$MAGPIE_TEST_MODEL_QUOTA_TGZ"; do
+  if [[ ! -f "$fixture" || ! -s "$fixture" ]]; then
+    echo "Missing or empty Fingerprint fixture: $fixture" >&2
+    exit 1
+  fi
+done
 test_failure=0
 (
   cd build/core/source
@@ -36,7 +54,7 @@ test_failure=0
 ) | tee build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
-  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestMobileZlib|TestMobileHook|TestMobileProvider|TestIOSNPM|TestIOSGitHub)' ./internal/plugin
+  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSCatalogProduction|TestIOSNode22|TestMobileZlib|TestMobileHook|TestMobileProvider|TestIOSNPM|TestIOSGitHub|TestIOSPageDataReferenceAndHistoryQuotas$)' ./internal/plugin
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
@@ -44,11 +62,11 @@ test_failure=0
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
-  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSWebShareHandler|TestIOSLibrary|TestMobileMarket)' ./internal/gui ./internal/library
+  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSFriendKeys|TestIOSWebShareHandler|TestIOSLibrary|TestMobileMarket|TestIOSRuntimeDiagnostics|TestIOSMobileEditorRows)' ./internal/gui ./internal/library
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
-  go test -json -count=1 -timeout 3m -tags nogui -run '^TestIOSWebsiteUsageRoster$' ./internal/provider
+  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSWebsiteUsageRoster|TestIOSNotAPIReplyDiagnosticsClassifyResponseBoundaries)$' ./internal/provider
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
@@ -66,18 +84,29 @@ passed: list[str] = sorted(name for name, action in results.items() if action ==
 failed: list[str] = sorted(name for name, action in results.items() if action == 'fail')
 skipped: list[str] = sorted(name for name, action in results.items() if action == 'skip')
 required: set[str] = {
+  'TestIOSPrivateNodeSettings','TestIOSPrivateRouting','TestIOSPrivateNodePair','TestTailProxySession','TestTailProxyDestinations',
+  'TestIOSWebShareHandlerPackedAssets','TestIOSMobileEditorRows',
+  'TestMobileProviderCheckinDispatch','TestMobileProviderAccountMethods','TestMobileProviderCheckRejectsUnreachableFallback',
+  'TestIOSNPMRaccoonChatTransport/Checkin','TestIOSNPMNode22ChildProcessDifferential','TestIOSNPMNode22ChildProcessInstalled',
+  'TestIOSNPMNode22ChildProcessBoundaries','TestIOSNPMNode22ChildProcessServiceLifecycle','TestIOSNPMNode22ChildProcessExit',
   'TestIOSProxyNoDiscovery','TestIOSProxyExplicit','TestIOSProxyDispatchFailure','TestIOSProxySocketIsolation',
   'TestIOSProxyAccountReuse','TestIOSProxyHandshakeChange','TestIOSProxyHealthRevision','TestIOSProxyProbeLimit','TestIOSProxyLatencyExpiry',
   'TestIOSNPMNodeDataProtocol','TestIOSNPMNodeDataBounds','TestIOSNPMNodeDataIsolation',
   'TestIOSNPMNodeDataPackage','TestIOSNPMNodeDataUnsafeEntries','TestIOSNPMNodeDataConcurrentAppend',
   'TestIOSNPMNodeCryptoVectors','TestIOSNPMNodeCryptoLimits','TestIOSNPMNodeTimerLifetime',
   'TestIOSNPMNodeBuiltins',
+  'TestIOSNode22ExportsDifferential','TestIOSNode22CoreModuleDifferential',
+  'TestIOSNode22PackageImportsDifferential','TestIOSNode22PackageTargetArrayDifferential',
+  'TestIOSNode22PackageSelfReferenceDifferential',
   'TestIOSNPMNodeRuntime',
   'TestIOSNPMNodeWorker',
   'TestIOSPluginBundleNodeBuiltins',
   'TestMobileProviderAuthFailureAndScope',
   'TestIOSWebsiteUsageRoster',
+  'TestIOSNotAPIReplyDiagnosticsClassifyResponseBoundaries',
   'TestIOSNPMCatalogFailureIsolation','TestIOSNPMCatalogInvalidActivation',
+  'TestIOSCatalogProductionContextCancelsDuringResolution','TestIOSCatalogProductionResolverMatchesLegacyOutput',
+  'TestIOSCatalogProductionResolverKeepsFailureIsolation','TestIOSCatalogProductionHostToolFailureIsolation',
   'TestIOSNPMNodeSocket','TestIOSNPMNodeSocketBoundaries','TestIOSNPMNodeSocketIsolation',
   'TestIOSNPMMovedLocalEntries','TestIOSNPMMovedPathBoundaries','TestIOSNPMMovedSharedPackage',
   'TestIOSNPMMovedRemove','TestIOSNPMMovedFingerprint',
@@ -113,6 +142,7 @@ required: set[str] = {
   'TestIOSPluginBundleProviderRoundTrip',
   'TestIOSPluginBundleStandaloneAndWrapped',
   'TestMobileMarketAddInvokeRemove',
+  'TestIOSRuntimeDiagnosticsGenerationAndCapacity',
   'TestMobileMarketNPMMiddlewareTransformsRequestAndRemoves',
   'TestMobileProviderEntryUsesGeneratedServerExport',
   'TestMobileProviderEntryPrefersExportsRootToLegacyMain',
@@ -133,11 +163,33 @@ required: set[str] = {
   'TestIOSGitHubRealArchive',
   'TestIOSNPMNodeFSBundle',
   'TestIOSNPMZenFreeDiscovery',
+  'TestIOSNPMRaccoonChatTransport',
+  'TestMobileProviderHTTPModules',
+  'TestMobileProviderHTTP2AndDNS',
+  'TestIOSNPMFSMetadataAndTemporaryDirectories',
+  'TestIOSNPMFSCallbackMethods',
+  'TestIOSNPMFSFileHandleAndStreamsDifferential',
+  'TestIOSNPMFSFileHandleBoundaries',
+  'TestIOSNode22ReadlineDifferential',
+  'TestIOSNode22ExtraBuiltinsDifferential',
+  'TestMobileProviderTracePairsRetryAndChildRequests',
+  'TestMobileProviderTraceLoaderFailuresBeforeTransport',
+  'TestMobileProviderTraceBuildAndCancellation',
+  'TestMobileProviderTracePartialWritesAndReadErrors',
   'TestMobileZlibFormats',
   'TestMobileZlibLimits',
   'TestMobileZlibRuntime',
-  'TestIOSNPMWorkBuddyDiscovery',
+  'TestMobileZlibWebStreamsRuntime',
+  'TestIOSNPMPageDataPersistenceAndIsolation',
+  'TestIOSPageDataReferenceAndHistoryQuotas',
+  'TestMobileMarketPageFingerprintGatewayHTTP',
+  'TestMobileMarketPageFingerprintProxy',
+  'TestMobileMarketPageNodeService',
+  'TestMobileMarketPageFingerprintReferenceIntegrity',
+  'TestMobileMarketPageFingerprintReferenceSourceBounds',
+  'TestMobileMarketPageFingerprintReferenceAtomicConcurrent',
   'TestIOSNPMPageFingerprintDist',
+  'TestIOSNPMPageFingerprintCommunity08',
   'TestIOSNPMPageFingerprintOriginal',
   'TestMobileMarketPageLifecycle',
   'TestMobileMarketPageServiceUI',
@@ -165,9 +217,16 @@ required: set[str] = {
   'TestIOSBunResponseHookTimeoutIsRecorded',
   'TestQuotasOverLAN'
 }
-assert required.issubset(passed), sorted(required.difference(passed))
-assert passed and not failed and not skipped, (passed, failed, skipped)
-assert any(event.get('Action') == 'pass' and not event.get('Test') for event in events), 'Go package did not pass'
+import os
+required.update({'TestIOSFriendKeys', 'TestIOSNPMHostedModule', 'TestIOSNPMNodeTLSClient', 'TestIOSNPMNodeTLSPolicy', 'TestIOSNPMNodeTLSHandshake', 'TestIOSNPMNodeTLSCancel'})
+if os.environ.get('MAGPIE_IOS_PYTHON') == '1':
+  required.update({'TestIOSNPMPythonValidation', 'TestIOSNPMPythonOffline'})
+missing = sorted(required.difference(passed))
+rejected = [(event['Test'], event['Action']) for event in events if event.get('Test') and event.get('Action') in {'skip', 'fail'}]
+if missing or rejected or not passed:
+  raise SystemExit(f'Go tests missing a pass: {missing}; skipped or failed: {rejected}')
+if not any(event.get('Action') == 'pass' and not event.get('Test') for event in events):
+  raise SystemExit('Go package did not pass')
 summary: dict[str, Any] = {'runtime': 'pinned Bun 1.4.2 reference and iPhone-compatible moejs host', 'bun_version': '1.4.2', 'reference_scope': 'TypeScript module loading and simple output only', 'passed': len(passed), 'failed': len(failed), 'skipped': len(skipped), 'required': sorted(required), 'tests': passed}
 Path('build/full/tests/plugin-summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2) + '\n')
 print(summary)

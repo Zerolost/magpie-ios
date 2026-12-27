@@ -35,6 +35,7 @@ final class NativeUpdateCenter: ObservableObject {
   private(set) var checkTask: Task<Void, Never>?
   private let client: NativeUpdateClient
   private let defaults: UserDefaults
+  private let now: @MainActor () -> Date
   private var automaticRequest: Bool = false
   private var requestID: UUID?
 
@@ -42,13 +43,15 @@ final class NativeUpdateCenter: ObservableObject {
     currentVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
     isUITest: Bool = ProcessInfo.processInfo.environment["MAGPIE_UI_TEST"] != nil,
     defaults: UserDefaults = .standard,
-    client: NativeUpdateClient = NativeUpdateClient()
+    client: NativeUpdateClient = NativeUpdateClient(),
+    now: @escaping @MainActor () -> Date = { Date() }
   ) {
     self.currentVersion = currentVersion
     self.isUITest = isUITest
     self.defaults = defaults
     self.client = client
-    automatic = !isUITest && defaults.bool(forKey: Self.preference)
+    self.now = now
+    automatic = !isUITest && (defaults.object(forKey: Self.preference) == nil || defaults.bool(forKey: Self.preference))
   }
 
   deinit {
@@ -76,7 +79,7 @@ final class NativeUpdateCenter: ObservableObject {
 
   private func recent(_ key: String, interval: TimeInterval) -> Bool {
     guard let date: Date = defaults.object(forKey: key) as? Date else { return false }
-    let elapsed: TimeInterval = Date().timeIntervalSince(date)
+    let elapsed: TimeInterval = now().timeIntervalSince(date)
     return elapsed >= 0 && elapsed < interval
   }
 
@@ -123,7 +126,7 @@ final class NativeUpdateCenter: ObservableObject {
     requestID = id
     automaticRequest = automatic
     status = .checking
-    defaults.set(Date(), forKey: Self.lastAttempt)
+    defaults.set(now(), forKey: Self.lastAttempt)
     checkTask = Task { [weak self, client] in
       do {
         let result: [NativeUpdateRelease] = try await client.releases(after: current)
@@ -131,7 +134,7 @@ final class NativeUpdateCenter: ObservableObject {
         guard let self, self.requestID == id else { return }
         self.checkTask = nil
         self.requestID = nil
-        self.defaults.set(Date(), forKey: Self.lastSuccess)
+        self.defaults.set(self.now(), forKey: Self.lastSuccess)
         self.releases = result
         self.status = .checked
         if let release: NativeUpdateRelease = result.first(where: { !automatic || !$0.isPrerelease }),
