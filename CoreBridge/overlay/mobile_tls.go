@@ -22,7 +22,9 @@ type mobileTLSOptions struct {
 	Max        string   `json:"maxVersion"`
 }
 
-var mobileTLSLabel = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+var mobileTLSLabel = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+})
 
 func mobileTLSConfig(raw string) (*tls.Config, error) {
 	var opt mobileTLSOptions
@@ -32,7 +34,7 @@ func mobileTLSConfig(raw string) (*tls.Config, error) {
 		return nil, errors.New("EINVAL")
 	}
 	for _, label := range strings.Split(opt.ServerName, ".") {
-		if !mobileTLSLabel.MatchString(label) {
+		if !mobileTLSLabel().MatchString(label) {
 			return nil, errors.New("EINVAL")
 		}
 	}

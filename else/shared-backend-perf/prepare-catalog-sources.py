@@ -119,6 +119,8 @@ def run_prepare(stage: Path, upstream: Path, log_path: Path, side: str) -> None:
     if filename == "mobile_provider.go":
       marker: bytes = b'if _, only := Middleware(spec); only {'
       guard: bytes = b'if w, only := Window(spec); w != nil && (only || w.Page != nil && w.Page.Service != nil) { return "", false }\n\t'
+      if side == "candidate":
+        guard = b'if w, only := Window(spec); w != nil && (only || w.Page != nil && w.Page.Service != nil && !IOSHostedModule(spec)) { return "", false }\n\t'
       if original_bytes.count(marker) != 1:
         raise ValueError(f"unexpected {side} provider guard")
       expected = original_bytes.replace(marker, guard + marker)
