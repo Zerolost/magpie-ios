@@ -5313,6 +5313,12 @@ const providerFactories = () => {
   return out
 }
 let providerScope = null
+let providerController = null
+function providerSignal() {
+  signal.throwIfAborted()
+  if (!providerController) providerController = new AbortController()
+  return providerController.signal
+}
 let providerChoices = {}
 const providerAccount = id => providerScope?.provider === id ? providerScope.authAccount || id : id
 const providerCurrentAuth = id => providerScope && providerScope.provider === id && providerScope.auth?.type ? structuredClone(providerScope.auth) : undefined
@@ -5499,7 +5505,7 @@ async function providerFetch(payload = {}) {
   const requestHeaders = new MobileHeaders(result.headers)
   for (const [key, value] of Object.entries(input.headers || {})) requestHeaders.set(key, value)
   const method = String(input.method || 'POST')
-  const init = {method, headers:requestHeaders, signal:new MobileAbortSignal(Infinity,[signal])}
+  const init = {method, headers:requestHeaders, signal:providerSignal()}
   if (method !== 'GET' && method !== 'HEAD') {
     if (input.bodyBase64) init.body = Buffer.from(mobileIO('base64Decode', input.bodyBase64, 'base64'), 'hex')
     else if (input.body) init.body = String(input.body)
@@ -5581,7 +5587,7 @@ async function providerDetails(provider, strict = false, hints = {}) {
   let refused = '', fellBack = false
   if (typeof provider.hook.models === 'function') {
     try {
-      const models = await provider.hook.models(structuredClone(info), {auth:providerCurrentAuth(provider.id), signal, ...hints})
+      const models = await provider.hook.models(structuredClone(info), {auth:providerCurrentAuth(provider.id), signal:providerSignal(), ...hints})
       if (models && typeof models === 'object') info.models = models
       fellBack = models?.[Symbol.for('magpie.fellBack')] === true || hints.local && !Object.keys(models || {}).length || false
     } catch (error) {
@@ -5625,7 +5631,7 @@ function providerActions(provider, items) {
   return actions
 }
 async function providerUsage(provider,getAuth,info,payload) {
-  const opts = {signal}
+  const opts = {signal:providerSignal()}
   for (const key of ['asked','timed','usageCmdOnly','printOnly']) if (payload[key] === true) opts[key] = true
   const u = await provider.auth.usage(getAuth,info,opts) ?? {}
   const when = value => providerDate(value,true)
@@ -5668,7 +5674,7 @@ async function providerAccountMethod(op,payload) {
     return {models:Object.keys(info.models),usage,refused}
   }
   if (op === 'providerCalls') {
-    const result = await auth.calls(getAuth,info,{since:Number(payload.since)||0,own:true,signal})
+    const result = await auth.calls(getAuth,info,{since:Number(payload.since)||0,own:true,signal:providerSignal()})
     const n = providerInteger
     return {calls:(Array.isArray(result?.calls) ? result.calls : []).filter(c => providerText(c?.rid) && providerNumber(c?.t)>0).map(c => ({
       rid:c.rid,t:n(c.t),model:providerText(c.model),in:n(c.in),out:n(c.out),cache_read:n(c.cache_read),cache_write:n(c.cache_write),
@@ -5679,7 +5685,7 @@ async function providerAccountMethod(op,payload) {
     const id = payload.id
     if (providerCards.get(key)?.identity !== providerIdentity(providerScope.auth)) await providerUsage(provider,getAuth,structuredClone(info),{})
     if (!providerCards.get(key)?.ids.includes(id)) throw new Error('unknown card action')
-    const result = await auth.action(getAuth,info,{id,signal})
+    const result = await auth.action(getAuth,info,{id,signal:providerSignal()})
     return {message:providerText(result?.message).slice(0,300),messages:providerWords(result?.messages,300),url:providerWebURL(result?.url)}
   }
   throw new Error('unsupported provider operation')
@@ -5899,8 +5905,11 @@ async function mobileInvoke(op, payload) {
     try { mobileIO('failure',String(error?.name || '') + ' ' + String(error?.message || error || '').slice(0,2048)) } catch {}
     throw new Error('Provider operation failed')
   } finally {
+    const controller = providerController
+    providerController = null
     providerScope = null
     mobileFetchProxy = ''
+    if (controller && signal.aborted) controller.abort()
   }
 }
 

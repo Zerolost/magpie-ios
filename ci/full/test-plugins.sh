@@ -105,6 +105,7 @@ required: set[str] = {
   'TestMobileProviderAuthFailureAndScope',
   'TestMobileProviderCallbackAbortSignal',
   'TestMobileProviderCallbackLoopbackSignal',
+  'TestMobileProviderAfterLoginSignal',
   'TestMobileMarketPageFingerprintDetection',
   'TestIOSWebsiteUsageRoster',
   'TestIOSNotAPIReplyDiagnosticsClassifyResponseBoundaries',

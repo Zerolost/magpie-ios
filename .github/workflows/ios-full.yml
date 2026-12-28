@@ -8,6 +8,7 @@ on:
       - 'Native/**'
       - 'Tests/**'
       - 'MagpieApp/Assets.xcassets/**'
+      - 'MagpieWidgets/**'
       - 'UPSTREAM_SHA'
       - 'project-full.yml'
       - 'ci/full/**'
@@ -97,6 +98,16 @@ jobs:
         id: size
         if: ${{ !cancelled() && steps.core.outcome == 'success' }}
         run: python3 ci/full/code-size.py
+      - name: Record plugin and performance results before simulation
+        if: ${{ !cancelled() && steps.plugins.outcome == 'success' && steps.performance.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: magpie-checks-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.edition }}
+          path: |
+            build/full/tests/plugin-summary.json
+            build/acceptance/performance/summary.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Simulator unit and UI test gate
         id: simulator
         if: ${{ !cancelled() && steps.core.outcome == 'success' }}

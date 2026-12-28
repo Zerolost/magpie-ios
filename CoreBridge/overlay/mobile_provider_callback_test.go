@@ -143,3 +143,80 @@ export default function Plugin() {
 		t.Fatalf("callback type=%s status=%v err=%v", result.Type, status, err)
 	}
 }
+
+func TestMobileProviderAfterLoginSignal(t *testing.T) {
+	source := `export default function Plugin(){
+  const validate = s=>{
+    if(!s || s.aborted || typeof s.addEventListener !== 'function') throw Error('Missing event API')
+    const ctl = new AbortController()
+    const joined = AbortSignal.any([s,ctl.signal])
+    const request = new Request('https://example.invalid/', {signal:s})
+    ctl.abort()
+    if(!joined.aborted || s.aborted || request.signal.aborted) throw Error('Invalid signal scope')
+  }
+  return {provider:{id:'fixture',name:'Fixture',async models(_,o){validate(o.signal);return {test:{id:'test',name:'Test'}}}},auth:{provider:'fixture',methods:[{type:'oauth',label:'Fixture',async authorize(){return {method:'code',url:'https://example.invalid/',async callback(){return {type:'success',key:'fixture',metadata:{label:'demo'}}}}}}],
+    async usage(a,b,o){validate(o.signal);return {plan:'plan',actions:[{id:'ok',label:'OK'}]}},
+    async calls(a,b,o){validate(o.signal);return {calls:[{rid:'test',t:123}]}},
+    async action(a,b,o){validate(o.signal);return {message:'OK'}},
+    async loader(getAuth){
+      const auth=await getAuth()
+      if(auth?.type!=='api'||auth?.metadata?.label!=='demo')throw Error('auth storage')
+      return {fetch:async (url,o)=>{validate(o.signal);return new Response('data: hello\n\ndata: [DONE]\n\n',{status:200,headers:{'Content-Type':'text/event-stream'}})}}
+    }
+  }}
+}`
+	root := mobileProviderFixture(t, source)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	entry, err := AddExact(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = Remove(context.Background(), entry.Spec) }()
+	var authorization Authorization
+	if err := Call(ctx, "authorize", map[string]any{"provider": "fixture", "method": 0, "account": "new"}, &authorization); err != nil {
+		t.Fatal(err)
+	}
+	var saved map[string]any
+	if err := Call(ctx, "callback", map[string]any{"session": authorization.Session, "code": "ok"}, &saved); err != nil || saved["ok"] != true {
+		t.Fatal("fixture login failed")
+	}
+	account, auth := mobileProviderAuth("fixture", "")
+	if account == "" || auth == nil {
+		t.Fatal("missing stored account")
+	}
+	vm, err := mobileOpen(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	if err := vm.call(ctx, "providerInit", map[string]any{"spec": root}, &ids); err != nil {
+		t.Fatal(err)
+	}
+	var providers []Provider
+	if err := vm.call(ctx, "providerList", map[string]any{"providerAuths": map[string]any{"fixture": auth}, "providerAccounts": map[string]any{"fixture": account}}, &providers); err != nil || len(providers) != 1 || len(providers[0].Models) != 1 || providers[0].Models[0].ID != "test" {
+		t.Fatal("missing dynamic model", err)
+	}
+	input := map[string]any{"provider": "fixture", "auth": auth, "authAccount": account, "account": account, "id": "ok", "fetchRequest": map[string]any{"url": "https://example.invalid/"}}
+	var usage struct{ Plan string }
+	if err := vm.call(ctx, "providerUsage", input, &usage); err != nil || usage.Plan != "plan" {
+		t.Fatal("usage", err)
+	}
+	var calls struct{ Calls []struct{ RID string } }
+	if err := vm.call(ctx, "providerCalls", input, &calls); err != nil || len(calls.Calls) != 1 || calls.Calls[0].RID != "test" {
+		t.Fatal("calls", err)
+	}
+	var action struct{ Message string }
+	if err := vm.call(ctx, "providerAction", input, &action); err != nil || action.Message != "OK" {
+		t.Fatal("action", err)
+	}
+	var fetch struct {
+		Response struct {
+			Status     int
+			BodyBase64 []byte
+		}
+	}
+	if err := vm.call(ctx, "providerFetch", input, &fetch); err != nil || fetch.Response.Status != 200 || string(fetch.Response.BodyBase64) != "data: hello\n\ndata: [DONE]\n\n" {
+		t.Fatal("fetch", err)
+	}
+}

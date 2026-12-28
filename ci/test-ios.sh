@@ -41,6 +41,7 @@ xcodebuild test \
   -scheme MagpieFull \
   -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
   -configuration Debug \
+  -jobs 2 \
   -derivedDataPath build/full/DerivedData-tests \
   -resultBundlePath build/full/tests/Magpie.xcresult \
   -parallel-testing-enabled NO \
