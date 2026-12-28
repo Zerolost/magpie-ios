@@ -8,6 +8,7 @@ on:
       - 'Native/**'
       - 'MagpieApp/**'
       - 'MagpieShare/**'
+      - 'MagpieWidgets/**'
       - 'Tests/**'
       - 'UPSTREAM_SHA'
       - 'project.yml'
@@ -26,6 +27,7 @@ on:
       - 'Native/**'
       - 'MagpieApp/**'
       - 'MagpieShare/**'
+      - 'MagpieWidgets/**'
       - 'Tests/**'
       - 'UPSTREAM_SHA'
       - 'project.yml'
@@ -203,7 +205,7 @@ jobs:
   native-static:
     name: Swift parse and Xcode project static checks
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'full' || inputs.native_simulator }}
-    runs-on: macos-15
+    runs-on: ${{ github.run_attempt != 2 && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 20
     steps:
       - name: Check out source without a token
