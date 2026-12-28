@@ -660,6 +660,10 @@ final class NativeSmokeTests: XCTestCase {
       let bar: XCUIElement = app.navigationBars[title].firstMatch
       XCTAssertTrue(bar.waitForExistence(timeout: 8))
       if key == "about" {
+        let community: XCUIElement = app.descendants(matching: .any)["magpie.about.telegram"].firstMatch
+        XCTAssertTrue(community.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(community.label.contains("Telegram"))
+        XCTAssertGreaterThanOrEqual(community.frame.height, 44)
         XCTAssertTrue(app.descendants(matching: .any)["magpie.about.project"].firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any)["magpie.about.upstream"].firstMatch.exists)
       }

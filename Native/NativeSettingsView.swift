@@ -197,15 +197,22 @@ private struct NativeAboutScreen: View {
       Group {
         Section {
           VStack(spacing: 8) {
-            Image(systemName: "bird.fill")
-              .font(.system(size: 42, weight: .medium))
-              .foregroundStyle(.indigo)
+            Image(NativeAppIconModel.shared.current == .classic ? "MagpieClassicPreview" : "MagpieIconPreview")
+              .renderingMode(.original)
+              .resizable()
+              .scaledToFit()
+              .frame(width: 68, height: 68)
+              .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+              .shadow(color: .black.opacity(0.10), radius: 5, y: 3)
               .accessibilityHidden(true)
             Text("Magpie iOS").font(.title2.bold())
             Text(verbatim: "\(version) (\(build))").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
           }
           .padding(.vertical, 12)
           .frame(maxWidth: .infinity)
+        }
+        Section {
+          NativeCommunityLink()
         }
         Section("项目") {
           Link(destination: URL(string: "https://github.com/Zerolost/magpie-ios")!) {

@@ -62,7 +62,7 @@ actor NativeRequestHistory {
           throw CocoaError(.fileReadCorruptFile)
         }
         archive = try PropertyListDecoder().decode(Archive.self, from: data)
-      } catch CocoaError.fileReadNoSuchFile {
+      } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
         archive = Archive()
       }
     }
