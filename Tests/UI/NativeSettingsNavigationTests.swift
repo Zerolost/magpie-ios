@@ -62,8 +62,15 @@ final class NativeSettingsNavigationTests: XCTestCase {
   func testFilePickerRemainsIsolatedAndMissingQueryShowsEmptyState() {
     let app: XCUIApplication = openSettings()
     let files: XCUIElement = app.descendants(matching: .any)["magpie.settings.files"].firstMatch
+    let tabs: XCUIElement = app.tabBars.firstMatch
+    XCTAssertTrue(files.waitForExistence(timeout: 10))
+    if files.frame.maxY >= tabs.frame.minY {
+      let start: XCUICoordinate = app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.72))
+      start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -190)), withVelocity: .slow, thenHoldForDuration: 0.35)
+    }
     XCTAssertTrue(files.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    files.tap()
+    XCTAssertLessThan(files.frame.maxY, tabs.frame.minY)
+    files.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     let bar: XCUIElement = app.navigationBars["文件分享"].firstMatch
     XCTAssertTrue(bar.waitForExistence(timeout: 8))
     let title: XCUIElement = bar.staticTexts["文件分享"].firstMatch

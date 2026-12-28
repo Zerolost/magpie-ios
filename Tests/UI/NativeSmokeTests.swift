@@ -390,8 +390,15 @@ final class NativeSmokeTests: XCTestCase {
     XCTAssertNotEqual(try loadedDocument("插件", in: app), homeID)
     let discover: XCUIElement = web.switches["发现"].firstMatch
     XCTAssertTrue(discover.wait(for: \.isHittable, toEqual: true, timeout: 90))
-    discover.tap()
     let id: UUID = try loadedDocument("插件", in: app)
+    let installed: XCUIElement = web.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "已安装")).firstMatch
+    XCTAssertTrue(installed.wait(for: \.isHittable, toEqual: true, timeout: 12))
+    XCTAssertTrue(isPressed(installed))
+    discover.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let selected: NSPredicate = NSPredicate { _, _ in self.isPressed(discover) && !self.isPressed(installed) }
+    let ready: XCTNSPredicateExpectation = XCTNSPredicateExpectation(predicate: selected, object: discover)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
+    XCTAssertEqual(try loadedDocument("插件", in: app), id)
     let field: XCUIElement = web.textFields.matching(NSPredicate(format: "placeholderValue CONTAINS[c] 'npm' OR label == 'Plugin' OR label == '插件' OR identifier == 'magpie-plugins-manual'")).firstMatch
     let height: CGFloat = web.frame.height
     let tabs: XCUIElement = app.tabBars.firstMatch

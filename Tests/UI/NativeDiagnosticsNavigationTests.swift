@@ -37,7 +37,9 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
       let initial: String? = control.value as? String
       XCTAssertTrue(initial == "0" || initial == "1", name)
       let expected: String = initial == "1" ? "0" : "1"
-      control.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.25)).tap()
+      let inset: CGFloat = min(42, control.frame.width / 2)
+      control.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+        .withOffset(CGVector(dx: -inset, dy: 0)).tap()
       let updated: XCUIElement = app.switches.matching(NSPredicate(format: "identifier == %@ AND value == %@", "magpie.diagnostics." + name, expected)).firstMatch
       XCTAssertTrue(updated.waitForExistence(timeout: 15), name)
       XCTAssertEqual(app.switches["magpie.diagnostics." + name].firstMatch.value as? String, expected, name)
