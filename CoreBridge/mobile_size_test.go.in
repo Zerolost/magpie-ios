@@ -8,6 +8,7 @@ import (
   "os"
   "strings"
   "testing"
+  "github.com/yetone/magpie/internal/jsascii"
 )
 
 func TestIOSWebShareHandlerPackedAssets(t *testing.T) {
@@ -41,7 +42,7 @@ func TestIOSWebShareHandlerPackedAssets(t *testing.T) {
       t.Fatal(err)
     }
     for _, lang := range append([]string{"en"}, wordLangs...) {
-      var sum string = wordsHash(inOneLang(raw, lang))
+      var sum string = wordsHash(jsascii.Escape(inOneLang(raw, lang)))
       var link string = `src="` + name + `?v=` + sum + `&l=` + lang + `"`
       var page []byte = spokenPage([]byte(`src="` + name + `"`), lang)
       if iosSizeWords[name+":"+lang] != sum || !strings.Contains(string(page), link) {

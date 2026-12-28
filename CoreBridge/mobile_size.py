@@ -25,6 +25,11 @@ def patch(path: Path, old: str, new: str) -> None:
 def language_hashes(gui: Path) -> None:
   assets: Path = gui / 'assets'
   rows: list[str] = ['package gui', '', 'var iosSizeWords = map[string]string{']
+  root: Path = gui.parent.parent
+  tool: Path = root / 'build/iosassetverify/main.go'
+  tool.parent.mkdir(parents=True, exist_ok=True)
+  tool.write_bytes(Path(__file__).with_name('tools').joinpath('assetverify/main.go').read_bytes())
+  hashes: dict[str, str] = json.loads(subprocess.check_output([os.environ.get('GO_BINARY', 'go'), 'run', '-mod=readonly', '-buildvcs=false', './build/iosassetverify'], cwd=root))
   path: Path
   for path in sorted(assets.rglob('i18n.js')):
     src: bytes = path.read_bytes()
@@ -33,16 +38,10 @@ def language_hashes(gui: Path) -> None:
       raise ValueError(f'Unexpected language blocks in {path}')
     lang: str
     for lang in ('en', *LANGUAGES):
-      parts: list[memoryview] = []
-      start: int = 0
-      block: re.Match[bytes]
-      for block in blocks:
-        if block[1].decode() != lang:
-          parts.append(memoryview(src)[start:block.start()])
-          start = block.end()
-      parts.append(memoryview(src)[start:])
-      digest: str = hashlib.sha256(b''.join(parts)).hexdigest()[:12]
       key: str = path.relative_to(assets).as_posix() + ':' + lang
+      digest: str = hashes[key]
+      if not re.fullmatch('[a-f0-9]{12}', digest):
+        raise ValueError(f'Invalid language digest for {key}')
       rows.append(f'  {json.dumps(key)}: "{digest}",')
   (gui / 'ios_size_words.go').write_text('\n'.join([*rows, '}', '']))
   anchor: str = 'b, ok := wordsOf(name, lang)\n\t\tif !ok {'
@@ -92,7 +91,7 @@ def verify(gui: Path) -> None:
         raise ValueError(f'Unexpected packed metadata for {path}')
       if path.suffix in ('.js', '.css', '.svg', '.html', '.json') and entry.compress_type != 93:
         raise ValueError(f'Expected Zstandard for {path}')
-      if path.suffix != '.js' or path.name == 'i18n.js' or entry.filename.startswith('assets/vendor/'):
+      if path.suffix not in ('.js', '.css') or path.name == 'i18n.js' or entry.filename.startswith('assets/vendor/'):
         if entry.comment != hashlib.sha256(path.read_bytes()).digest():
           raise ValueError(f'Packed content changed for {path}')
   original: int = sum(p.stat().st_size for p in files.values())
