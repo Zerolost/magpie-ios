@@ -65,6 +65,58 @@ func (r *iosRegistryReader) read(path string) (iosNPMRegistryMap, error) {
 	if err != nil {
 		return mapping, err
 	}
+	return r.decode(path, raw)
+}
+
+func (r *iosRegistryReader) readAt(ctx context.Context, base string, dir int) (iosNPMRegistryMap, error) {
+	var empty iosNPMRegistryMap
+	const name = "npm-packages.json"
+	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+	if err == unix.ENOENT {
+		return empty, nil
+	}
+	if err != nil {
+		return empty, err
+	}
+	defer unix.Close(fd)
+	var stat unix.Stat_t
+	if err = unix.Fstat(fd, &stat); err != nil {
+		return empty, err
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Size <= 0 {
+		return empty, errors.New("invalid registry file")
+	}
+	buffer := iosTakeCatalogBuffer()
+	defer buffer.release()
+	raw := buffer[:0]
+	for {
+		if err = ctx.Err(); err != nil {
+			return empty, err
+		}
+		if len(raw) == cap(raw) {
+			raw = append(raw, 0)
+			raw = raw[:len(raw)-1]
+		}
+		n, readErr := unix.Read(fd, raw[len(raw):cap(raw)])
+		if readErr == unix.EINTR {
+			continue
+		}
+		if readErr != nil {
+			return empty, readErr
+		}
+		if n == 0 {
+			break
+		}
+		raw = raw[:len(raw)+n]
+	}
+	if int64(len(raw)) != stat.Size {
+		return empty, io.ErrUnexpectedEOF
+	}
+	return r.decode(base+"/"+name, raw)
+}
+
+func (r *iosRegistryReader) decode(path string, raw []byte) (iosNPMRegistryMap, error) {
+	var mapping iosNPMRegistryMap
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.path == path && r.raw != nil && bytes.Equal(raw, r.raw) {
@@ -502,17 +554,6 @@ func (r *iosCatalogResolver) resolve(entry Entry) (string, error) {
 		}
 		return root, nil
 	}
-	if !r.catalog.loaded {
-		if err := r.ctx.Err(); err != nil {
-			return "", err
-		}
-		r.base = iosPackageBase()
-		r.catalog.mapping, r.catalog.failure = iosRegistry.read(filepath.Join(r.base, "npm-packages.json"))
-		r.catalog.loaded = true
-		if err := r.ctx.Err(); err != nil {
-			return "", err
-		}
-	}
 	if r.catalog.failure != nil {
 		r.catalog.Incomplete = true
 		return "", nil
@@ -537,6 +578,18 @@ func (r *iosCatalogResolver) resolve(entry Entry) (string, error) {
 	if r.directory < 0 {
 		r.catalog.Incomplete = true
 		return "", nil
+	}
+	if !r.catalog.loaded {
+		mapping, readErr := iosRegistry.readAt(r.ctx, r.base, r.directory)
+		if err := r.ctx.Err(); err != nil {
+			return "", err
+		}
+		r.catalog.mapping, r.catalog.failure = mapping, readErr
+		r.catalog.loaded = true
+		if readErr != nil {
+			r.catalog.Incomplete = true
+			return "", nil
+		}
 	}
 	root, _, err := r.catalog.mapping.resolveInRootContext(r.ctx, entry.Spec, r.base, r.directory)
 	if err != nil {

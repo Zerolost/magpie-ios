@@ -27,7 +27,10 @@ def sample(rev: str, independent: bool) -> dict[str, Any]:
   with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
     work: Path = Path(tmp)
     archive: Path = work / 'source.tar'
-    subprocess.run(['git', 'archive', '--output', str(archive), rev, 'Native', 'MagpieApp', 'MagpieShare', 'Tests', 'project-full.yml', 'CoreBridge', 'UPSTREAM_SHA'], check=True)
+    sources: list[str] = ['Native', 'MagpieApp', 'MagpieShare', 'Tests', 'project-full.yml', 'CoreBridge', 'UPSTREAM_SHA']
+    if 'MagpieWidgets' in subprocess.check_output(['git', 'show', rev + ':project-full.yml'], text=True):
+      sources.append('MagpieWidgets')
+    subprocess.run(['git', 'archive', '--output', str(archive), rev, *sources], check=True)
     subprocess.run(['tar', '-xf', str(archive)], cwd=work, check=True)
     (work / 'build/core').mkdir(parents=True)
     if rev == 'HEAD':
