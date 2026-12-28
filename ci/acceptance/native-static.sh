@@ -64,6 +64,10 @@ if "magpie" not in schemes:
     raise SystemExit("Magpie URL scheme is missing")
 PY
 
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+fi
+xcodebuild -version
 simulator_sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 compiler=(-typecheck -parse-as-library -swift-version 5 -sdk "$simulator_sdk" -target "$(uname -m)-apple-ios16.0-simulator")
 xcrun swiftc "${compiler[@]}" -module-name MagpieWidgets -application-extension MagpieWidgets/Widgets.swift Native/NativeRequestStatistics.swift Native/NativeWidgetSnapshot.swift
