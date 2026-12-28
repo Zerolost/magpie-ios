@@ -46,6 +46,7 @@ func system() (Proxy, bool) { return Proxy{}, false }
   edit(gateway / "artifacts_desktop_pty_other.go", "//go:build !darwin && !linux && !windows\n",
        "//go:build ios || (!darwin && !linux && !windows)\n")
   proc: Path = gateway / "artifacts_desktop_proc.go"
+  edit(proc, '\t"os/exec"\n', '\t"os/exec"\n\t"runtime"\n')
   for signature in (
     "func (st *desktopState) spawn(args []any, pty bool) map[string]any {",
     "func (st *desktopState) exec(ctx context.Context, args []any) map[string]any {",
