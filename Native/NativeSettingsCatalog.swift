@@ -135,9 +135,12 @@ struct NativeSettingsGroup: Identifiable {
         controls: ["项目", "上游致谢", "插件运行", "隐私与兼容性"],
         keywords: "版本号 构建号 开源 GitHub Zerolost yetone npm Bun Node 远程实例 Cookie 钥匙串 iOS"),
       NativeSettingsEntry("magpie.settings.appearance", .push(.appearance), "paintpalette",
-        detail: "界面外观、强调色与动画风格",
-        controls: ["界面外观", "浅色", "深色", "跟随系统", "强调色", "蓝色", "靛蓝", "青绿", "绿色", "橙色", "粉色", "动画风格", "自然", "轻柔", "灵动", "关闭动画"],
-        keywords: "显示 外观 主题 颜色 配色 自定义 动态效果 减少动态效果 过渡 转场" )
+        detail: "界面外观、强调色、动画风格与应用图标",
+        controls: [
+          "界面外观", "浅色", "深色", "跟随系统", "强调色", "蓝色", "靛蓝", "青绿", "绿色", "橙色", "粉色",
+          "动画风格", "自然", "轻柔", "灵动", "关闭动画", "应用图标", "应用图标 › 衔果", "应用图标 › 经典"
+        ],
+        keywords: "显示 外观 主题 颜色 配色 自定义 动态效果 减少动态效果 过渡 转场 图标切换 切换图标 更换图标 更换应用图标 主屏幕图标 桌面图标 默认图标 原版图标 经典图标 深色图标 喜鹊衔苹果 App图标 AppIcon")
     ])
   ]
 

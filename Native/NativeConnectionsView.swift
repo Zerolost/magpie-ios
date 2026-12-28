@@ -35,7 +35,23 @@ struct NativeConnectionsScreen: View {
         } header: {
           Text("远程 Magpie")
         } footer: {
-          Text("Web 管理密钥只会以 ?k= 方式发送到已保存的来源。网关 API 密钥单独保存，仅在你主动检查 /v1/models 时使用。远程页面不会获得原生 JavaScript 权限桥接。")
+          Text("Web 管理密钥用于打开已保存的实例、读取请求记录和执行已授权操作。网关 API 密钥单独保存，仅在你主动检查模型时使用。远程页面无法调用原生 JavaScript 桥。")
+        }
+        .listRowBackground(NativePalette.card)
+        NativeRequestTimelineSection(model: model)
+        Section {
+          NavigationLink {
+            NativeWidgetSettings(model: model)
+          } label: {
+            Label("桌面小组件", systemImage: "rectangle.grid.2x2")
+          }
+          .accessibilityIdentifier("magpie.widgets")
+          NavigationLink {
+            NativeShortcutSettings(model: model)
+          } label: {
+            Label("快捷指令", systemImage: "square.stack.3d.up")
+          }
+          .accessibilityIdentifier("magpie.shortcuts")
         }
         .listRowBackground(NativePalette.card)
         Section("本地实例") {

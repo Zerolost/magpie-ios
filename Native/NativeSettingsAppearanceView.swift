@@ -95,6 +95,8 @@ struct NativeSettingsAppearanceView: View {
           .disabled(previewDisabled)
           .accessibilityIdentifier("magpie.appearance.preview")
         }
+
+        NativeAppIconSection(accent: accent.color)
       }
       .listRowBackground(NativePalette.card)
     }

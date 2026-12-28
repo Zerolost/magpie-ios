@@ -406,7 +406,16 @@ const load=id=>{
 }
 class PageCryptoHasher {constructor(algorithm){this.hash=serviceHash(algorithm)}update(value){this.hash.update(value);return this}digest(encoding){return this.hash.digest(encoding)}}
 const pageBunFile=p=>{const value=String(p instanceof URL?p.pathname:p),data=packageRead(value),file=new Blob([data],{type:({'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'}[path.extname(value)]||'application/octet-stream')});file.exists=async()=>true;file.bytes=async()=>new Uint8Array(data);file.text=async()=>dec.decode(data);file.json=async()=>JSON.parse(await file.text());return file}
-const Bun={sleep:n=>new Promise(r=>setTimeout(r,n)),file:pageBunFile,CryptoHasher:PageCryptoHasher,env:process.env,serve:cfg=>{const port=cfg.port===0?servicePort:(cfg.port||servicePort||48000+servers.size);servers.set(port,cfg.fetch);return {port,url:new URL('http://127.0.0.1:'+port),stop:()=>servers.delete(port)}}}
+const Bun={sleep:n=>new Promise(r=>setTimeout(r,n)),file:pageBunFile,CryptoHasher:PageCryptoHasher,env:process.env,serve:cfg=>{
+ let port=Number(cfg.port??servicePort)
+ if(port===0){
+  port=48000
+  while(port<=65535&&(port===servicePort||servers.has(port)))port++
+ }
+ if(port>65535||servers.has(port))throw Object.assign(Error('address in use'),{code:'EADDRINUSE'})
+ servers.set(port,cfg.fetch)
+ return {port,url:new URL('http://127.0.0.1:'+port),stop:()=>{if(servers.get(port)===cfg.fetch)servers.delete(port)}}
+}}
 const setInterval=(fn,n)=>{const id=window.setInterval(fn,n);return {unref(){},valueOf:()=>id}}
 const servicePort=Number(options.port)
 async function requestInit(input,init){

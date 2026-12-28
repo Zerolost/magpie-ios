@@ -557,6 +557,16 @@ class MobileBuffer extends Uint8Array {
     if (needle.length === 0) return Math.min(byteOffset, this.length)
     if (needle.length > this.length - byteOffset) return -1
     const last = needle.length - 1
+    if (!last) return super.indexOf(needle[0], byteOffset)
+    if (last >= 8 && this[byteOffset] === needle[0] && this[byteOffset + 1] === needle[0] && this[byteOffset + 2] === needle[0]) {
+      let pivot = last
+      while (pivot > 0 && pivot > last - 8 && needle[pivot] === needle[0]) pivot--
+      if (needle[pivot] !== needle[0]) {
+        const hit = super.indexOf(needle[pivot], byteOffset + pivot)
+        if (hit < 0 || hit - pivot + last >= this.length) return -1
+        byteOffset = hit - pivot
+      }
+    }
     let budget = Math.max(128, needle.length)
     for (let i = super.indexOf(needle[0], byteOffset); i >= 0 && i + last < this.length; i = super.indexOf(needle[0], i + 1)) {
       if (this[i + last] !== needle[last]) continue
@@ -5735,7 +5745,7 @@ function providerPruneSessions() {
   }
   if (providerSessions.size >= 16) throw new Error('too many pending sign-ins')
 }
-const providerAuthContext = payload => ({signal:new MobileAbortSignal(Infinity,[signal]),...(payload.againAuth?.type ? {account:structuredClone(payload.againAuth)} : {})})
+const providerAuthContext = payload => ({signal:new AbortController().signal,...(payload.againAuth?.type ? {account:structuredClone(payload.againAuth)} : {})})
 async function providerAuthorize(payload = {}) {
   providerPruneSessions()
   mobileFetchProxy = String(payload.proxy || '')
@@ -5817,11 +5827,17 @@ async function providerCallback(payload = {}) {
   if (!session) throw new Error('no such sign-in')
   providerSessions.delete(id)
   const code = session.authorization.method === 'code' ? String(payload.code || '') : undefined
-  const callback = Promise.resolve().then(() => session.authorization.callback(code,{signal}))
-  let settled = false
-  callback.then(() => { settled = true }, () => { settled = true })
   try {
+    signal.throwIfAborted()
+    const controller = new AbortController()
+    const callback = Promise.resolve().then(() => session.authorization.callback(code,{signal:controller.signal}))
+    let settled = false
+    callback.then(() => { settled = true }, () => { settled = true })
     while (!settled) {
+      if (signal.aborted) {
+        controller.abort()
+        throw mobileAbortError()
+      }
       for (const serverID of session.servers) {
         const raw = mobileIO('httpPoll',serverID)
         if (raw) await providerDispatchHTTP(serverID,raw)

@@ -31,7 +31,7 @@ def apply(root: Path) -> None:
 \t\t}
 \t\tkeys = append(keys, k)
 \t\tif from := groupSource''')
-  edit(access, '\t\tdefaultKey := keys[i].LAN || keys[i].ID == settings.Shared().LANKeyID', '''\t\tdefaultKey := keys[i].LAN || keys[i].ID == settings.Shared().LANKeyID
+  edit(access, '\t\tdefaultKey := keys[i].LAN || keys[i].ID == settings.Ref().LANKeyID', '''\t\tdefaultKey := keys[i].LAN || keys[i].ID == settings.Ref().LANKeyID
 \t\tif in.IOSFriend {
 \t\t\tk := keys[i]
 \t\t\tif !k.IOSFriend || defaultKey {

@@ -311,6 +311,7 @@ final class NativeHostModel: ObservableObject {
     webShare.onConfigurationFinished = { [weak self] in
       self?.endBackgroundGraceIfLocalWorkIsComplete()
     }
+    if !testing { NativeShortcutRuntime.attach(self) }
   }
 
   var foregroundNotice: String? {
@@ -614,6 +615,9 @@ final class NativeHostModel: ObservableObject {
       } else {
         resetTemporarySession = false
       }
+      if existing != nil, credentialVault.read(for: record.id, kind: .webUI) != cleanWebKey {
+        try NativeShortcutRuntime.revoke(record.id)
+      }
       try credentialVault.write(cleanWebKey, for: record.id, kind: .webUI)
       if resetTemporarySession {
         closeRemotePages(for: record.id, message: "Web 管理密钥已更新，请重新打开远程实例。")
@@ -641,6 +645,7 @@ final class NativeHostModel: ObservableObject {
     guard !isUITest else { return }
     let updated = remoteConnections.filter { $0.id != connection.id }
     do {
+      try NativeShortcutRuntime.revoke(connection.id)
       try repository.save(updated)
       credentialVault.delete(for: connection.id, kind: .webUI)
       credentialVault.delete(for: connection.id, kind: .gatewayAPI)

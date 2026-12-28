@@ -100,6 +100,12 @@ final class NativeSettingsNavigationTests: XCTestCase {
     for _ in 0..<5 where !preview.isHittable { app.swipeUp() }
     XCTAssertTrue(preview.wait(for: \.isHittable, toEqual: true, timeout: 5))
     if preview.isEnabled { preview.tap() }
+    for icon: String in ["primary", "classic"] {
+      let option: XCUIElement = app.buttons["magpie.appearance.icon." + icon].firstMatch
+      for _ in 0..<3 where !option.exists { app.swipeUp() }
+      XCTAssertTrue(option.waitForExistence(timeout: 5))
+      XCTAssertFalse(option.isEnabled)
+    }
     let connections: XCUIElement = app.tabBars.buttons["连接"].firstMatch
     for _ in 0..<3 where !connections.isHittable { app.swipeDown() }
     XCTAssertTrue(connections.wait(for: \.isHittable, toEqual: true, timeout: 8))

@@ -152,10 +152,10 @@ def prepare(source: Path | None) -> None:
 \t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserStreamOutcome)
 \t\treturn res // compressed: its first bytes say nothing of what it is
 \t}""")
-  replace(notapi, """\tcase HTMLStart.Match(head) && !strings.Contains(ct, \"xml\"):
+  replace(notapi, """\tcase len(head) > 0 && head[0] == '<' && HTMLStart.Match(head) && !strings.Contains(ct, \"xml\"):
 \t\treturn asBadGateway(res, name, servedPage(res, ct))
 \tcase strings.Contains(ct, \"json\") && len(head) > 0 && head[0] != '{' && head[0] != '[' && !EventsStart(head):
-\t\tb, _ := io.ReadAll(io.LimitReader(res.Body, 1<<10))""", """\tcase HTMLStart.Match(head) && !strings.Contains(ct, \"xml\"):
+\t\tb, _ := io.ReadAll(io.LimitReader(res.Body, 1<<10))""", """\tcase len(head) > 0 && head[0] == '<' && HTMLStart.Match(head) && !strings.Contains(ct, \"xml\"):
 \t\tiosRecordNotAPIReplyDiagnostic(res, iOSParserHTMLOutcome)
 \t\treturn asBadGateway(res, name, servedPage(res, ct))
 \tcase strings.Contains(ct, \"json\") && len(head) > 0 && head[0] != '{' && head[0] != '[' && !EventsStart(head):

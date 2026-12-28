@@ -85,6 +85,16 @@ def main() -> None:
       raise SystemExit('Missing embedded Magpie Share extension')
     check_deployment(archive, executable, app)
     check_deployment(archive, extension_executable, extension)
+    widget_root: str = app_root + 'PlugIns/MagpieWidgets.appex/'
+    widget: dict[str, Any] = plistlib.loads(archive.read(widget_root + 'Info.plist'))
+    widget_binary: str = widget_root + 'MagpieWidgets'
+    if widget.get('CFBundleIdentifier') != requested_bundle + '.widgets' or widget.get('CFBundleExecutable') != 'MagpieWidgets' or widget.get('NSExtension', {}).get('NSExtensionPointIdentifier') != 'com.apple.widgetkit-extension':
+      raise SystemExit('Unexpected widget configuration')
+    if any(widget.get(field) != app.get(field) for field in ('CFBundleVersion','CFBundleShortVersionString')) or not (archive.getinfo(widget_binary).external_attr >> 16) & 0o100:
+      raise SystemExit('Invalid widget version or executable')
+    check_deployment(archive, widget_binary, widget)
+    if 'AppIconClassic' not in app.get('CFBundleIcons', {}).get('CFBundleAlternateIcons', {}):
+      raise SystemExit('Missing classic alternate icon')
     revision: str = Path('UPSTREAM_SHA').read_text().strip()
     version: str = command('ruby', '-ryaml', '-e', 'puts YAML.load_file("project-full.yml").fetch("settings").fetch("base").fetch("MARKETING_VERSION")')
     if not version or app.get('CFBundleShortVersionString') != version:

@@ -25,7 +25,7 @@ def apply(root: Path) -> None:
     replace(marker, marker + addition, count)
 
   after('      page = main;', '\n      if (phone.active()) page.classList.add("ios-library");')
-  after('  function allTabs(n = () => "") {', '\n    if (phone.active()) return phone.tabs(n);')
+  after('  function allTabs(n) {', '\n    if (phone.active()) return phone.tabs(n ?? (() => ""));')
   replace('let on = tabsAgentless() &&', 'let on = !phone.active() && tabsAgentless() &&')
   replace('if (agentless() && (!tabPicked', 'if (!phone.active() && agentless() && (!tabPicked')
   replace('else if (tab === "pi" && !hasPi())', 'else if (!phone.active() && tab === "pi" && !hasPi())')

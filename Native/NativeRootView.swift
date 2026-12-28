@@ -36,6 +36,8 @@ private struct NativeRootContent: View {
       .magpieMotion(value: accentRawValue)
       .background(NativePalette.background.ignoresSafeArea())
       .magpieTabBehavior()
+      .modifier(NativeRequestCollectionModifier(model: model))
+      .modifier(NativeWidgetPublisher(model: model))
       .overlay { NativeDiagnosticsOverlay() }
       .magpieOnChange(of: selectedTab, initial: true) { _, tab in
         let pluginsVisible: Bool = tab == 3

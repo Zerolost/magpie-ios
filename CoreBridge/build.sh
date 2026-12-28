@@ -46,7 +46,7 @@ build_target() {
     export CGO_CXXFLAGS="$CGO_CFLAGS"
     export CGO_LDFLAGS="-target $triple -isysroot $sdk_path -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework Vision -framework CoreML -framework Security -lresolv"
     "$GO" version
-    "$GO" build -tags nogui,grpcnotrace,ts_omit_aws,ts_omit_kube,ts_omit_tpm,ts_omit_desktop_sessions,ts_omit_clientupdate,ts_omit_ssh,ts_omit_drive,ts_omit_taildrop,ts_omit_webclient,ts_omit_wakeonlan,ts_omit_appconnectors,ts_omit_relayserver -trimpath -buildvcs=false -buildmode=c-archive -ldflags='-s -w' -o "$output/libMagpieCore.a" ./cmd/magpieios
+    "$GO" build -tags nogui,grpcnotrace,ts_omit_aws,ts_omit_kube,ts_omit_tpm,ts_omit_desktop_sessions,ts_omit_clientupdate,ts_omit_ssh,ts_omit_drive,ts_omit_taildrop,ts_omit_webclient,ts_omit_wakeonlan,ts_omit_appconnectors,ts_omit_relayserver,ts_omit_acme,ts_omit_advertiseexitnode,ts_omit_advertiseroutes,ts_omit_bird,ts_omit_capture,ts_omit_cliconndiag,ts_omit_completion,ts_omit_debug,ts_omit_doctor,ts_omit_portlist,ts_omit_systray,ts_omit_qrcodes,ts_omit_webbrowser -trimpath -buildvcs=false -buildmode=c-archive -ldflags='-s -w' -o "$output/libMagpieCore.a" ./cmd/magpieios
   )
   test -s "$output/libMagpieCore.a"
   test -s "$output/libMagpieCore.h"

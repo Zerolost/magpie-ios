@@ -7,6 +7,7 @@ for script in plugins/library/client.js plugins/gateway/client.js plugins/gatewa
   node --check --input-type=module < "build/core/source/internal/gui/assets/$script"
 done
 node ci/full/page-files.mjs
+node ci/full/search-parity.mjs
 node ci/full/catalog.mjs
 node ci/full/installed.mjs
 bun_version=1.4.2
@@ -102,6 +103,9 @@ required: set[str] = {
   'TestIOSNPMNodeWorker',
   'TestIOSPluginBundleNodeBuiltins',
   'TestMobileProviderAuthFailureAndScope',
+  'TestMobileProviderCallbackAbortSignal',
+  'TestMobileProviderCallbackLoopbackSignal',
+  'TestMobileMarketPageFingerprintDetection',
   'TestIOSWebsiteUsageRoster',
   'TestIOSNotAPIReplyDiagnosticsClassifyResponseBoundaries',
   'TestIOSNPMCatalogFailureIsolation','TestIOSNPMCatalogInvalidActivation',
