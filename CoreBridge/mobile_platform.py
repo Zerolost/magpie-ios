@@ -10,6 +10,16 @@ def apply(root: Path) -> None:
       raise RuntimeError(f"Expected one platform patch anchor in {path}: {old[:80]!r}")
     changes[path] = text.replace(old, new)
 
+  procdir: Path = root / 'internal/proc'
+  edit(procdir / 'exec_darwin.go', '//go:build darwin && cgo\n', '//go:build darwin && cgo && !ios\n')
+  changes[procdir / 'exec_ios.go'] = '''package proc
+
+import "errors"
+
+func Exec(path string, argv, env []string) error { return errors.ErrUnsupported }
+'''
+  edit(procdir / 'exec_unix.go', '//go:build !windows && !(darwin && cgo)\n', '//go:build !windows && !ios && !(darwin && cgo)\n')
+
   agent: Path = root / "internal/agent"
   edit(agent / "launchenv_darwin.go", "//go:build darwin && cgo\n", "//go:build darwin && cgo && !ios\n")
   edit(agent / "launchenv_nocgo.go", "//go:build darwin && !cgo\n", "//go:build darwin && (!cgo || ios)\n")
