@@ -68,7 +68,7 @@ type choiceKey struct{}''')
 		}
 	}
 	return u, err''')
-  edit(proxy, 's = strings.TrimSpace(settings.Shared().Proxy)\n\t}', '''s = strings.TrimSpace(settings.Shared().Proxy)
+  edit(proxy, 's = strings.TrimSpace(settings.Ref().Proxy)\n\t}', '''s = strings.TrimSpace(settings.Ref().Proxy)
 	}
 	if iosProxyPolicy() {
 		if s == "" || strings.EqualFold(s, "direct") {
@@ -82,7 +82,7 @@ type choiceKey struct{}''')
 	}''')
   edit(proxy, '\tdefer func() { proxy = Redact(proxy) }()', '''	defer func() { proxy = Redact(proxy) }()
 	if iosProxyPolicy() {
-		s := strings.TrimSpace(settings.Shared().Proxy)
+		s := strings.TrimSpace(settings.Ref().Proxy)
 		if s == "" || strings.EqualFold(s, "direct") {
 			return "", "off"
 		}
