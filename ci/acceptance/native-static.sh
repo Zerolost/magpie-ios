@@ -8,7 +8,7 @@ swift_list="$(mktemp)"
 trap 'rm -f "$swift_list"' EXIT
 python3 > "$swift_list" <<'PY'
 from pathlib import Path
-for root in ("Native", "MagpieApp", "MagpieShare", "Tests"):
+for root in ("Native", "MagpieApp", "MagpieShare", "MagpieWidgets", "Tests"):
   for path in sorted(Path(root).rglob("*.swift")):
     if any(part in {".git", "build"} for part in path.parts):
       continue
@@ -63,3 +63,8 @@ schemes = [scheme for item in app.get("CFBundleURLTypes", []) for scheme in item
 if "magpie" not in schemes:
     raise SystemExit("Magpie URL scheme is missing")
 PY
+
+simulator_sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+compiler=(-typecheck -parse-as-library -swift-version 5 -sdk "$simulator_sdk" -target "$(uname -m)-apple-ios16.0-simulator")
+xcrun swiftc "${compiler[@]}" -module-name MagpieWidgets -application-extension MagpieWidgets/Widgets.swift Native/NativeRequestStatistics.swift Native/NativeWidgetSnapshot.swift
+xcrun swiftc "${compiler[@]}" -module-name Magpie -D DEBUG -import-objc-header Native/Magpie-Bridging-Header.h Native/*.swift

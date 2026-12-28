@@ -171,8 +171,18 @@ private struct SnapshotView: View {
   }
 }
 
-private struct DashboardWidget: Widget {
-  let panel: Panel
+private protocol PanelDefinition {
+  static var panel: Panel { get }
+}
+
+private enum StatusPanel: PanelDefinition { static let panel = Panel.status }
+private enum UsagePanel: PanelDefinition { static let panel = Panel.usage }
+private enum ErrorsPanel: PanelDefinition { static let panel = Panel.errors }
+private enum OverviewPanel: PanelDefinition { static let panel = Panel.overview }
+private enum FleetPanel: PanelDefinition { static let panel = Panel.fleet }
+
+private struct DashboardWidget<Definition: PanelDefinition>: Widget {
+  private var panel: Panel { Definition.panel }
   private var families: [WidgetFamily] {
     switch panel {
     case .fleet: return [.systemMedium, .systemLarge]
@@ -194,10 +204,10 @@ private struct DashboardWidget: Widget {
 @main
 struct MagpieWidgets: WidgetBundle {
   var body: some Widget {
-    DashboardWidget(panel: .status)
-    DashboardWidget(panel: .usage)
-    DashboardWidget(panel: .errors)
-    DashboardWidget(panel: .overview)
-    DashboardWidget(panel: .fleet)
+    DashboardWidget<StatusPanel>()
+    DashboardWidget<UsagePanel>()
+    DashboardWidget<ErrorsPanel>()
+    DashboardWidget<OverviewPanel>()
+    DashboardWidget<FleetPanel>()
   }
 }

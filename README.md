@@ -88,11 +88,12 @@ open MagpieFull.xcodeproj
 <details>
 <summary><strong>真机签名与安装</strong></summary>
 
-1. 在 [project-full.yml](project-full.yml) 中将 `MAGPIE_BUNDLE_ID` 改为自己的应用标识符。分享扩展会自动追加 `.share`。
-2. 将以下四个文件中的 `group.com.magpie.client` 替换为你注册的 App Group，确保主应用和分享扩展可以互传文件。
+1. 在 [project-full.yml](project-full.yml) 中将 `MAGPIE_BUNDLE_ID` 改为自己的应用标识符。分享扩展会追加 `.share`，小组件会追加 `.widgets`。
+2. 将以下文件中的 `group.com.magpie.client` 替换为你注册的 App Group。
    - 主应用的 [授权文件](MagpieApp/MagpieApp.entitlements) 和 [NativeIncomingFile.swift](Native/NativeIncomingFile.swift)
    - 分享扩展的 [授权文件](MagpieShare/MagpieShare.entitlements) 和 [ShareViewController.swift](MagpieShare/ShareViewController.swift)
-3. 重新执行 `xcodegen generate --spec project-full.yml`。在 Xcode 的 **Signing & Capabilities** 中，为 `Magpie` 和 `MagpieShare` 选择同一开发团队和 App Group。
+   - 小组件与应用共享的 [实例快照](Native/NativeWidgetSnapshot.swift) 和 [请求统计](Native/NativeRequestStatistics.swift)
+3. 重新执行 `xcodegen generate --spec project-full.yml`。在 Xcode 的 **Signing & Capabilities** 中，为 `Magpie`、`MagpieShare` 和 `MagpieWidgets` 选择同一开发团队和 App Group。每个目标都需要对应的描述文件。
 4. 选中已连接的 iPhone 或 iPad，按 **⌘R** 安装并运行。
 
 </details>
