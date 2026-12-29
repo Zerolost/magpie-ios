@@ -31,9 +31,8 @@ or replace the existing workflows, `project.yml`, or repository README.
 - `xcodegen generate --spec project-full.yml` generates `MagpieFull.xcodeproj`.
   Scheme: `MagpieFull`; app target: `Magpie`; product: `Magpie.app`;
   unit test target: `MagpieTests`; UI test target: `MagpieUITests`.
-- Xcode is fixed to `/Applications/Xcode_26.3.app/Contents/Developer` on `macos-15`,
-  providing iOS 26 SDK support while the project still deploys to iOS 16.
-  Missing Xcode fails instead of silently falling back to an older SDK.
+- All runners use `/Applications/Xcode_26.3.app/Contents/Developer` and the iOS 26 SDK with an iOS 16 deployment target. The standard and extended jobs use `macos-26` and `macos-15` respectively, swapping pools on the first retry. The third attempt uses `macos-15-intel`. Later attempts use `macos-15`.
+- The runner must provide Xcode 26.3. The preflight installs the iOS 18.5 runtime from Apple when missing and verifies that an iPhone simulator is available before compiling.
 - The exact Go version comes from the pinned upstream `go.mod`.
   `GOTOOLCHAIN=local` prevents automatic toolchain substitution.
 - Actions are pinned to full commit SHAs; no checkout credential is persisted.
