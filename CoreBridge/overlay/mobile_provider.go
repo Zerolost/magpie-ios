@@ -579,6 +579,21 @@ func mobileCall(ctx context.Context, method string, params, out any) error {
 	}
 }
 
+func mobileAuthorizationFailure(text string) string {
+	if len(text) > 2048 {
+		text = text[:2048]
+	}
+	lower := strings.ToLower(text)
+	switch {
+	case strings.Contains(lower, "文件选择器"), strings.Contains(lower, "file picker"), strings.Contains(lower, "file dialog"):
+		return "此登录方式需要系统文件选择器，请改用其他登录方式或从插件页面导入文件"
+	case strings.Contains(lower, "eaddrinuse"), strings.Contains(lower, "address already in use"):
+		return "浏览器授权启动失败：本地回调端口已被占用，请结束其他登录后重试"
+	default:
+		return mobileFailure("providerAuthorize", text).Error()
+	}
+}
+
 func mobileProviderAuthorize(ctx context.Context, input map[string]any, out any) error {
 	provider, _ := input["provider"].(string)
 	if provider == "" {
@@ -624,7 +639,7 @@ func mobileProviderAuthorize(ctx context.Context, input map[string]any, out any)
 		return err
 	}
 	if !authorization.OK {
-		return mobileDecodeOutput(map[string]any{"ok": false, "error": mobileFailure("providerAuthorize", authorization.Error).Error()}, out)
+		return mobileDecodeOutput(map[string]any{"ok": false, "error": mobileAuthorizationFailure(authorization.Error)}, out)
 	}
 	if authorization.Session == "" || len(authorization.Session) > 128 {
 		return errors.New("iOS bundled provider returned an invalid OAuth session")

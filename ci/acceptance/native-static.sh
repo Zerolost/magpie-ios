@@ -70,5 +70,5 @@ fi
 xcodebuild -version
 simulator_sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 compiler=(-typecheck -parse-as-library -swift-version 5 -sdk "$simulator_sdk" -target "$(uname -m)-apple-ios16.0-simulator")
-xcrun swiftc "${compiler[@]}" -module-name MagpieWidgets -application-extension MagpieWidgets/Widgets.swift Native/NativeRequestStatistics.swift Native/NativeWidgetSnapshot.swift
+xcrun swiftc "${compiler[@]}" -module-name MagpieWidgets -application-extension MagpieWidgets/Widgets.swift Native/NativeWidgetCard.swift Native/NativeRequestStatistics.swift Native/NativeWidgetSnapshot.swift
 xcrun swiftc "${compiler[@]}" -module-name Magpie -D DEBUG -import-objc-header Native/Magpie-Bridging-Header.h Native/*.swift

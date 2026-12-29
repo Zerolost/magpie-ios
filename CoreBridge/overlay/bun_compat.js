@@ -5759,11 +5759,12 @@ async function providerAuthorize(payload = {}) {
   const index = Number(payload.method || 0)
   const method = providerSignInMethods(provider.auth)[index]
   if (!method || method.type !== 'oauth' || typeof method.authorize !== 'function') throw new Error('not an oauth method')
-  const inputs = method.prompts?.length ? payload.inputs || {} : undefined
+  const inputs = method.prompts?.length || typeof method.ask === 'function' ? payload.inputs || {} : undefined
   const previousServers = new Set(mobileHttpServers.keys())
   const previousKeys = new Set(mobileCryptoKeyIDs)
+  const callbackServers = () => [...mobileHttpServers.keys()].filter(id => id !== mobilePageServer && !previousServers.has(id))
   const releaseNewResources = () => providerReleaseResources(
-    [...mobileHttpServers.keys()].filter(id => !previousServers.has(id)),
+    callbackServers(),
     [...mobileCryptoKeyIDs].filter(id => !previousKeys.has(id))
   )
   let result
@@ -5774,14 +5775,14 @@ async function providerAuthorize(payload = {}) {
     throw error
   }
   const cryptoKeys = [...mobileCryptoKeyIDs].filter(id => !previousKeys.has(id))
-  const servers = [...mobileHttpServers.keys()].filter(id => !previousServers.has(id))
+  const servers = callbackServers()
   if (result?.type === 'failed') {
     releaseNewResources()
     return {ok:false,error:String(result.error?.message || result.error || '')}
   }
   if (!result || typeof result.callback !== 'function') {
     releaseNewResources()
-    return {ok:false,error:`${provider.id}'s sign-in gave nothing to finish it with`}
+    return {ok:false,error:'no callback'}
   }
   const session = mobileIO('uuid')
   providerSessions.set(session,{provider:provider.id,index,authorization:result,servers,cryptoKeys,created:Date.now()})

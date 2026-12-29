@@ -89,6 +89,7 @@ targets:
     platform: iOS
     sources:
       - path: MagpieWidgets/Widgets.swift
+      - path: Native/NativeWidgetCard.swift
       - path: Native/NativeRequestStatistics.swift
       - path: Native/NativeWidgetSnapshot.swift
     settings:

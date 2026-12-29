@@ -4,7 +4,6 @@ import UIKit
 @MainActor
 struct NativeAppIconSection: View {
   private let accent: Color
-  private let failureMessage: String = "未能更换图标，请稍后重试。"
   @ObservedObject private var icons: NativeAppIconModel = .shared
   @Environment(\.scenePhase) private var scenePhase: ScenePhase
   @Environment(\.dynamicTypeSize) private var textSize: DynamicTypeSize
@@ -12,6 +11,10 @@ struct NativeAppIconSection: View {
 
   init(accent: Color) {
     self.accent = accent
+  }
+
+  private var failureMessage: String {
+    icons.writeFailed ? "未能更换图标，请稍后重试。" : "暂时无法确认当前图标，请稍后重试。"
   }
 
   private var previewScheme: ColorScheme {
@@ -32,9 +35,12 @@ struct NativeAppIconSection: View {
       .padding(.vertical, 6)
       .disabled(!icons.canChange || scenePhase != .active)
       .magpieMotion(value: icons.current)
-      .onAppear { icons.refresh() }
+      .onAppear { Task { await icons.refreshOnActivation() } }
       .magpieOnChange(of: scenePhase) { _, phase in
-        if phase == .active { icons.refresh() }
+        if phase == .active { Task { await icons.refreshOnActivation() } }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+        Task { await icons.refreshOnActivation() }
       }
       .magpieOnChange(of: icons.phase) { _, phase in
         if phase == .failed && scenePhase == .active {

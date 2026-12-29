@@ -19,7 +19,7 @@ func mobilePageInstalled(dir string) bool {
 	return err == nil && filepath.IsLocal(rel) && strings.HasPrefix(rel, "bundle-")
 }
 
-const mobileFingerprintShell = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>Fingerprint</title></head><body><p role="status" data-service-status>正在加载 Fingerprint…</p><script src="./_runtime.js"></script></body></html>`
+const mobileFingerprintShell = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>Fingerprint</title></head><body><p role="status" data-service-status>正在加载 Fingerprint…</p><script crossorigin="anonymous" src="./_runtime.js"></script></body></html>`
 
 func mobilePageService(w http.ResponseWriter, r *http.Request, p *pluginPage, rel string) bool {
 	if !mobilePageInstalled(p.dir) || !strings.HasPrefix(rel, pageServicePath) {
@@ -480,7 +480,26 @@ async function render(){
    window.__FINGERPRINT__=config
  }
  const safeHTML=fingerprint?html.replace(/<script[^>]*>window[.]__FINGERPRINT__=({[^]*?})<[/]script>/,''):html
- if(typeof document.open==='function'&&typeof document.write==='function'){
+ const status=options.reference&&document.querySelector?.('[data-service-status]')
+ if(status){
+   const ui=new DOMParser().parseFromString(safeHTML,'text/html')
+   const root=ui.getElementById('root'),entry=ui.querySelector('script[type="module"][src]')?.getAttribute('src')
+   if(!root||!entry)throw Error('Fingerprint 界面入口无效')
+   document.documentElement.lang=ui.documentElement.lang
+   document.title=ui.title
+   document.head.append(...ui.querySelectorAll('meta[name="theme-color"],link[rel="stylesheet"],style'))
+   document.body.append(root)
+   const observer=new MutationObserver(()=>{
+     if(!root.firstElementChild)return
+     observer.disconnect()
+     status.remove()
+   })
+   observer.observe(root,{childList:true})
+   try{await import(new URL(entry,base).href)}catch{
+     observer.disconnect()
+     throw Error('Fingerprint 界面加载失败，请刷新页面')
+   }
+ }else if(typeof document.open==='function'&&typeof document.write==='function'){
    document.open()
    if(options.reference)document.addEventListener('error',event=>{
      if(event.target?.tagName==='SCRIPT')fail(Error('Fingerprint 界面资源加载失败，请重新打开页面'))

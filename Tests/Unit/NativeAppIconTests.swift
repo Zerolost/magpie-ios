@@ -23,6 +23,7 @@ final class NativeAppIconTests: XCTestCase {
       }
     }
   }
+
   @MainActor
   func testRoundTripUsesSystemNameAndIgnoresRepeatTaps() async {
     let system: IconSystem = IconSystem()
@@ -68,6 +69,114 @@ final class NativeAppIconTests: XCTestCase {
   }
 
   @MainActor
+  func testConfirmedIconWinsOverWriteErrorAndStaysConfirmedAfterRefresh() async {
+    let system: IconSystem = IconSystem()
+    let icons: NativeAppIconModel = system.model()
+    system.duringWrite = {
+      system.name = "AppIconClassic"
+      throw IconSystem.WriteError.rejected
+    }
+    await icons.select(.classic)
+    XCTAssertEqual(icons.current, .classic)
+    XCTAssertEqual(icons.phase, .idle)
+    icons.refresh()
+    XCTAssertEqual(icons.phase, .idle)
+    XCTAssertEqual(system.calls, ["AppIconClassic"])
+    XCTAssertEqual(system.waits, 0)
+  }
+
+  @MainActor
+  func testDelayedConfirmationInBothDirectionsDoesNotRepeatWrite() async {
+    let system: IconSystem = IconSystem()
+    let icons: NativeAppIconModel = system.model()
+    system.appliesChange = false
+    system.duringWait = {
+      XCTAssertEqual(icons.phase, .changing(.classic))
+      XCTAssertEqual(icons.current, .primary)
+      XCTAssertFalse(icons.canChange)
+      await icons.select(.classic)
+      system.name = "AppIconClassic"
+      await icons.refreshOnActivation()
+      XCTAssertEqual(icons.phase, .changing(.classic))
+      await icons.select(.primary)
+    }
+    await icons.select(.classic)
+    XCTAssertEqual(icons.current, .classic)
+    XCTAssertEqual(icons.phase, .idle)
+    system.duringWrite = { throw IconSystem.WriteError.rejected }
+    system.duringWait = { system.name = nil }
+    await icons.select(.primary)
+    XCTAssertEqual(icons.current, .primary)
+    XCTAssertEqual(icons.phase, .idle)
+    XCTAssertEqual(system.calls, ["AppIconClassic", nil])
+  }
+
+  @MainActor
+  func testInactiveConfirmationResumesOnceAndKeepsSelectionLocked() async {
+    let system: IconSystem = IconSystem()
+    let icons: NativeAppIconModel = system.model()
+    system.appliesChange = false
+    system.duringWrite = { system.active = false }
+    await icons.select(.classic)
+    XCTAssertEqual(icons.phase, .changing(.classic))
+    XCTAssertFalse(icons.canChange)
+    XCTAssertEqual(system.waits, 0)
+    system.active = true
+    await icons.select(.classic)
+    system.duringWait = {
+      await icons.refreshOnActivation()
+      XCTAssertEqual(icons.phase, .changing(.classic))
+      system.name = "AppIconClassic"
+    }
+    await icons.refreshOnActivation()
+    XCTAssertEqual(icons.phase, .idle)
+    XCTAssertEqual(icons.current, .classic)
+    XCTAssertEqual(system.waits, 1)
+    XCTAssertEqual(system.calls, ["AppIconClassic"])
+  }
+
+  @MainActor
+  func testRejectedChangeSurvivesInterruptionUntilTargetIsObserved() async {
+    let system: IconSystem = IconSystem()
+    let icons: NativeAppIconModel = system.model()
+    system.duringWrite = { throw IconSystem.WriteError.rejected }
+    system.duringWait = { system.active = false }
+    await icons.select(.classic)
+    XCTAssertEqual(icons.phase, .changing(.classic))
+    system.active = true
+    await icons.refreshOnActivation()
+    XCTAssertEqual(icons.phase, .failed)
+    XCTAssertTrue(icons.writeFailed)
+    XCTAssertTrue(icons.canChange)
+    XCTAssertEqual(icons.current, .primary)
+    system.name = "Unknown"
+    icons.refresh()
+    XCTAssertEqual(icons.phase, .failed)
+    system.name = "AppIconClassic"
+    await icons.refreshOnActivation()
+    XCTAssertEqual(icons.phase, .idle)
+    XCTAssertEqual(icons.current, .classic)
+    XCTAssertEqual(system.calls, ["AppIconClassic"])
+  }
+
+  @MainActor
+  func testCancelledWaitRechecksSystemAndReleasesSelection() async {
+    let system: IconSystem = IconSystem()
+    let icons: NativeAppIconModel = system.model()
+    system.appliesChange = false
+    system.duringWait = {
+      system.name = "AppIconClassic"
+      throw CancellationError()
+    }
+    await icons.select(.classic)
+    XCTAssertEqual(icons.current, .classic)
+    XCTAssertEqual(icons.phase, .idle)
+    XCTAssertTrue(icons.canChange)
+    XCTAssertEqual(system.waits, 1)
+    XCTAssertEqual(system.calls, ["AppIconClassic"])
+  }
+
+  @MainActor
   func testFailedAndUnconfirmedRequestsAllowRetryWithoutFalseSelection() async {
     let system: IconSystem = IconSystem()
     let icons: NativeAppIconModel = system.model()
@@ -75,10 +184,12 @@ final class NativeAppIconTests: XCTestCase {
     await icons.select(.classic)
     XCTAssertEqual(icons.current, .primary)
     XCTAssertEqual(icons.phase, .failed)
+    XCTAssertTrue(icons.writeFailed)
     system.appliesChange = false
     await icons.select(.classic)
     XCTAssertEqual(icons.current, .primary)
     XCTAssertEqual(icons.phase, .failed)
+    XCTAssertFalse(icons.writeFailed)
     system.appliesChange = true
     await icons.select(.classic)
     XCTAssertEqual(system.calls.count, 3)
@@ -96,14 +207,29 @@ final class NativeAppIconTests: XCTestCase {
 
 @MainActor
 private final class IconSystem {
+  enum WriteError: Error { case rejected }
+
   var name: String?
   var supported: Bool = true
+  var active: Bool = true
   var appliesChange: Bool = true
   var calls: [String?] = []
+  var waits: Int = 0
   var duringWrite: (@MainActor () async throws -> Void)?
+  var duringWait: (@MainActor () async throws -> Void)?
 
   func model(isUITest: Bool = false) -> NativeAppIconModel {
-    NativeAppIconModel(isUITest: isUITest, read: { (self.supported, self.name) }) { (name: String?) in
+    NativeAppIconModel(
+      isUITest: isUITest,
+      read: { (self.supported, self.name) },
+      isActive: { self.active },
+      wait: { (_: Duration) in
+        self.waits += 1
+        let callback: (@MainActor () async throws -> Void)? = self.duringWait
+        self.duringWait = nil
+        try await callback?()
+      }
+    ) { (name: String?) in
       self.calls.append(name)
       let callback: (@MainActor () async throws -> Void)? = self.duringWrite
       self.duringWrite = nil

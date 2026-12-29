@@ -67,6 +67,9 @@ func mobileModuleHTTP(w http.ResponseWriter, r *http.Request, page *pluginPage, 
 			w.Header().Add("Content-Security-Policy", serviceSelf(value, self))
 		}
 	}
+	if reply.Status == http.StatusOK {
+		raw = mobileDependencyNotice(r, root, w.Header().Get("Content-Type"), raw)
+	}
 	w.WriteHeader(reply.Status)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(raw)

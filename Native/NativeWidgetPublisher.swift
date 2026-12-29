@@ -67,6 +67,7 @@ struct NativeWidgetSettings: View {
 
   var body: some View {
     List {
+      NativeWidgetPreview()
       Section {
         Picker("默认范围", selection: $scope) {
           Text("全部实例").tag("")
@@ -89,5 +90,51 @@ struct NativeWidgetSettings: View {
     .magpiePage()
     .navigationTitle("桌面小组件")
     .navigationBarTitleDisplayMode(.inline)
+  }
+}
+
+private struct NativeWidgetPreview: View {
+  @State private var panel: NativeWidgetPanel = .overview
+  @State private var size: WidgetFamily = .systemMedium
+  @State private var sample: NativeWidgetEntry = .sample(at: Date())
+  @Environment(\.accessibilityReduceMotion) private var reduced: Bool
+
+  private var family: WidgetFamily { panel.families.contains(size) ? size : .systemMedium }
+  private var animation: Animation? { reduced ? nil : .easeInOut(duration: 0.24) }
+
+  var body: some View {
+    Section {
+      VStack(spacing: 16) {
+        let card: NativeWidgetCard = .init(panel: panel, entry: sample, family: family)
+        card.padding(14)
+          .frame(maxWidth: family == .systemSmall ? 162 : 352)
+          .frame(height: family == .systemLarge ? 348 : 162)
+          .background(card.backdrop)
+          .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(.primary.opacity(0.06)))
+          .shadow(color: .black.opacity(0.09), radius: 12, y: 5)
+          .id(panel.rawValue + String(describing: family))
+          .transition(.opacity.combined(with: reduced ? .identity : .scale(scale: 0.97)))
+        if panel.families.count > 1 {
+          Picker("组件尺寸", selection: Binding(get: { family }, set: { size = $0 })) {
+            ForEach(panel.families, id: \.self) { item in
+              Text(item == .systemLarge ? "大号" : item == .systemSmall ? "小号" : "中号").tag(item)
+            }
+          }.pickerStyle(.segmented).frame(maxWidth: 220)
+        }
+      }
+      .frame(maxWidth: .infinity).padding(.vertical, 8)
+      .animation(animation, value: family).animation(animation, value: panel)
+      .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+      Picker("小组件样式", selection: $panel) {
+        ForEach(NativeWidgetPanel.allCases) { kind in
+          Label(kind.title, systemImage: kind.symbol).tag(kind)
+        }
+      }.onChange(of: panel) { next in
+        if !next.families.contains(size) { size = .systemMedium }
+      }
+    } header: {
+      Text("外观预览 · 示例数据")
+    }
   }
 }
