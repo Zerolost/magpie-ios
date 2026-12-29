@@ -317,6 +317,28 @@ struct NativeWidgetCard: View {
       Spacer(minLength: 0)
     } else {
       Spacer(minLength: 0)
+      if large && rows.count <= 5 {
+        HStack(spacing: 12) {
+          VStack(alignment: .leading, spacing: 2) {
+            if let data = entry.stats?.total, data.calls > 0 {
+              Text("今日请求").foregroundStyle(.secondary).font(caption)
+              Text(compact(data.calls)).font(.system(size: 28, weight: .bold, design: .rounded))
+              Text("失败 \(data.errors)  ·  重试 \(data.retries)").font(caption).foregroundStyle(.secondary)
+            } else {
+              Text("在线实例").foregroundStyle(.secondary).font(caption)
+              Text("\(online) / \(rows.count)").font(.system(size: 28, weight: .bold, design: .rounded))
+              Text("待检查 \(unknown)").font(caption).foregroundStyle(.secondary)
+            }
+          }
+          Spacer(minLength: 0)
+          if let data = entry.stats?.total, data.calls > 0 {
+            trend(data.buckets).frame(maxWidth: 132)
+          } else {
+            ring(Double(online) / Double(rows.count), symbol: "globe", color: tint).frame(width: 68, height: 68)
+          }
+        }.padding(.vertical, 4)
+        Spacer(minLength: 0)
+      }
       ForEach(rows.prefix(limit)) { row in
         HStack(spacing: 6) {
           Image(systemName: row.id == "local" ? "iphone" : "server.rack")
@@ -331,7 +353,15 @@ struct NativeWidgetCard: View {
             Text(row.status).font(caption)
           }.frame(width: 73, alignment: .leading)
         }.accessibilityElement(children: .combine)
-        if large && row.id != rows.prefix(limit).last?.id { Divider() }
+        if large && rows.count <= 5, let stats = entry.stats, let value = stats.instances[row.id]?.calls {
+          let peak: Int = max(1, rows.compactMap { stats.instances[$0.id]?.calls }.max() ?? 0)
+          GeometryReader { geometry in
+            Capsule().fill(tint.opacity(0.12)).overlay(alignment: .leading) {
+              Capsule().fill(tint.opacity(0.84)).frame(width: geometry.size.width * CGFloat(max(0, value)) / CGFloat(peak))
+            }
+          }.frame(height: 4).widgetAccentable().accessibilityHidden(true)
+          if rows.count < 5 { Spacer(minLength: 0) }
+        } else if large && row.id != rows.prefix(limit).last?.id { Divider() }
       }
       Spacer(minLength: 0)
     }

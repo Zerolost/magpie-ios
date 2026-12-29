@@ -97,9 +97,18 @@ final class NativeSettingsNavigationTests: XCTestCase {
     XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 8))
     search.tap()
     search.typeText("外观")
-    let appearance: XCUIElement = app.descendants(matching: .any)["magpie.settings.appearance"].firstMatch
+    let appearance: XCUIElement = app.buttons["magpie.settings.appearance"].firstMatch
+    let visible: NSPredicate = NSPredicate { _, _ in
+      guard search.value as? String == "外观", appearance.exists else { return false }
+      let frame: CGRect = appearance.frame
+      let keyboard: XCUIElement = app.keyboards.firstMatch
+      let bottom: CGFloat = keyboard.exists ? keyboard.frame.minY : app.frame.maxY
+      return frame.width > 44 && frame.height > 20 && frame.minY >= search.frame.maxY && frame.maxY <= bottom
+    }
+    let ready: XCTNSPredicateExpectation = XCTNSPredicateExpectation(predicate: visible, object: appearance)
+    guard XCTWaiter.wait(for: [ready], timeout: 15) == .completed else { return XCTFail("外观搜索结果未完整显示") }
     XCTAssertTrue(appearance.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    appearance.tap()
+    appearance.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     XCTAssertTrue(app.navigationBars["外观与动画"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.descendants(matching: .any)["magpie.appearance.scheme"].firstMatch.waitForExistence(timeout: 5))
     XCTAssertTrue(app.descendants(matching: .any)["magpie.appearance.accentOptions"].firstMatch.waitForExistence(timeout: 5))
