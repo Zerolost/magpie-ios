@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"github.com/google/uuid"
-	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
