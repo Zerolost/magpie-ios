@@ -243,6 +243,7 @@ struct NativeRootAlertsModifier: ViewModifier {
       model.setNotice("此链接不能在内置浏览器中打开。")
       return
     }
+    model.confirmPluginBrowser(webURL)
     model.cancelExternalURL()
     browserDestination = NativeBrowserDestination(url: webURL)
   }

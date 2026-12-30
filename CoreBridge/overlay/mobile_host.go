@@ -133,6 +133,7 @@ type mobilePayload struct {
 }
 
 type mobileVM struct {
+	pageAccount      *mobilePageAccount
 	pageOwner        *mobileProviderRuntime
 	pendingListeners *[]string
 	sockets          *mobileSockets
@@ -172,6 +173,7 @@ type mobileHTTPReply struct {
 }
 
 type mobileHTTPServer struct {
+	browser   *mobileBrowserLink
 	page      *mobileProviderRuntime
 	expires   *time.Timer
 	pageBusy  chan struct{}
@@ -564,6 +566,11 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 			tell(func() { notify(provider, account, said) })
 		}
 		return moejs.Undefined(), nil
+	case "pageAccount":
+		if vm.validationOnly || vm.worker != nil || vm.pageAccount == nil || !vm.pageAccount.stage(stringAt(1), stringAt(2)) {
+			return moejs.Undefined(), errMobile
+		}
+		return moejs.Bool(true), nil
 	case "authSet":
 		if vm.validationOnly {
 			return moejs.Undefined(), errMobile
@@ -832,8 +839,9 @@ func (s *mobileHTTPServer) ServeHTTP(writer http.ResponseWriter, request *http.R
 	}
 	headers["host"] = request.Host
 	event := mobileHTTPEvent{ID: id, URL: request.URL.RequestURI(), Method: request.Method, Headers: headers, Body: string(body)}
+	var pageAccount *mobilePageAccount
 	if s.page != nil {
-		if !s.dispatchPage(writer, request, event) {
+		if !s.dispatchPage(writer, request, event, &pageAccount) {
 			return
 		}
 	} else {
@@ -859,6 +867,18 @@ func (s *mobileHTTPServer) ServeHTTP(writer http.ResponseWriter, request *http.R
 		}
 	case <-time.After(120 * time.Second):
 		http.Error(writer, "callback timed out", http.StatusGatewayTimeout)
+		return
+	}
+	if pageAccount != nil && pageAccount.auth != nil && reply.Status >= 200 && reply.Status < 300 {
+		s.mu.Lock()
+		valid := s.matchesBrowser(request)
+		s.mu.Unlock()
+		if !valid || pageAccount.commit(request.Context()) != nil {
+			http.Error(writer, "Unable to register account", http.StatusConflict)
+			return
+		}
+	}
+	if s.browserReturn(writer, request, reply.Status) {
 		return
 	}
 	for key, value := range reply.Headers {

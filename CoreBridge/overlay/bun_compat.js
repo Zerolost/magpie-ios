@@ -5328,6 +5328,10 @@ const providerClient = () => ({
     set: async opts => {
       const id = opts?.path?.id ?? opts?.id ?? opts?.providerID
       const body = opts?.body ?? opts?.auth
+      if (!providerScope && typeof id === 'string' && body && typeof body === 'object' && mobilePageRegistering) {
+        mobileIO('pageAccount',id,JSON.stringify(body))
+        return {data:true}
+      }
       if (!providerScope?.authAccount || id !== providerScope.provider || !body || typeof body !== 'object') throw new Error('auth.set requires the active account')
       const raw = JSON.stringify(body)
       mobileIO('authSet', id, providerScope.authAccount, raw)
@@ -5823,12 +5827,19 @@ async function providerDispatchHTTP(serverID, raw) {
   if (!ended) response.end()
   return response.statusCode
 }
+let mobilePageRegistering = false
 async function mobilePageCallback(payload) {
   const registered = mobileHttpServers.get(payload.server)
   if (!registered || payload.server === mobilePageServer) throw new Error('No page listener')
   const event = JSON.parse(payload.raw)
   const query = new URL(event.url, 'http://localhost').searchParams
-  const status = await providerDispatchHTTP(payload.server,payload.raw)
+  mobilePageRegistering = payload.register === true
+  let status
+  try {
+    status = await providerDispatchHTTP(payload.server,payload.raw)
+  } finally {
+    mobilePageRegistering = false
+  }
   if (status >= 200 && status < 300 && query.get('state') && (query.get('code') || query.get('error'))) registered.server.close()
 }
 async function providerCallback(payload = {}) {

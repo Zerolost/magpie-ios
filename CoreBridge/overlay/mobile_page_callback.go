@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func (s *mobileHTTPServer) dispatchPage(w http.ResponseWriter, r *http.Request, event mobileHTTPEvent) bool {
+func (s *mobileHTTPServer) dispatchPage(w http.ResponseWriter, r *http.Request, event mobileHTTPEvent, account **mobilePageAccount) bool {
 	host, port, err := net.SplitHostPort(r.Host)
 	_, bound, _ := net.SplitHostPort(s.listener.Addr().String())
 	if err != nil || port != bound || (host != "127.0.0.1" && !strings.EqualFold(host, "localhost")) || r.URL.IsAbs() || r.Header.Get("Origin") != "" {
@@ -39,7 +39,10 @@ func (s *mobileHTTPServer) dispatchPage(w http.ResponseWriter, r *http.Request, 
 		return false
 	default:
 	}
-	payload := map[string]any{"server": s.id, "raw": string(raw)}
+	*account = s.pageRegistration(r)
+	h.vm.pageAccount = *account
+	defer func() { h.vm.pageAccount = nil }()
+	payload := map[string]any{"server": s.id, "raw": string(raw), "register": *account != nil}
 	if err := h.vm.call(ctx, "moduleCallback", payload, nil); err != nil {
 		http.Error(w, "callback failed", http.StatusBadGateway)
 		return false

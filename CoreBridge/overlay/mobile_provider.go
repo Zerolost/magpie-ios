@@ -391,8 +391,18 @@ func (h *mobileProviderRuntime) call(ctx context.Context, op string, payload map
 		return ctx.Err()
 	}
 	if op == "moduleHTTP" {
+		var listeners []string
 		h.vm.pageOwner = h
-		defer func() { h.vm.pageOwner = nil }()
+		h.vm.pendingListeners = &listeners
+		defer func() { h.vm.pageOwner = nil; h.vm.pendingListeners = nil }()
+		if err := h.vm.call(ctx, op, payload, out); err != nil {
+			for _, id := range listeners {
+				mobileHTTPClose(id)
+			}
+			return err
+		}
+		mobileBindPageBrowser(listeners, out)
+		return nil
 	}
 	return h.vm.call(ctx, op, payload, out)
 }
@@ -678,6 +688,9 @@ func mobileProviderAuthorize(ctx context.Context, input map[string]any, out any)
 	if err := mobileDecodeOutput(authorization, out); err != nil {
 		return err
 	}
+	if authorization.Method == "auto" {
+		mobileBindBrowser(pending.listeners, authorization.URL)
+	}
 	id := authorization.Session
 	mobileOAuthSessions.Lock()
 	defer mobileOAuthSessions.Unlock()
@@ -901,6 +914,10 @@ func mobileStoreAuth(ctx context.Context, provider, account string, auth map[str
 }
 
 func mobileStoreCurrentAuth(ctx context.Context, provider, account string, auth map[string]any, renewal bool, expected map[string]any) error {
+	return mobileWriteAuth(ctx, provider, account, auth, renewal, expected, false)
+}
+
+func mobileWriteAuth(ctx context.Context, provider, account string, auth map[string]any, renewal bool, expected map[string]any, createOnly bool) error {
 	if provider == "" || account == "" || ProviderOf(account) != provider {
 		return errors.New("插件认证账户不匹配")
 	}
@@ -925,6 +942,22 @@ func mobileStoreCurrentAuth(ctx context.Context, provider, account string, auth 
 	}
 	if len(old) > 0 && (json.Unmarshal(old, &all) != nil || all == nil) {
 		return errors.New("本机插件认证记录格式异常，已保留原文件")
+	}
+	if createOnly {
+		if _, exists := all[account]; exists {
+			return errors.New("账号已存在，未覆盖")
+		}
+		for key, data := range all {
+			if ProviderOf(key) != provider {
+				continue
+			}
+			var previous struct {
+				Account string `json:"accountId"`
+			}
+			if json.Unmarshal(data, &previous) == nil && previous.Account == mobileString(auth["accountId"]) {
+				return errors.New("已有同名账号，未覆盖")
+			}
+		}
 	}
 	if renewal {
 		previous, exists := all[account]

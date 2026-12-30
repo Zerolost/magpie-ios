@@ -1143,8 +1143,16 @@ final class NativeHostModel: ObservableObject {
     }
   }
 
+  func confirmPluginBrowser(_ url: URL) {
+    guard canUseSystemLogin, pendingExternalURL?.absoluteString == url.absoluteString else { return }
+    _ = url.absoluteString.withCString { pointer in
+      MagpieSystemLogin(UnsafeMutablePointer(mutating: pointer), 2)
+    }
+  }
+
   func confirmExternalURL() {
     guard let url = pendingExternalURL else { return }
+    confirmPluginBrowser(url)
     pendingExternalURL = nil
     openInSystemBrowser(url, fromLocalPage: externalFromLocal && localState == .running)
   }

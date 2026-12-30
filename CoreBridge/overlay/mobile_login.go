@@ -3,6 +3,8 @@ package provider
 import (
 	"net/http"
 	"net/url"
+
+	"github.com/yetone/magpie/internal/plugin"
 )
 
 func IOSBeginLogin(address string, enabled bool) bool {
@@ -28,7 +30,7 @@ func IOSBeginLogin(address string, enabled bool) bool {
 			return true
 		}
 	}
-	return false
+	return plugin.IOSMarkPluginLogin(address, enabled)
 }
 
 func (s *signInFlow) iosReturn(w http.ResponseWriter) bool {

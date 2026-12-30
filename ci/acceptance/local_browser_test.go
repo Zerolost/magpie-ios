@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"github.com/yetone/magpie/internal/settings"
 	"io/fs"
@@ -90,7 +91,18 @@ function checkedOfflineIO(op,...args){
 		check(e)
 		if os.Getenv("TEST_PAGE_FLOW") == "1" {
 			var info struct{ URL string }
-			check(h.call(ctx, "moduleHTTP", map[string]any{"fixtureStart": true}, &info))
+			var page IOSModuleResponse
+			check(h.call(ctx, "moduleHTTP", map[string]any{"fixtureStart": true}, &page))
+			data, decodeErr := base64.StdEncoding.DecodeString(page.Body)
+			check(decodeErr)
+			check(json.Unmarshal(data, &info))
+			if os.Getenv("TEST_BROWSER") == "system" {
+				if !IOSMarkPluginLogin(info.URL, true) {
+					t.Fatal("system handoff failed")
+				}
+			} else if os.Getenv("TEST_BROWSER") != "unconfirmed" && !IOSConfirmBrowser(info.URL) {
+				t.Fatal("page handoff failed")
+			}
 			u, e := url.Parse(info.URL)
 			if e != nil || u.Scheme != "https" || u.Query().Get("state") == "" {
 				t.Fatal("invalid page response")
@@ -122,11 +134,36 @@ function checkedOfflineIO(op,...args){
 				}
 				res.Body.Close()
 				t.Log("page callback", res.StatusCode)
-				if res.StatusCode != []int{400, 200}[i] {
+				want := []int{400, 200}[i]
+				if i == 0 && len(Auths(name)) != 0 {
+					t.Fatal("rejected callback saved account")
+				}
+				if i == 1 && os.Getenv("TEST_BROWSER") == "system" {
+					want = 303
+					if res.Header.Get("Location") != "magpie-ios-login://complete" {
+						t.Fatal("missing browser handoff")
+					}
+				}
+				if res.StatusCode != want {
 					t.Fatal("unexpected page callback status")
 				}
 			}
 			check(h.call(ctx, "fixturePageEnd", map[string]any{}, nil))
+			count := 1
+			if os.Getenv("TEST_BROWSER") == "unconfirmed" {
+				count = 0
+			}
+			t.Log("page records", len(Auths(name)))
+			if len(Auths(name)) != count {
+				t.Fatal("page registration failed")
+			}
+			IOSPackageRuntimeChanged(root)
+			fresh, _, reloadErr := mobileProviderFor(ctx, name)
+			check(reloadErr)
+			if fresh == h || len(Auths(name)) != count {
+				t.Fatal("page restart persistence")
+			}
+			t.Log("page restart passed")
 			return
 		}
 		a, e := Authorize(ctx, name, index, nil, NewAccount)
@@ -168,6 +205,13 @@ function checkedOfflineIO(op,...args){
 			if !owned {
 				t.Fatal("no registered callback listener")
 			}
+			expected := 200
+			if os.Getenv("TEST_BROWSER") == "system" {
+				if !IOSMarkPluginLogin(a.URL, true) {
+					t.Fatal("provider handoff failed")
+				}
+				expected = 303
+			}
 			replies := make(chan [2]int, 1)
 			go func() {
 				client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -183,6 +227,9 @@ function checkedOfflineIO(op,...args){
 						break
 					}
 					codes[i] = res.StatusCode
+					if res.StatusCode == 303 && res.Header.Get("Location") != "magpie-ios-login://complete" {
+						codes[i] = -1
+					}
 					res.Body.Close()
 				}
 				replies <- codes
@@ -193,7 +240,7 @@ function checkedOfflineIO(op,...args){
 			codes := <-replies
 			t.Log("callback status", codes, "saved", len(Auths(name)))
 			check(err)
-			if codes != [2]int{400, 200} || len(Auths(name)) != 1 {
+			if codes != [2]int{400, expected} || len(Auths(name)) != 1 {
 				t.Fatal("callback integrity")
 			}
 			if _, err := Finish(ctx, a.Session, ""); err == nil {

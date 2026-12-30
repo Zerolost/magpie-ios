@@ -262,6 +262,12 @@ func MagpieSystemLogin(address *C.char, enabled C.int) (result C.int) {
 			result = 0
 		}
 	}()
+	if address != nil && enabled == 2 {
+		if plugin.IOSConfirmBrowser(C.GoString(address)) {
+			return 1
+		}
+		return 0
+	}
 	if address != nil && provider.IOSBeginLogin(C.GoString(address), enabled != 0) {
 		return 1
 	}
