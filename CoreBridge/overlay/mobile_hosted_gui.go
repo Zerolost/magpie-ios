@@ -17,6 +17,11 @@ func mobileModuleHTTP(w http.ResponseWriter, r *http.Request, page *pluginPage, 
 		http.NotFound(w, r)
 		return
 	}
+	if part == mobileLinkFile && r.Method == http.MethodGet {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = io.WriteString(w, mobileLinkScript)
+		return
+	}
 	headers := map[string]string{"host": "127.0.0.1:" + strconv.Itoa(port)}
 	for key, values := range r.Header {
 		name := strings.ToLower(key)
@@ -69,6 +74,7 @@ func mobileModuleHTTP(w http.ResponseWriter, r *http.Request, page *pluginPage, 
 	}
 	if reply.Status == http.StatusOK {
 		raw = mobileDependencyNotice(r, root, w.Header().Get("Content-Type"), raw)
+		raw = mobileLinkDocument(r, w.Header().Get("Content-Type"), raw)
 	}
 	w.WriteHeader(reply.Status)
 	if r.Method != http.MethodHead {
