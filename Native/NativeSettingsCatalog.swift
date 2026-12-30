@@ -7,6 +7,7 @@ enum NativeSettingsPage: String, CaseIterable, Hashable {
   case tailscale = "Tailscale"
   case files = "文件分享"
   case storage = "缓存与插件数据"
+  case fingerprint = "模型指纹检测"
   case diagnostics = "诊断模式"
   case updates = "版本更新"
   case about = "关于 Magpie"
@@ -103,6 +104,10 @@ struct NativeSettingsGroup: Identifiable {
         keywords: "tailnet tsnet headscale authkey ping exit node ACL 断开 重连 VPN 在线 IP 私有网络 朋友 独立密钥 朋友密钥 分享密钥 网关密钥")
     ]),
     Self(id: "数据", entries: [
+      NativeSettingsEntry("magpie.settings.fingerprint", .push(.fingerprint), "touchid",
+        detail: "下载参考库，检测本机网关模型",
+        controls: ["更新指纹库", "开始检测", "检测历史"],
+        keywords: "lm.ikale.io lmfpd dubias fingerprint 鉴别 参考数据 云端下载"),
       NativeSettingsEntry("magpie.settings.files", .push(.files), "doc.on.doc",
         detail: "选择文件并分享给其他 App",
         controls: ["选择文件", "分享"],

@@ -30,7 +30,7 @@ printf 'Validating catalog baseline caller shape for %s\n' "$catalog_baseline"
 if ! python3 else/shared-backend-perf/prepare-catalog-sources.py \
   --baseline "$catalog_baseline" \
   --validate-only > "$REPORT/catalog-baseline-validation.log" 2>&1; then
-  fallback_baseline="${MAGPIE_CATALOG_FALLBACK:-129dca7d2d30b41b0c0095507675df3dacc01375}"
+  fallback_baseline="${MAGPIE_CATALOG_FALLBACK:-933a7b40ad074afcd5fcadba6f5e3ba775fe1820}"
   fallback_baseline="$(git rev-parse --verify --end-of-options "${fallback_baseline}^{commit}")"
   printf 'Requested catalog baseline is not a compatible legacy caller; using fallback %s\n' "$fallback_baseline"
   python3 else/shared-backend-perf/prepare-catalog-sources.py \

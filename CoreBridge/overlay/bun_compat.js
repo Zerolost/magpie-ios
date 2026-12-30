@@ -5763,30 +5763,25 @@ async function providerAuthorize(payload = {}) {
   const previousServers = new Set(mobileHttpServers.keys())
   const previousKeys = new Set(mobileCryptoKeyIDs)
   const callbackServers = () => [...mobileHttpServers.keys()].filter(id => id !== mobilePageServer && !previousServers.has(id))
-  const releaseNewResources = () => providerReleaseResources(
-    callbackServers(),
-    [...mobileCryptoKeyIDs].filter(id => !previousKeys.has(id))
-  )
-  let result
+  const newKeys = () => [...mobileCryptoKeyIDs].filter(id => !previousKeys.has(id))
+  let registered = false
   try {
-    result = await method.authorize(inputs, providerAuthContext(payload))
-  } catch (error) {
-    releaseNewResources()
-    throw error
+    const result = await method.authorize(inputs, providerAuthContext(payload))
+    let response
+    try {
+      if (result?.type === 'failed') return {ok:false,error:String(result.error?.message || result.error || '').slice(0,2048)}
+      if (!result || typeof result.callback !== 'function') return {ok:false,error:'no callback'}
+      response = {ok:true,url:String(result.url || ''),instructions:String(result.instructions || ''),method:result.method === 'code' ? 'code' : 'auto',opened:result.opened === true}
+    } catch {
+      throw new Error('invalid authorization response')
+    }
+    const session = mobileIO('uuid')
+    providerSessions.set(session,{provider:provider.id,index,authorization:result,servers:callbackServers(),cryptoKeys:newKeys(),created:Date.now()})
+    registered = true
+    return {...response,session}
+  } finally {
+    if (!registered) providerReleaseResources(callbackServers(),newKeys())
   }
-  const cryptoKeys = [...mobileCryptoKeyIDs].filter(id => !previousKeys.has(id))
-  const servers = callbackServers()
-  if (result?.type === 'failed') {
-    releaseNewResources()
-    return {ok:false,error:String(result.error?.message || result.error || '')}
-  }
-  if (!result || typeof result.callback !== 'function') {
-    releaseNewResources()
-    return {ok:false,error:'no callback'}
-  }
-  const session = mobileIO('uuid')
-  providerSessions.set(session,{provider:provider.id,index,authorization:result,servers,cryptoKeys,created:Date.now()})
-  return {ok:true,session,url:String(result.url || ''),instructions:String(result.instructions || ''),method:result.method === 'code' ? 'code' : 'auto',opened:result.opened === true}
 }
 async function providerDispatchHTTP(serverID, raw) {
   const registered = mobileHttpServers.get(serverID)

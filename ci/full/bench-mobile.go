@@ -62,11 +62,10 @@ func TestMobileListParity(t *testing.T) {
 	}
 	items := []Candidate{{Name: "x", Path: ".app/skills/a"}, {Name: "x", Path: "p/b"}, {Name: "y", Path: "b"}, {Name: "z", Path: "other/a"}}
 	pathOf := func(c Candidate) string { return c.Path }
-	name := func(c Candidate) string { return c.Name }
-	leaf := func(c Candidate) string { return lastPart(c.Path) }
+	keys := func(c Candidate) []string { return []string{"name " + c.Name, "folder " + lastPart(c.Path)} }
 	for range len(items) {
-		want := originalUnhidden(items, pathOf, func(a, b Candidate) bool { return name(a) == name(b) || leaf(a) == leaf(b) })
-		if !reflect.DeepEqual(want, unhiddenFirst(items, pathOf, name, leaf)) {
+		want := originalUnhidden(items, pathOf, keys)
+		if !reflect.DeepEqual(want, unhiddenFirst(items, pathOf, keys)) {
 			t.Fatal("candidate mismatch")
 		}
 		items = append(items[1:], items[0])

@@ -67,7 +67,7 @@ function gwKeysShown() {
   edit(client, '  page.classList.add("loading");', '''  if (iosFriends) return;
   page.classList.add("loading");''')
   edit(client, '    held() {', '    held() {\n      if (iosFriends) return;')
-  edit(client, '    render(was) {', '    render(was) {\n      if (iosFriends) return refreshGatewayKeys();')
+  edit(client, '    render() {\n      followGateway();', '    render() {\n      if (iosFriends) return refreshGatewayKeys();\n      followGateway();')
   edit(client, '    calls() {', '    calls() {\n      if (iosFriends) return;')
   edit(keys, '  connectKeyID = id;', '  if (iosFriends) return;\n  connectKeyID = id;')
   edit(keys, '    const out = await api("caller-keys/" + action, body);', '''    if (iosFriends) body.iosFriend = true;

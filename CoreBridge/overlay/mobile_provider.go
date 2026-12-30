@@ -139,7 +139,9 @@ func mobileProviderEntry(spec string) (string, bool) {
 		return "", false
 	}
 	entry := mobileProviderExport(pkg.Exports["./server"])
-	if iosHostsBoth(iosNPMManifestMap(pkgBytes)) { entry = IOSPageScript }
+	if iosHostsBoth(iosNPMManifestMap(pkgBytes)) {
+		entry = IOSPageScript
+	}
 	if entry == "" {
 		entry = mobileProviderExport(pkg.Exports["."])
 	}
@@ -205,13 +207,15 @@ type mobileProviderRuntime struct {
 var mobileProviderRuntimes = newIOSRuntimePool()
 
 type mobileOAuthSession struct {
-	runtime  *mobileProviderRuntime
-	entry    Entry
-	provider string
-	account  string
-	again    string
-	proxy    string
-	expires  time.Time
+	listeners []string
+	timer     *time.Timer
+	runtime   *mobileProviderRuntime
+	entry     Entry
+	provider  string
+	account   string
+	again     string
+	proxy     string
+	expires   time.Time
 }
 
 var mobileOAuthSessions = struct {
@@ -269,10 +273,14 @@ func iosBuildRuntime(ctx context.Context, e Entry, entry string) (*mobileProvide
 	payload["choices"] = settings.Load().PluginOptions
 	if filepath.Base(entry) == IOSPageScript && IOSHostedModule(filepath.Dir(entry)) {
 		l, err := readList()
-		if err != nil { return nil, err }
+		if err != nil {
+			return nil, err
+		}
 		options := MovedServices(l)[e.Spec].Apply(e.Options)
 		port, merged := iosPageOptions(e, filepath.Dir(entry), options)
-		if port <= 0 || port > 65535 { return nil, errors.New("invalid page port") }
+		if port <= 0 || port > 65535 {
+			return nil, errors.New("invalid page port")
+		}
 		payload["options"], payload["servicePort"] = merged, port
 	}
 	if err := vm.call(ctx, "providerInit", payload, &ids); err != nil {
@@ -579,19 +587,25 @@ func mobileCall(ctx context.Context, method string, params, out any) error {
 	}
 }
 
-func mobileAuthorizationFailure(text string) string {
-	if len(text) > 2048 {
-		text = text[:2048]
+func (s mobileOAuthSession) closeListeners() {
+	if s.timer != nil {
+		s.timer.Stop()
 	}
-	lower := strings.ToLower(text)
-	switch {
-	case strings.Contains(lower, "文件选择器"), strings.Contains(lower, "file picker"), strings.Contains(lower, "file dialog"):
-		return "此登录方式需要系统文件选择器，请改用其他登录方式或从插件页面导入文件"
-	case strings.Contains(lower, "eaddrinuse"), strings.Contains(lower, "address already in use"):
-		return "浏览器授权启动失败：本地回调端口已被占用，请结束其他登录后重试"
-	default:
-		return mobileFailure("providerAuthorize", text).Error()
+	for _, id := range s.listeners {
+		mobileHTTPClose(id)
 	}
+}
+
+func (s *mobileOAuthSession) start(ctx context.Context, payload map[string]any, out any) error {
+	h := s.runtime
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	h.vm.pendingListeners = &s.listeners
+	defer func() { h.vm.pendingListeners = nil }()
+	return h.vm.call(ctx, "providerAuthorize", payload, out)
 }
 
 func mobileProviderAuthorize(ctx context.Context, input map[string]any, out any) error {
@@ -635,29 +649,46 @@ func mobileProviderAuthorize(ctx context.Context, input map[string]any, out any)
 		Method       string `json:"method"`
 		Opened       bool   `json:"opened"`
 	}
-	if err := h.call(ctx, "providerAuthorize", payload, &authorization); err != nil {
+	pending := mobileOAuthSession{runtime: h, entry: e, provider: provider, account: accountKey, again: again, proxy: proxy}
+	registered := false
+	defer func() {
+		if registered {
+			return
+		}
+		pending.closeListeners()
+		if authorization.Session != "" {
+			cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = h.call(cleanup, "providerCancel", map[string]any{"session": authorization.Session}, nil)
+		}
+	}()
+	if err := pending.start(ctx, payload, &authorization); err != nil {
 		return err
 	}
 	if !authorization.OK {
-		return mobileDecodeOutput(map[string]any{"ok": false, "error": mobileAuthorizationFailure(authorization.Error)}, out)
+		return mobileDecodeOutput(map[string]any{"ok": false, "error": mobileAuthorizationFailure(authorization.Error, true)}, out)
 	}
 	if authorization.Session == "" || len(authorization.Session) > 128 {
 		return errors.New("iOS bundled provider returned an invalid OAuth session")
 	}
-	now := time.Now()
-	mobileOAuthSessions.Lock()
-	for id, session := range mobileOAuthSessions.byID {
-		if now.After(session.expires) {
-			delete(mobileOAuthSessions.byID, id)
-		}
+	if err := mobileDecodeOutput(authorization, out); err != nil {
+		return err
 	}
+	id := authorization.Session
+	mobileOAuthSessions.Lock()
+	defer mobileOAuthSessions.Unlock()
 	if len(mobileOAuthSessions.byID) >= 16 {
-		mobileOAuthSessions.Unlock()
 		return errors.New("too many iOS provider sign-ins are already running")
 	}
-	mobileOAuthSessions.byID[authorization.Session] = mobileOAuthSession{runtime: h, entry: e, provider: provider, account: accountKey, again: again, proxy: proxy, expires: now.Add(10 * time.Minute)}
-	mobileOAuthSessions.Unlock()
-	return mobileDecodeOutput(authorization, out)
+	pending.expires = time.Now().Add(10 * time.Minute)
+	pending.timer = time.AfterFunc(time.Until(pending.expires), func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = mobileProviderCancel(cleanup, id)
+	})
+	mobileOAuthSessions.byID[id] = pending
+	registered = true
+	return nil
 }
 
 func mobileProviderCallback(ctx context.Context, input map[string]any, out any) error {
@@ -669,6 +700,12 @@ func mobileProviderCallback(ctx context.Context, input map[string]any, out any) 
 	session, ok := mobileOAuthSessions.byID[sessionID]
 	delete(mobileOAuthSessions.byID, sessionID)
 	mobileOAuthSessions.Unlock()
+	if ok {
+		if session.timer != nil {
+			session.timer.Stop()
+		}
+		defer session.closeListeners()
+	}
 	if !ok || time.Now().After(session.expires) {
 		return errors.New("iOS provider sign-in session expired")
 	}

@@ -57,6 +57,9 @@ struct NativeSettingsScreen: View {
         .navigationTitle(page.rawValue)
     case .storage:
       NativeStorageView(available: model.localState == .running)
+    case .fingerprint:
+      NativeFingerprintView(model: model)
+        .navigationTitle(page.rawValue)
     case .diagnostics:
       NativeDiagnosticsView()
     case .updates:
@@ -172,7 +175,7 @@ private struct NativeSettingsList: View {
     case .webShare: return webShare.info.enabled ? "已开启" : "已关闭"
     case .tailscale: return "仅 Magpie"
     case .about: return version
-    case .files, .storage, .diagnostics, .updates, .appearance: return nil
+    case .files, .storage, .fingerprint, .diagnostics, .updates, .appearance: return nil
     }
   }
 }

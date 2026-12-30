@@ -85,6 +85,7 @@ func mobileProviderCancel(ctx context.Context, id string) error {
 	if !ok {
 		return nil
 	}
+	session.closeListeners()
 	return session.runtime.call(ctx, "providerCancel", map[string]any{"session": id, "proxy": session.proxy}, nil)
 }
 

@@ -133,23 +133,24 @@ type mobilePayload struct {
 }
 
 type mobileVM struct {
-	sockets         *mobileSockets
-	worker          *iosWorker
-	rt              *moejs.Runtime
-	loop            *eventloop.Loop
-	entry           moejs.Hook
-	ctx             context.Context
-	file            string
-	validationOnly  bool
-	validationFiles map[string]string
-	bundleRoot      string
-	providerIDs     map[string]struct{}
-	authScope       map[string]string
-	authBefore      map[string]map[string]any
-	failure         string
-	fetchPoint      string
-	outcome         string
-	count           uint64
+	pendingListeners *[]string
+	sockets          *mobileSockets
+	worker           *iosWorker
+	rt               *moejs.Runtime
+	loop             *eventloop.Loop
+	entry            moejs.Hook
+	ctx              context.Context
+	file             string
+	validationOnly   bool
+	validationFiles  map[string]string
+	bundleRoot       string
+	providerIDs      map[string]struct{}
+	authScope        map[string]string
+	authBefore       map[string]map[string]any
+	failure          string
+	fetchPoint       string
+	outcome          string
+	count            uint64
 }
 
 var mobileStart = time.Now()
@@ -294,7 +295,9 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		return vm.sockets.io(vm.ctx, op, stringAt)
 	case "pythonRun":
 		raw, err := vm.runPython(stringAt(1), stringAt(2))
-		if err != nil { return moejs.Undefined(), err }
+		if err != nil {
+			return moejs.Undefined(), err
+		}
 		return moejs.String(raw), nil
 	case "workerStart":
 		raw, err := vm.startWorker(stringAt(1), stringAt(2))
@@ -488,6 +491,8 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		raw, err := mobileHTTPListen(id, stringAt(2), access)
 		if err == nil && vm.worker != nil {
 			vm.worker.listener = id
+		} else if err == nil && vm.pendingListeners != nil {
+			*vm.pendingListeners = append(*vm.pendingListeners, id)
 		}
 		if err != nil {
 			return moejs.Undefined(), err
@@ -910,6 +915,7 @@ func mobileHTTPClose(id string) {
 	}
 	server.closeOnce.Do(func() {
 		close(server.closed)
+		_ = server.listener.Close()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()

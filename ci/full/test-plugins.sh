@@ -63,7 +63,7 @@ test_failure=0
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
-  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSFriendKeys|TestIOSWebShareHandler|TestIOSLibrary|TestMobileMarket|TestIOSRuntimeDiagnostics|TestIOSMobileEditorRows)' ./internal/gui ./internal/library
+  go test -json -count=1 -timeout 3m -tags nogui -run '^(TestIOSFriendKeys|TestIOSWebShareHandler|TestIOSLibrary|TestNativeBank|TestNativeFingerprint|TestMobileMarket|TestIOSRuntimeDiagnostics|TestIOSMobileEditorRows)' ./internal/gui ./internal/library
 ) | tee -a build/full/tests/plugins.jsonl || test_failure=1
 (
   cd build/core/source
@@ -107,6 +107,9 @@ required: set[str] = {
   'TestMobileProviderCallbackLoopbackSignal',
   'TestMobileProviderAfterLoginSignal',
   'TestMobileMarketPageFingerprintDetection',
+  'TestMobileProviderBrowserStart','TestMobileProviderImmediateRetry','TestMobileProviderAuthorizationStartRedaction',
+  'TestNativeFingerprintModelSelection','TestNativeFingerprintGuards','TestNativeFingerprintHistoryPrivacy','TestNativeFingerprintCachedStatus',
+  'TestNativeBankOfflineFallbackAndRepair','TestNativeBankRejectAndPreserve','TestNativeBankReadWhileUpdatingAndCancel','TestNativeBankBoundaries',
   'TestIOSWebsiteUsageRoster',
   'TestIOSNotAPIReplyDiagnosticsClassifyResponseBoundaries',
   'TestIOSNPMCatalogFailureIsolation','TestIOSNPMCatalogInvalidActivation',

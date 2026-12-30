@@ -32,6 +32,7 @@ func mobileLibraryLocal(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func mobileLibraryRoutes(mux *http.ServeMux) {
+  mux.HandleFunc("POST /api/device/fingerprint", nativeFingerprint)
   mux.HandleFunc("POST /api/library/device/skill", func(w http.ResponseWriter, r *http.Request) {
     if !mobileLibraryLocal(w, r) { return }
     var in struct{ Text string }

@@ -1,24 +1,6 @@
 name: iOS Full unsigned (pinned Go core)
 
 on:
-  push:
-    branches: [port/upstream-ios-20261212]
-    paths:
-      - 'CoreBridge/**'
-      - 'Native/**'
-      - 'Tests/**'
-      - 'MagpieApp/Assets.xcassets/**'
-      - 'MagpieWidgets/**'
-      - 'UPSTREAM_SHA'
-      - 'project-full.yml'
-      - 'ci/full/**'
-      - 'ci/acceptance/**'
-      - 'else/shared-backend-perf/prepare-catalog-sources.py'
-      - 'else/shared-backend-perf/check-catalog-production.py'
-      - 'else/shared-backend-perf/catalog_perf_common.py'
-      - 'else/shared-backend-perf/catalog-workloads.json'
-      - 'ci/test-ios.sh'
-      - '.github/workflows/ios-full.yml'
   workflow_dispatch:
     inputs:
       bundle_id:

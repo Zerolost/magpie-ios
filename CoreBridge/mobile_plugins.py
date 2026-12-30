@@ -23,6 +23,10 @@ def apply(root: Path) -> None:
     file.write('require github.com/andybalholm/brotli v1.1.1\n')
   with (root / 'go.sum').open('a') as file:
     file.write('github.com/andybalholm/brotli v1.1.1 h1:PR2pgnyFznKEugtsUo0xLdDop5SKXd5Qf5ysW+7XdTA=\ngithub.com/andybalholm/brotli v1.1.1/go.mod h1:05ib4cKhjx3OQYUY22hTVd34Bc8upXjOLL2rKwwZBoA=\n')
+  with (root / 'go.mod').open('a') as file:
+    file.write('require github.com/Ikaleio/dubias/sdk/go v0.4.0\n')
+  with (root / 'go.sum').open('a') as file:
+    file.write('github.com/Ikaleio/dubias/sdk/go v0.4.0 h1:6fjwLxqwMlUX7Oc36adx+Dnr//AhwROOmHhKq6ign14=\ngithub.com/Ikaleio/dubias/sdk/go v0.4.0/go.mod h1:m0DEuPKAdepmQgFDtigkPYooBVZv/smNX+WZpp9Ekg8=\n')
   for file in overlay.glob('mobile_*.go'):
     if file.name in {'mobile_host.go','mobile_library.go','mobile_login.go','mobile_node_zip_test.go'}:
       continue

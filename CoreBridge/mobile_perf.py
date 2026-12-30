@@ -32,7 +32,7 @@ entries:''')
 		}
 		flat = flat && rel != "" && len(parts) == 1
 ''')
-  patch("skillnew.go", "\tcollection := func(o string) bool {", "\n}", '''\tif flat {
+  patch("skillnew.go", "\tparent := func(d string) string {", "\n}", '''\tif flat {
 		return slices.Compact(dirs)
 	}
 	parent := func(d string) string {
@@ -58,25 +58,22 @@ next:
 			children[d] = -1
 		}
 	}
-	return unhiddenFirst(out, func(d string) string { return d }, slash.Base)''')
-  patch("skills.go", "\treturn unhiddenFirst(out, func(c Candidate)", "\n}", '''\treturn unhiddenFirst(out, func(c Candidate) string { return c.Path },
-		func(c Candidate) string { return c.Name }, func(c Candidate) string { return lastPart(c.Path) })''')
-  patch("skills.go", "func unhiddenFirst[T any](list []T, path func(T) string, same func(a, b T) bool)", "",
-        "func unhiddenFirst[T any](list []T, path func(T) string, keys ...func(T) string)")
-  patch("skills.go", "\tout := make([]T, 0, len(list))", "\n}", '''\tdrop := make([]bool, len(list))
-	best := make(map[string]int, len(list))
-	for _, key := range keys {
-		clear(best)
-		for i, c := range list {
-			k := key(c)
-			if j, ok := best[k]; ok {
-				if before(list[j], j, c, i) {
-					drop[i] = true
-					continue
+	return unhiddenFirst(out, func(d string) string { return d }, func(d string) []string { return []string{slash.Base(d)} })''')
+  patch("skills.go", "\tat := make([]place, len(list))", "\n}", '''\tdrop := make([]bool, len(list))
+	first := make(map[string]place, len(list))
+	for i, c := range list {
+		p := path(c)
+		next := place{inHidden(p), strings.Count(p, "/"), i}
+		for _, k := range keys(c) {
+			had, ok := first[k]
+			if !ok || had.hidden && !next.hidden || had.hidden == next.hidden && next.depth < had.depth {
+				if ok {
+					drop[had.i] = true
 				}
-				drop[j] = true
+				first[k] = next
+			} else if had.i != i {
+				drop[i] = true
 			}
-			best[k] = i
 		}
 	}
 	out := make([]T, 0, len(list))

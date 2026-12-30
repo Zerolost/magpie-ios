@@ -39,11 +39,54 @@ func mobileFailureKind(text string) string {
 	}
 }
 
+func mobileAuthorizationFailure(text string, returned bool) string {
+	if len(text) > 2048 {
+		text = text[:2048]
+	}
+	lower := strings.ToLower(text)
+	const prefix = "浏览器授权启动失败："
+	switch {
+	case strings.Contains(lower, "文件选择器"), strings.Contains(lower, "file picker"), strings.Contains(lower, "file dialog"):
+		return "此登录方式需要系统文件选择器，请改用其他登录方式或从插件页面导入文件"
+	case strings.Contains(lower, "eaddrinuse"), strings.Contains(lower, "address already in use"):
+		return prefix + "本地回调端口已被占用，请结束其他登录后重试"
+	case strings.Contains(lower, "too many pending sign-ins"):
+		return prefix + "待完成的授权过多，请取消其他登录后重试"
+	case strings.Contains(lower, "not an oauth method"):
+		return prefix + "插件未提供可调用的网页登录方法"
+	case strings.Contains(lower, "invalid authorization response"):
+		return prefix + "无法读取插件返回的授权信息"
+	case strings.Contains(lower, "timeout.prototype."), strings.Contains(lower, "unref is not a function"), strings.Contains(lower, "settimeout is not"):
+		return prefix + "插件定时器接口不兼容"
+	case strings.Contains(lower, "failed to construct 'url'"), strings.Contains(lower, "invalid url"), strings.Contains(lower, "urlsearchparams"), strings.Contains(lower, "url.prototype."):
+		return prefix + "插件构造授权地址或查询参数失败"
+	case strings.Contains(lower, "before initialization"), strings.Contains(lower, "cannot read properties of"), strings.Contains(lower, "cannot convert undefined or null to object"):
+		return prefix + "插件读取未初始化或缺失的参数失败"
+	case strings.Contains(lower, "maximum call stack size exceeded"):
+		return prefix + "插件调用栈超限"
+	case strings.Contains(lower, "本机脚本执行失败"):
+		return prefix + "插件调用本机接口失败"
+	}
+	if why := mobileFailureKind(text); why != "" {
+		return prefix + why
+	}
+	if returned {
+		return prefix + "插件未完成授权，登录方法返回失败"
+	}
+	if text == "" {
+		return prefix + "登录方法未正常结束，运行时未提供异常信息"
+	}
+	return prefix + "插件执行登录方法时发生异常"
+}
+
 func mobileFailure(op, text string) error {
+	if op == "providerAuthorize" {
+		return errors.New(mobileAuthorizationFailure(text, false))
+	}
 	stage := map[string]string{
 		"module": "模块初始化", "providerInit": "服务商初始化", "providerList": "服务商列表加载",
 		"providerInfo": "登录方式读取", "providerPrompt": "登录问题读取", "providerValidate": "登录输入校验",
-		"providerAuthorize": "浏览器授权启动", "providerCallback": "登录回调", "providerAPIKey": "密钥登录",
+		"providerCallback": "登录回调", "providerAPIKey": "密钥登录",
 		"providerLoad": "服务商加载器执行", "providerFetch": "服务商请求", "providerOptions": "服务商选项加载",
 		"providerCheckin": "服务商签到", "providerUsage": "服务商用量读取", "providerCalls": "服务商调用记录读取",
 		"providerAction": "用量卡片操作", "providerCheck": "服务商账户检查", "providerKeepSignedIn": "服务商续期",
@@ -56,7 +99,7 @@ func mobileFailure(op, text string) error {
 	why := mobileFailureKind(text)
 	if why == "" {
 		switch op {
-		case "providerAuthorize", "providerCallback", "providerAPIKey":
+		case "providerCallback", "providerAPIKey":
 			why = "插件未完成授权，请确认登录方式并重新登录"
 		case "module", "providerInit":
 			why = "请检查模块入口、配置和所需依赖"

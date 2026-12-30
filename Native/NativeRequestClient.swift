@@ -43,7 +43,7 @@ struct NativeRequestClient {
     self.key = key
   }
 
-  private static func client(for target: NativeRequestTarget) throws -> Self {
+  static func client(for target: NativeRequestTarget) throws -> Self {
     switch target {
     case .local(let url):
       guard let url, NativeLocalWeb.matches(base: url, target: url),
