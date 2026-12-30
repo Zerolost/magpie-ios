@@ -90,7 +90,7 @@ function checkedOfflineIO(op,...args){
 		check(e)
 		if os.Getenv("TEST_PAGE_FLOW") == "1" {
 			var info struct{ URL string }
-			check(h.call(ctx, "fixturePageStart", map[string]any{}, &info))
+			check(h.call(ctx, "moduleHTTP", map[string]any{"fixtureStart": true}, &info))
 			u, e := url.Parse(info.URL)
 			if e != nil || u.Scheme != "https" || u.Query().Get("state") == "" {
 				t.Fatal("invalid page response")

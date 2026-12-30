@@ -107,7 +107,7 @@ required: set[str] = {
   'TestMobileProviderCallbackLoopbackSignal',
   'TestMobileProviderAfterLoginSignal',
   'TestMobileMarketPageFingerprintDetection',
-  'TestMobileProviderBrowserStart','TestMobileProviderImmediateRetry','TestMobileProviderAuthorizationStartRedaction',
+  'TestMobileProviderPageCallback','TestMobileProviderBrowserStart','TestMobileProviderImmediateRetry','TestMobileProviderAuthorizationStartRedaction',
   'TestNativeFingerprintModelSelection','TestNativeFingerprintGuards','TestNativeFingerprintHistoryPrivacy','TestNativeFingerprintCachedStatus',
   'TestNativeBankOfflineFallbackAndRepair','TestNativeBankRejectAndPreserve','TestNativeBankReadWhileUpdatingAndCancel','TestNativeBankBoundaries',
   'TestIOSWebsiteUsageRoster',

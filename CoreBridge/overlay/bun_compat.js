@@ -5821,6 +5821,15 @@ async function providerDispatchHTTP(serverID, raw) {
     throw error
   }
   if (!ended) response.end()
+  return response.statusCode
+}
+async function mobilePageCallback(payload) {
+  const registered = mobileHttpServers.get(payload.server)
+  if (!registered || payload.server === mobilePageServer) throw new Error('No page listener')
+  const event = JSON.parse(payload.raw)
+  const query = new URL(event.url, 'http://localhost').searchParams
+  const status = await providerDispatchHTTP(payload.server,payload.raw)
+  if (status >= 200 && status < 300 && query.get('state') && (query.get('code') || query.get('error'))) registered.server.close()
 }
 async function providerCallback(payload = {}) {
   mobileFetchProxy = String(payload.proxy || '')
@@ -5911,6 +5920,7 @@ async function mobileInvoke(op, payload) {
 
 async function mobileDispatch(op, payload = {}) {
   if (op === 'workerHTTP' && workerArgs) return providerDispatchHTTP(payload.server,payload.raw)
+  if (op === 'moduleCallback') return mobilePageCallback(payload)
   if (op === 'moduleHTTP') return mobilePageDispatch(payload)
   if (op === 'providerInit') { mobilePagePort = Number(payload.servicePort || 0); return providerInit(payload) }
   if (op === 'providerOptions') return providerSetOptions(payload)

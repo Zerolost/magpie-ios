@@ -390,6 +390,10 @@ func (h *mobileProviderRuntime) call(ctx context.Context, op string, payload map
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if op == "moduleHTTP" {
+		h.vm.pageOwner = h
+		defer func() { h.vm.pageOwner = nil }()
+	}
 	return h.vm.call(ctx, op, payload, out)
 }
 

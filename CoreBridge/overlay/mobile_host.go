@@ -133,6 +133,7 @@ type mobilePayload struct {
 }
 
 type mobileVM struct {
+	pageOwner        *mobileProviderRuntime
 	pendingListeners *[]string
 	sockets          *mobileSockets
 	worker           *iosWorker
@@ -171,6 +172,9 @@ type mobileHTTPReply struct {
 }
 
 type mobileHTTPServer struct {
+	page      *mobileProviderRuntime
+	expires   *time.Timer
+	pageBusy  chan struct{}
 	access    string
 	id        string
 	listener  net.Listener
@@ -488,7 +492,7 @@ func (vm *mobileVM) io(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 			access = uuid.NewString()
 			id = uuid.NewString()
 		}
-		raw, err := mobileHTTPListen(id, stringAt(2), access)
+		raw, err := mobileHTTPListenFor(id, stringAt(2), access, vm.pageOwner)
 		if err == nil && vm.worker != nil {
 			vm.worker.listener = id
 		} else if err == nil && vm.pendingListeners != nil {
@@ -746,6 +750,10 @@ func (vm *mobileVM) call(ctx context.Context, op string, input, output any) (cal
 }
 
 func mobileHTTPListen(id, requestedPort, access string) (string, error) {
+	return mobileHTTPListenFor(id, requestedPort, access, nil)
+}
+
+func mobileHTTPListenFor(id, requestedPort, access string, page *mobileProviderRuntime) (string, error) {
 	if _, err := uuid.Parse(id); err != nil {
 		return "", errMobile
 	}
@@ -768,6 +776,11 @@ func mobileHTTPListen(id, requestedPort, access string) (string, error) {
 		mobileHTTPServers.Unlock()
 		_ = listener.Close()
 		return "", errMobile
+	}
+	if page != nil {
+		state.page = page
+		state.pageBusy = make(chan struct{}, 1)
+		state.expires = time.AfterFunc(10*time.Minute, func() { mobileHTTPClose(id) })
 	}
 	mobileHTTPServers.byID[id] = state
 	mobileHTTPServers.Unlock()
@@ -819,14 +832,20 @@ func (s *mobileHTTPServer) ServeHTTP(writer http.ResponseWriter, request *http.R
 	}
 	headers["host"] = request.Host
 	event := mobileHTTPEvent{ID: id, URL: request.URL.RequestURI(), Method: request.Method, Headers: headers, Body: string(body)}
-	select {
-	case s.requests <- event:
-	case <-s.closed:
-		http.Error(writer, "server closed", http.StatusServiceUnavailable)
-		return
-	case <-time.After(30 * time.Second):
-		http.Error(writer, "callback unavailable", http.StatusGatewayTimeout)
-		return
+	if s.page != nil {
+		if !s.dispatchPage(writer, request, event) {
+			return
+		}
+	} else {
+		select {
+		case s.requests <- event:
+		case <-s.closed:
+			http.Error(writer, "server closed", http.StatusServiceUnavailable)
+			return
+		case <-time.After(30 * time.Second):
+			http.Error(writer, "callback unavailable", http.StatusGatewayTimeout)
+			return
+		}
 	}
 	var reply mobileHTTPReply
 	select {
@@ -914,6 +933,9 @@ func mobileHTTPClose(id string) {
 		return
 	}
 	server.closeOnce.Do(func() {
+		if server.expires != nil {
+			server.expires.Stop()
+		}
 		close(server.closed)
 		_ = server.listener.Close()
 		go func() {

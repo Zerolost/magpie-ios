@@ -48,6 +48,7 @@ func (p *iosRuntimePool) get(ctx context.Context, e Entry, entry string, load fu
 				continue
 			}
 		}
+		mobileClosePageCallbacks(p.bySpec[e.Spec])
 		delete(p.bySpec, e.Spec)
 		scoped, cancel := context.WithCancel(ctx)
 		ticket := &iosRuntimeLoad{done: make(chan struct{}), cancel: cancel}
@@ -86,6 +87,7 @@ func (p *iosRuntimePool) get(ctx context.Context, e Entry, entry string, load fu
 					spec, oldest = key, current.lastUsed
 				}
 			}
+			mobileClosePageCallbacks(p.bySpec[spec])
 			delete(p.bySpec, spec)
 		}
 		runtime.lastUsed = time.Now()
@@ -99,6 +101,7 @@ func (p *iosRuntimePool) invalidate(name string) {
 	defer p.mu.Unlock()
 	for spec := range p.bySpec {
 		if spec == name || Name(spec) == name {
+			mobileClosePageCallbacks(p.bySpec[spec])
 			delete(p.bySpec, spec)
 		}
 	}
