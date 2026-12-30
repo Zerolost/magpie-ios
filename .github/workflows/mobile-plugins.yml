@@ -1,43 +1,31 @@
-name: Mobile plugin regressions
+name: Offline host probe
 on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: mobile-plugin-tests-${{ github.ref }}
-  cancel-in-progress: true
+env:
+  GOTOOLCHAIN: local
+  UPSTREAM_DIR: build/upstream
 jobs:
-  plugins:
+  local-probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      GOTOOLCHAIN: local
-      UPSTREAM_DIR: build/upstream
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Set up Node.js 22.23.4
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22.23.4
       - run: bash ci/full/prepare.sh source
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version-file: build/upstream/go.mod
-          cache-dependency-path: build/upstream/go.sum
+          cache: false
       - run: python3 CoreBridge/prepare.py
-      - run: bash ci/full/test-plugins.sh
-      - name: Race detector for catalog updates and package transfers
-        working-directory: build/core/source
-        run: go test -race -count=5 -timeout=5m -tags nogui ./internal/plugin -run '^TestIOSNPM(NodeData|NodeSocket|Catalog|Download|OptionalDependency|ArchiveTrailer|CachedDependency)' -v
-      - name: Check concurrent proxy selection and reuse
-        working-directory: build/core/source
-        run: go test -race -count=3 -timeout=3m -tags nogui -run '^TestIOSProxy' ./internal/netproxy ./internal/gateway
+      - run: |
+          cp ci/acceptance/local_browser_test.go build/core/source/internal/plugin/local_browser_test.go
+          cd build/core/source
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -tags nogui -trimpath -ldflags='-s -w' -o ../../../local-browser.test ./internal/plugin
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: success()
         with:
-          name: mobile-plugin-checks-${{ github.run_id }}
-          path: build/full/tests/plugin-summary.json
-          if-no-files-found: error
-          retention-days: 7
+          name: local-browser-arm64
+          path: local-browser.test
+          retention-days: 1

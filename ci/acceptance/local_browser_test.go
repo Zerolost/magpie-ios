@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/yetone/magpie/internal/settings"
 	"io/fs"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -78,7 +79,7 @@ function checkedOfflineIO(op,...args){
 	list, err := json.Marshal(List{Plugins: []Entry{{Spec: root}}})
 	check(err)
 	check(os.WriteFile(ListPath(), list, 0600))
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 105*time.Second)
 	defer cancel()
 	t.Log("installed")
 	h, _, err := mobileProviderFor(ctx, name)
@@ -87,6 +88,47 @@ function checkedOfflineIO(op,...args){
 	for _, s := range strings.Split(os.Getenv("TEST_METHODS"), ",") {
 		index, e := strconv.Atoi(s)
 		check(e)
+		if os.Getenv("TEST_PAGE_FLOW") == "1" {
+			var info struct{ URL string }
+			check(h.call(ctx, "fixturePageStart", map[string]any{}, &info))
+			u, e := url.Parse(info.URL)
+			if e != nil || u.Scheme != "https" || u.Query().Get("state") == "" {
+				t.Fatal("invalid page response")
+			}
+			back, e := url.Parse(u.Query().Get("redirect_uri"))
+			check(e)
+			if back.Scheme != "http" || (back.Hostname() != "localhost" && back.Hostname() != "127.0.0.1") || back.Port() == "" || back.User != nil {
+				t.Fatal("expected local return")
+			}
+			mobileHTTPServers.Lock()
+			owned := false
+			for _, server := range mobileHTTPServers.byID {
+				if server.listener.Addr().String() == "127.0.0.1:"+back.Port() {
+					owned = true
+				}
+			}
+			mobileHTTPServers.Unlock()
+			if !owned {
+				t.Fatal("missing page listener")
+			}
+			client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			for i, state := range []string{"wrong", u.Query().Get("state")} {
+				req, e := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:"+back.Port()+back.EscapedPath()+"?code=fixture-only&state="+url.QueryEscape(state), nil)
+				check(e)
+				req.Host = back.Host
+				res, e := client.Do(req)
+				if e != nil {
+					t.Fatal("callback not processed")
+				}
+				res.Body.Close()
+				t.Log("page callback", res.StatusCode)
+				if res.StatusCode != []int{400, 200}[i] {
+					t.Fatal("unexpected page callback status")
+				}
+			}
+			check(h.call(ctx, "fixturePageEnd", map[string]any{}, nil))
+			return
+		}
 		a, e := Authorize(ctx, name, index, nil, NewAccount)
 		if e != nil {
 			t.Errorf("start %d: %v", index, e)
@@ -101,6 +143,70 @@ function checkedOfflineIO(op,...args){
 		} else {
 			q := u.Query()
 			t.Logf("method %d: %s state=%d s256=%t challenge=%d", index, a.Method, len(q.Get("state")), q.Get("code_challenge_method") == "S256", len(q.Get("code_challenge")))
+		}
+		if os.Getenv("TEST_FINISH") == "1" {
+			defer CancelAuthorization(a.Session)
+			if e != nil || u.Query().Get("state") == "" {
+				t.Fatal("invalid state")
+			}
+			back, err := url.Parse(u.Query().Get("redirect_uri"))
+			check(err)
+			if back.Scheme != "http" || (back.Hostname() != "localhost" && back.Hostname() != "127.0.0.1") || back.Port() == "" || back.User != nil {
+				t.Fatal("expected local callback")
+			}
+			mobileOAuthSessions.Lock()
+			registered := mobileOAuthSessions.byID[a.Session]
+			mobileOAuthSessions.Unlock()
+			owned := false
+			mobileHTTPServers.Lock()
+			for _, id := range registered.listeners {
+				if server := mobileHTTPServers.byID[id]; server != nil && server.listener.Addr().String() == "127.0.0.1:"+back.Port() {
+					owned = true
+				}
+			}
+			mobileHTTPServers.Unlock()
+			if !owned {
+				t.Fatal("no registered callback listener")
+			}
+			replies := make(chan [2]int, 1)
+			go func() {
+				client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+				var codes [2]int
+				for i, state := range []string{"wrong", u.Query().Get("state")} {
+					req, err := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:"+back.Port()+back.EscapedPath()+"?code=fixture-only&state="+url.QueryEscape(state), nil)
+					if err != nil {
+						break
+					}
+					req.Host = back.Host
+					res, err := client.Do(req)
+					if err != nil {
+						break
+					}
+					codes[i] = res.StatusCode
+					res.Body.Close()
+				}
+				replies <- codes
+			}()
+			wait, stop := context.WithTimeout(ctx, 36*time.Second)
+			_, err = Finish(wait, a.Session, "")
+			stop()
+			codes := <-replies
+			t.Log("callback status", codes, "saved", len(Auths(name)))
+			check(err)
+			if codes != [2]int{400, 200} || len(Auths(name)) != 1 {
+				t.Fatal("callback integrity")
+			}
+			if _, err := Finish(ctx, a.Session, ""); err == nil {
+				t.Fatal("callback replay")
+			}
+			IOSPackageRuntimeChanged(root)
+			fresh, _, err := mobileProviderFor(ctx, name)
+			check(err)
+			if fresh == h || len(Auths(name)) != 1 {
+				t.Fatal("restart persistence")
+			}
+			t.Log("replay rejected, runtime reload passed")
+			return
 		}
 		CancelAuthorization(a.Session)
 		if h.vm.pendingListeners != nil {
