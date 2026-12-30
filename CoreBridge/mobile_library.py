@@ -52,9 +52,13 @@ def apply(root: Path) -> None:
   for kind, cls in [('env', 'env'), ('hooks', 'hook'), ('commands', 'command'), ('subagents', 'subagent'), ('rules', 'rule')]:
     after(f'    const ed = el("div", "editor lib-editor lib-{cls}edit");', f'\n    if (phone.active()) phone.editor(ed, "{kind}", d);')
   replace('    if (p.description) ed.append(el("p", "lib-subagentdesc", p.description));', '    if (phone.active()) phone.actions(ed, "plugins", () => p);\n    if (p.description) ed.append(el("p", "lib-subagentdesc", p.description));')
-  for placeholder, count in [('owner/repo, a GitHub or GitLab link, any git repository\'s address, or a folder on this computer', 2), ('owner/repo, a git address, or a folder with a plugin or a marketplace.json', 1)]:
-    replace(f'inp.placeholder = t("{placeholder}");', f'inp.placeholder = phone.active() ? "GitHub · owner/repo" : t("{placeholder}");', count)
-  after('      const src = inp.value.trim();', '\n      if (phone.active() && src && !phone.repository(src)) return status("请使用 GitHub 仓库名或公开链接", "err");', 3)
+  for placeholder in ['owner/repo, a GitHub or GitLab link, any git repository\'s address, or a folder on this computer', 'owner/repo, a git address, or a folder with a plugin or a marketplace.json']:
+    replace(f'inp.placeholder = t("{placeholder}");', f'inp.placeholder = phone.active() ? "GitHub · owner/repo" : t("{placeholder}");')
+  skill_search = 't("Search skills.sh and GitHub, or enter owner/repo, a git address or a folder…")'
+  replace(skill_search, f'phone.active() ? "搜索技能或输入 GitHub · owner/repo" : {skill_search}')
+  repository_check = 'if (phone.active() && src && !phone.repository(src)) return status("请使用 GitHub 仓库名或公开链接", "err");'
+  after('      const src = inp.value.trim();', '\n      ' + repository_check, 2)
+  after('  async function findSkills(src) {', '\n    ' + repository_check)
   replace('const d = prefill || (s ? structuredClone(s) : { name: "", transport: "stdio",', 'const d = prefill || (s ? structuredClone(s) : { name: "", transport: phone.active() ? "http" : "stdio",')
   replace('const kindOf = () => segs([["stdio", t("Command")],', 'const kindOf = () => segs([...(phone.active() && s?.transport !== "stdio" ? [] : [["stdio", t("Command")]]),')
   after('    if (!s) head.append(el("span", "note", t("or paste its JSON anywhere here")));', '\n    if (phone.active()) phone.actions(ed, "mcp", () => d);')
