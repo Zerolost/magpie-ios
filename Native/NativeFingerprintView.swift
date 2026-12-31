@@ -6,6 +6,9 @@ struct NativeFingerprintView: View {
   @StateObject private var store: NativeFingerprintStore
   @State private var picking: Bool = false
   @State private var clearing: Bool = false
+  @State private var advanced: Bool = false
+  @State private var draft: [FingerprintModel] = []
+  @State private var viewing: FingerprintBatch?
   @State private var query: String = ""
   @Environment(\.scenePhase) private var phase: ScenePhase
   @Environment(\.accessibilityReduceMotion) private var reduced: Bool
@@ -26,7 +29,7 @@ struct NativeFingerprintView: View {
         reference
           .listRowBackground(LinearGradient(colors: [ink.opacity(0.13), Color.accentColor.opacity(0.065), NativePalette.card], startPoint: .topLeading, endPoint: .bottomTrailing))
       } footer: {
-        Text("参考数据来自 lm.ikale.io。首次下载约 8 MB，校验后保存在本机。检测时只向所选模型发送数字题，评分在本机完成。")
+        Text("参考数据来自 lm.ikale.io 或 jsdmirror 镜像。首次下载约 8 MB，校验后保存在本机。检测时只向所选模型发送数字题，评分在本机完成。")
       }
       if let issue: String = store.issue {
         Section {
@@ -35,15 +38,9 @@ struct NativeFingerprintView: View {
         }
       }
       setup
-      if !store.states.isEmpty {
-        Section("采样进度") {
-          ForEach(store.states.indices, id: \.self) { index in
-            LabeledContent("样本 \(index + 1)", value: FingerprintDetails.status(store.states[index]))
-          }
-        }
-      }
-      if let row: FingerprintRecord = store.result {
-        FingerprintDetails(row: row)
+      if let batch: FingerprintBatch = store.current {
+        if store.operation == "detect" { live(batch) }
+        else { summary(batch) }
       }
       if !store.history.isEmpty { history }
       Section {
@@ -59,13 +56,14 @@ struct NativeFingerprintView: View {
     .animation(reduced ? nil : .easeInOut(duration: 0.23), value: store.operation)
     .navigationTitle("模型指纹检测")
     .sheet(isPresented: $picking) { picker }
+    .sheet(item: $viewing) { batch in FingerprintReport(batch: batch) }
     .onAppear { if !store.busy && store.models.isEmpty { store.start("refresh", url: local) } }
-    .onDisappear { store.cancel() }
+    .onDisappear { store.cancel("interrupted") }
     .magpieOnChange(of: phase) { _, value in
-      if value == .background { store.cancel() }
+      if value == .background { store.cancel("interrupted") }
     }
     .magpieOnChange(of: model.localState) { _, _ in
-      store.cancel()
+      store.cancel("interrupted")
       store.models = []
       store.start("refresh", url: local)
     }
@@ -111,9 +109,18 @@ struct NativeFingerprintView: View {
 
   private var setup: some View {
     Section {
-      Button { query = ""; picking = true } label: {
+      Button {
+        query = ""
+        draft = store.selected
+        picking = true
+      } label: {
         HStack {
-          Text(store.selected.isEmpty ? "选择模型" : store.selected).foregroundStyle(.primary).lineLimit(3)
+          VStack(alignment: .leading, spacing: 5) {
+            Text(store.selected.isEmpty ? "选择模型" : "已选择 \(store.selected.count) / 24 个模型").foregroundStyle(.primary)
+            if !store.selected.isEmpty {
+              Text(store.selected.map(\.id).joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+            }
+          }
           Spacer()
           Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
         }
@@ -122,134 +129,164 @@ struct NativeFingerprintView: View {
         Text("未发现可用模型，请先添加供应商并启用模型。").font(.footnote).foregroundStyle(.secondary)
       }
       Group {
-        Picker("请求接口", selection: $store.format) {
-          ForEach(FingerprintFormat.allCases, id: \.self) { item in Text(item.title).tag(item) }
+        Picker("请求接口", selection: Binding<FingerprintFormat?>(get: { store.automatic ? nil : store.format }, set: { format in
+          store.automatic = format == nil
+          if let format { store.format = format }
+        })) {
+          Text("自动").tag(nil as FingerprintFormat?)
+          ForEach(FingerprintFormat.allCases, id: \.self) { item in Text(item.title).tag(Optional(item)) }
         }
         Picker("采样次数", selection: $store.count) {
           Text("1 次 · 快速").tag(1)
           Text("2 次 · 初步").tag(2)
           Text("3 次 · 完整").tag(3)
-        }
-        Toggle("流式响应", isOn: $store.stream)
+        }.disabled(store.options.strict)
+        Toggle("要求 3 条样本均完整", isOn: $store.options.strict)
+          .magpieOnChange(of: store.options.strict) { _, strict in if strict { store.count = 3 } }
+        DisclosureGroup("高级设置", isExpanded: $advanced) { controls }
       }.disabled(store.busy)
+      if let validation: String = store.validation { Label(validation, systemImage: "exclamationmark.circle").font(.footnote) }
+      LabeledContent("预计请求", value: "\(store.selected.count) × \(store.count) = \(store.selected.count * store.count) 次")
       if store.operation == "detect" {
-        HStack { ProgressView(); Text("正在检测"); Spacer(); Button("取消", role: .cancel) { store.cancel() } }
+        HStack { ProgressView(); Text("正在检测"); Spacer(); Button("取消任务", role: .cancel) { store.cancel() } }
       } else {
-        Button { store.start("detect", url: local) } label: {
-          Label(store.result == nil ? "开始检测" : "重新检测", systemImage: "waveform.path.ecg").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5)
+        Button {
+          withAnimation(reduced ? nil : .easeInOut(duration: 0.23)) { advanced = false }
+          store.start("detect", url: local)
+        } label: {
+          Label(store.current == nil ? "开始检测" : "重新检测", systemImage: "waveform.path.ecg").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5)
         }.buttonStyle(.borderedProminent).disabled(!store.ready || local == nil).accessibilityIdentifier("magpie.fingerprint.run")
       }
     } header: {
       HStack {
-        Text("本机网关")
+        Text("本机网关 · 运行设置")
         Spacer()
         if store.operation == "refresh" { ProgressView() }
         else { Button("刷新模型") { store.start("refresh", url: local) }.disabled(store.busy || local == nil) }
       }
     } footer: {
-      Text("将依次发起 \(store.count) 次模型请求，可能产生费用。3 份有效回复才有机会给出参考库内的概率。离开页面或切入后台会中止检测，已发出的请求仍可能计费。")
+      Text("同一批次共用 \(store.count) 道数字题。请求可能计费，离开页面或切入后台会中止任务。获得 3 份有效回复后才可能给出库内概率。")
     }
+  }
+
+  @ViewBuilder private var controls: some View {
+    Toggle("流式响应", isOn: $store.options.stream)
+    Picker("推理强度", selection: $store.options.effort) {
+      Text("默认").tag("default")
+      ForEach(["none", "minimal", "low", "medium", "high", "xhigh", "max"], id: \.self) { value in Text(value).tag(value) }
+    }
+    Picker("服务等级", selection: $store.options.serviceTier) {
+      Text("默认").tag("default")
+      ForEach(["flex", "fast", "ultrafast"], id: \.self) { value in Text(value).tag(value) }
+    }
+    Stepper("模型并行 \(store.options.targetParallel)", value: $store.options.targetParallel, in: 1...3)
+    Stepper("样本并行 \(store.options.sampleParallel)", value: $store.options.sampleParallel, in: 1...3)
+    HStack {
+      Text("总超时（秒）")
+      TextField("10–900", value: $store.options.deadlineSeconds, format: .number.grouping(.never))
+        .multilineTextAlignment(.trailing).keyboardType(.numberPad)
+    }
+    SecureField("可选 · 固定账号 ID 或名称", text: $store.options.account).textInputAutocapitalization(.never).autocorrectionDisabled()
+    Menu("客户端标识预设") {
+      Button("默认") { store.headerText = "" }
+      Button("Codex CLI") { store.headerText = "User-Agent: codex_cli_rs/0.169.0\noriginator: codex_cli_rs" }
+      Button("OpenCode") { store.headerText = "User-Agent: opencode/1.19.6\noriginator: opencode" }
+      Button("Cline") { store.headerText = "User-Agent: Cline/4.1.26\nHTTP-Referer: https://cline.bot\nX-Title: Cline" }
+      Button("Roo Code") { store.headerText = "User-Agent: RooCode/3.53.0\nHTTP-Referer: https://github.com/RooVetGit/Roo-Cline\nX-Title: Roo Code" }
+    }
+    TextField("自定义请求头", text: $store.headerText, axis: .vertical).lineLimit(2...6).font(.footnote.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
+    Text("支持 User-Agent、originator、HTTP-Referer 和 X-Title。需在供应商中配置 passHeaders。请勿输入密钥。账号和头值仅本批使用，历史仅保存是否固定及头名。").font(.caption).foregroundStyle(.secondary)
   }
 
   private var picker: some View {
     NavigationStack {
-      List(store.models.filter { query.isEmpty || $0.id.localizedCaseInsensitiveContains(query) }) { item in
-        Button {
-          store.choose(item)
-          picking = false
-        } label: {
-          HStack {
-            VStack(alignment: .leading, spacing: 5) {
-              Text(item.id).foregroundStyle(.primary)
-              Text(item.format.title).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if store.selected == item.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
+      List {
+        Section {
+          ForEach(store.models.filter { query.isEmpty || $0.id.localizedCaseInsensitiveContains(query) }) { item in
+            let checked: Bool = draft.contains(item)
+            Button {
+              if checked { draft.removeAll { $0.id == item.id } }
+              else if draft.count < 24 { draft.append(item) }
+            } label: {
+              HStack {
+                Image(systemName: checked ? "checkmark.circle.fill" : "circle").foregroundStyle(checked ? Color.accentColor : Color.secondary)
+                VStack(alignment: .leading, spacing: 5) {
+                  Text(item.id).foregroundStyle(.primary)
+                  Text(item.format.title).font(.caption).foregroundStyle(.secondary)
+                }
+              }
+            }.disabled(!checked && draft.count == 24).accessibilityValue(checked ? "已选择" : "未选择")
           }
+        } header: {
+          HStack { Text("已选择 \(draft.count) / 24"); Spacer(); Button("清空选择") { draft = [] } }
         }
       }
       .navigationTitle("选择模型")
       .navigationBarTitleDisplayMode(.inline)
       .searchable(text: $query, prompt: "模型或供应商")
-      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { picking = false } } }
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("取消") { picking = false } }
+        ToolbarItem(placement: .confirmationAction) { Button("完成") { store.select(draft); picking = false } }
+      }
     }
+  }
+
+  private func live(_ batch: FingerprintBatch) -> some View {
+    let finished: Int = batch.rows.filter { $0.result.decision != "running" }.count
+    let settled: Int = batch.rows.reduce(0) { $0 + $1.result.samples.filter(\.settled).count }
+    return Section("实时进度") {
+      VStack(alignment: .leading, spacing: 8) {
+        Text("\(finished)/\(batch.rows.count) 个模型完成 · \(settled)/\(store.states.count) 条采样已结束").font(.footnote).monospacedDigit()
+        ProgressView(value: Double(settled), total: Double(max(1, store.states.count))).tint(ink)
+          .animation(reduced ? nil : .easeInOut(duration: 0.23), value: settled)
+      }
+      ForEach(batch.rows) { row in
+        VStack(alignment: .leading, spacing: 6) {
+          Text(row.target).font(.subheadline.bold())
+          if row.result.decision != "running" { Text(row.result.summary).foregroundStyle(ink) }
+          else if row.result.samples.isEmpty { Text("正在加载参考库…").foregroundStyle(.secondary) }
+          else {
+            ForEach(row.result.samples.indices, id: \.self) { index in
+              let sample: FingerprintResult.Sample = row.result.samples[index]
+              LabeledContent("样本 \(index + 1) · \(sample.status)", value: "\(sample.numbers)/\(sample.expected)").font(.caption.monospacedDigit())
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func summary(_ batch: FingerprintBatch) -> some View {
+    Section {
+      ForEach(batch.rows) { row in
+        VStack(alignment: .leading, spacing: 5) {
+          Text(row.target).font(.subheadline).foregroundStyle(.secondary)
+          Text(row.result.summary).font(.headline)
+          Text("\(row.result.label) · \(row.result.used)/\(row.result.samples.count) 有效样本").font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      Button { viewing = batch } label: { Label("候选排名、采样证据与导出", systemImage: "doc.text.magnifyingglass") }
+        .accessibilityIdentifier("magpie.fingerprint.report")
+    } header: { Text("检测结果") } footer: { Text("排名仅供核查，无法证明模型身份。") }
   }
 
   private var history: some View {
     Section {
-      ForEach(store.history) { row in
-        NavigationLink {
-          List { FingerprintDetails(row: row) }.magpiePage().navigationTitle("检测详情")
-        } label: {
-          VStack(alignment: .leading, spacing: 4) {
-            Text(row.target).lineLimit(2)
-            Text(row.result.summary).font(.subheadline).foregroundStyle(.secondary)
-            Text(row.time, style: .relative).font(.caption).foregroundStyle(.secondary)
+      ForEach(store.history) { batch in
+        Button { viewing = store.current?.id == batch.id ? store.current : batch } label: {
+          VStack(alignment: .leading, spacing: 5) {
+            Text(batch.rows.map(\.target).joined(separator: " · ")).lineLimit(2).foregroundStyle(.primary)
+            Text(batch.rows.count == 1 ? batch.rows.first?.result.summary ?? "" : "\(batch.rows.count) 个模型 · \(batch.rows.filter { !$0.result.candidates.isEmpty }.count) 个有排名").font(.subheadline).foregroundStyle(.secondary)
+            Text(batch.time, style: .relative).font(.caption).foregroundStyle(.secondary)
           }
         }.disabled(store.busy)
+          .swipeActions(allowsFullSwipe: false) { Button("删除", role: .destructive) { store.clear(batch.id) }.disabled(store.busy) }
       }
       Button("清空历史", role: .destructive) { clearing = true }.disabled(store.busy)
         .confirmationDialog("清空本机的全部检测记录？", isPresented: $clearing, titleVisibility: .visible) {
           Button("清空历史", role: .destructive) { store.clear() }
           Button("取消", role: .cancel) {}
         }
-    } header: { Text("检测历史") } footer: { Text("本机最多保留 20 条结果摘要，不保存提示词和模型原始回复。") }
-  }
-}
-
-private struct FingerprintDetails: View {
-  let row: FingerprintRecord
-
-  static func status(_ raw: String) -> String {
-    switch raw {
-    case "queued": return "等待采样"
-    case "waiting": return "已发送"
-    case "streaming": return "接收中"
-    case "complete": return "完成"
-    case "truncated": return "回复截断"
-    case "cancelled": return "已取消"
-    default: return "请求失败"
-    }
-  }
-
-  var body: some View {
-    Section {
-      VStack(alignment: .leading, spacing: 6) {
-        Text(row.target).font(.subheadline).foregroundStyle(.secondary)
-        Text(row.result.summary).font(.title3.bold())
-        Text("\(row.format.title) · \(row.result.used)/\(row.result.samples.count) 份有效样本").font(.footnote).foregroundStyle(.secondary)
-        Text("参考库 \(String(row.version.prefix(10)))").font(.caption).foregroundStyle(.secondary)
-      }
-      ForEach(Array(row.result.candidates.enumerated()), id: \.offset) { rank, item in
-        VStack(alignment: .leading, spacing: 7) {
-          HStack {
-            Text("\(rank + 1)").font(.caption.bold()).foregroundStyle(.secondary)
-            Text(item.display_name).font(.subheadline.weight(.medium))
-            Spacer()
-            if let p: Double = item.probability, row.result.decision == "scored" {
-              Text(p, format: .percent.precision(.fractionLength(1))).monospacedDigit().font(.subheadline)
-            }
-          }
-          if let p: Double = item.probability, row.result.decision == "scored" {
-            ProgressView(value: min(1, max(0, p))).tint(rank == 0 ? Color.accentColor : Color.secondary)
-          }
-        }
-      }
-    } header: { Text("检测结果") } footer: {
-      Text(row.result.candidates.isEmpty ? "检查模型是否接受当前接口并能返回完整数字序列，再尝试检测。" : row.result.decision == "partial" ? "样本不足，只显示初步排序。" : "结果仅比较参考库内的候选模型，不能证明实际供应商或模型身份。")
-    }
-    Section("样本详情") {
-      ForEach(row.result.samples.indices, id: \.self) { index in
-        let sample: FingerprintResult.Sample = row.result.samples[index]
-        VStack(alignment: .leading, spacing: 4) {
-          LabeledContent("样本 \(index + 1)", value: Self.status(sample.state))
-          HStack {
-            Text("数字 \(sample.numbers)/\(sample.expected)")
-            Spacer()
-            if let latency: Int = sample.latency { Text("首包 \(latency) ms") }
-          }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-        }
-      }
-    }
+    } header: { Text("检测历史") } footer: { Text("左滑可删除单批。受保护的本机历史最多保留 20 批、1 MB。原始回复仅在本次结果页临时显示，不写入历史和导出文件。") }
   }
 }

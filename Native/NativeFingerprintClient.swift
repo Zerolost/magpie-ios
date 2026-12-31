@@ -44,31 +44,96 @@ struct FingerprintResult: Codable, Sendable {
     let display_name: String
     let family_name: String
     let probability: Double?
+    var score: Double?
     var id: String { model }
   }
 
+  struct Sequence: Codable, Sendable {
+    let autocorrelation: Double
+    let small_step_share: Double
+    let model_like: Bool
+  }
+
   struct Sample: Codable, Sendable {
-    let state: String
-    let numbers: Int
+    var state: String
+    var numbers: Int
     let expected: Int
-    let latency: Int?
+    var latency: Int?
+    var minimum: Int?
+    var elapsed: Int?
+    var provider: String?
+    var route: String?
+    var reported: String?
+    var failure: String?
+    var httpStatus: Int?
+    var outliers: Int?
+
+    var settled: Bool { !["queued", "waiting", "streaming"].contains(state) }
+    var status: String {
+      switch failure ?? state {
+      case "queued": return "排队中"
+      case "waiting": return "等待响应"
+      case "streaming": return "接收中"
+      case "complete": return "完成"
+      case "truncated": return "已截断"
+      case "cancelled": return "已取消"
+      case "interrupted": return "已中断"
+      case "route": return "实际路由已变化"
+      case "short": return "数字不足"
+      case "refused": return "拒绝回答"
+      case "timeout": return "超时"
+      case "limit": return "响应过长"
+      case "invalid", "incomplete": return "响应不完整"
+      case "network": return "连接失败"
+      case "http": return "HTTP \(httpStatus ?? 0)"
+      default: return "请求失败"
+      }
+    }
   }
 
   let decision: String
   let used: Int
   let candidates: [Candidate]
-  let samples: [Sample]
+  var samples: [Sample]
+  var sequence: Sequence?
+  var method: String?
+  var probabilityStatus: String?
+
+  var label: String {
+    switch decision {
+    case "scored": return "已评分"
+    case "partial": return "部分样本"
+    case "not_model": return "序列不符合检测假设"
+    case "route_changed": return "实际路由已变化"
+    case "cancelled": return "已取消"
+    case "interrupted": return "已中断"
+    case "timeout": return "批次超时"
+    case "analysis_error": return "评分失败"
+    default: return "不可评分"
+    }
+  }
 
   var summary: String {
     switch decision {
     case "scored", "partial": return candidates.first?.display_name ?? "无匹配结果"
     case "not_model": return "回复缺少可识别的模型特征"
-    default: return "有效样本不足"
+    case "unscorable": return "有效样本不足"
+    default: return label
     }
   }
 }
 
+struct FingerprintChallenge: Codable, Sendable {
+  let expected_count: Int
+  let prompt: String
+}
+
 struct FingerprintEvent: Decodable, Sendable {
+  let challenges: [FingerprintChallenge]?
+  let target: Int?
+  let detail: FingerprintResult.Sample?
+  let replies: [String]?
+  let done: Bool?
   let models: [FingerprintModel]?
   let bank: FingerprintBank?
   let missing: Bool?
@@ -80,10 +145,45 @@ struct FingerprintEvent: Decodable, Sendable {
 
 struct FingerprintCommand: Encodable, Sendable {
   let action: String
-  var model: String = ""
-  var format: FingerprintFormat = .chat
+  struct Target: Encodable, Sendable {
+    let model: String
+    let format: FingerprintFormat
+  }
+  var targets: [Target] = []
   var count: Int = 3
   var stream: Bool = true
+  var strict: Bool = false
+  var effort: String = "default"
+  var serviceTier: String = "default"
+  var targetParallel: Int = 2
+  var sampleParallel: Int = 3
+  var deadlineSeconds: Int = 300
+  var account: String = ""
+  var headers: [String: String] = [:]
+}
+
+struct FingerprintSettings: Codable, Sendable {
+  let stream: Bool
+  let strict: Bool
+  let effort: String
+  let serviceTier: String
+  let targetParallel: Int
+  let sampleParallel: Int
+  let deadlineSeconds: Int
+  let pinned: Bool
+  let headerNames: [String]
+
+  init(_ command: FingerprintCommand) {
+    stream = command.stream
+    strict = command.strict
+    effort = command.effort
+    serviceTier = command.serviceTier
+    targetParallel = command.targetParallel
+    sampleParallel = command.sampleParallel
+    deadlineSeconds = command.deadlineSeconds
+    pinned = !command.account.isEmpty
+    headerNames = command.headers.keys.sorted()
+  }
 }
 
 struct FingerprintIssue: LocalizedError {
@@ -103,15 +203,16 @@ struct FingerprintIssue: LocalizedError {
 }
 
 enum NativeFingerprintClient {
-  static func perform(_ command: FingerprintCommand, local: URL?, progress: @escaping @MainActor @Sendable (Int, String) -> Void) async throws -> FingerprintEvent {
+  static func perform(_ command: FingerprintCommand, local: URL?, progress: @escaping @MainActor @Sendable (FingerprintEvent) -> Void) async throws -> FingerprintEvent {
     let client: NativeRequestClient = try NativeRequestClient.client(for: .local(local))
     let config: URLSessionConfiguration = .ephemeral
     config.httpCookieStorage = nil
     config.urlCredentialStorage = nil
     config.urlCache = nil
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
-    config.timeoutIntervalForRequest = 370
-    config.timeoutIntervalForResource = 390
+    let duration: TimeInterval = TimeInterval(command.deadlineSeconds)
+    config.timeoutIntervalForRequest = max(370, duration + 65)
+    config.timeoutIntervalForResource = max(390, duration + 90)
     let session: URLSession = URLSession(configuration: config, delegate: NativeLocalWeb(), delegateQueue: nil)
     defer { session.invalidateAndCancel() }
     return try await withTaskCancellationHandler {
@@ -143,11 +244,8 @@ enum NativeFingerprintClient {
         let event: FingerprintEvent = try JSONDecoder().decode(FingerprintEvent.self, from: buffer)
         buffer.removeAll(keepingCapacity: true)
         if let error: String = event.error { throw FingerprintIssue(code: error) }
-        if let index: Int = event.sample, let state: String = event.state {
-          await progress(index, state)
-        } else {
-          return event
-        }
+        if command.action != "detect" || event.done == true { return event }
+        await progress(event)
       }
       throw FingerprintIssue(code: "incomplete")
     } onCancel: {
