@@ -1,159 +1,230 @@
 name: iOS Full unsigned (pinned Go core)
-
 on:
   workflow_dispatch:
     inputs:
       bundle_id:
-        description: 'Bundle ID for later local certificate signing'
-        type: string
+        description: Bundle ID
         required: true
+        type: string
         default: com.magpie.client
       catalog_baseline:
-        description: 'Catalog production performance baseline revision'
-        type: string
+        description: Catalog baseline
         required: true
-        default: HEAD^
-
+        type: string
+        default: 933a7b40ad074afcd5fcadba6f5e3ba775fe1820
 permissions:
   contents: read
-
 concurrency:
-  group: ios-full-unsigned-${{ github.ref }}
+  group: ios-full-${{ github.ref }}
   cancel-in-progress: false
-
 defaults:
   run:
     shell: bash
-
 env:
-  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-  GOTOOLCHAIN: local
   UPSTREAM_DIR: build/upstream
-  PROJECT_FILE: MagpieFull.xcodeproj
-  SCHEME: MagpieFull
-  CONFIGURATION: Release
-  MAGPIE_BUNDLE_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_id || 'com.magpie.client' }}
-
+  GOTOOLCHAIN: local
+  GOMAXPROCS: '2'
+  GOFLAGS: -p=2
+  CATALOG_BASELINE: 933a7b40ad074afcd5fcadba6f5e3ba775fe1820
+  MAGPIE_CATALOG_FALLBACK: 933a7b40ad074afcd5fcadba6f5e3ba775fe1820
+  MAGPIE_BUNDLE_ID: com.magpie.client
 jobs:
-  unsigned:
-    name: Test and package unsigned device IPA (${{ matrix.edition }})
-    strategy:
-      fail-fast: false
-      matrix:
-        edition: [standard, extended]
-    env:
-      MAGPIE_IOS_PYTHON: ${{ matrix.edition == 'extended' && '1' || '0' }}
-    runs-on: ${{ github.run_attempt == 3 && 'macos-15-intel' || ((github.run_attempt == 1 && matrix.edition == 'standard') || (github.run_attempt == 2 && matrix.edition == 'extended')) && 'macos-26' || 'macos-15' }}
+  acceptance:
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
-      - name: Check out the triggering commit without persisting a token
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Require a new owner dispatch
+        env:
+          BASE: ${{ inputs.catalog_baseline }}
+          BID: ${{ inputs.bundle_id }}
+        run: |
+          test "$GITHUB_REPOSITORY" = Zerolost/magpie-ios
+          test "$GITHUB_REF" = refs/heads/verify/218-148-dd8d3eced40c4414
+          test "$GITHUB_ACTOR" = Zerolost && test "$GITHUB_TRIGGERING_ACTOR" = Zerolost || exit 1
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$BASE" = "$CATALOG_BASELINE"
+          test "$BID" = "$MAGPIE_BUNDLE_ID"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Check Xcode and prepare iOS 18.5 compatibility tests
-        run: bash ci/full/ensure-simulator.sh
-      - name: Set up Node.js 22.23.4
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.23.4
-      - name: Validate bundle ID and fetch the locked upstream revision
-        run: bash ci/full/prepare.sh source
-      - name: Install the upstream's exact Go toolchain
-        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+      - run: bash ci/full/prepare.sh source
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version-file: build/upstream/go.mod
           check-latest: false
           cache: false
-      - name: Build device and simulator core and generate Full project
-        id: core
-        run: bash ci/full/prepare.sh build
-      - name: Test local plugins, HTTPS web sharing and gateway requests
-        id: plugins
-        run: bash ci/full/test-plugins.sh
-      - name: Run production performance gates
-        id: performance
-        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
-        env:
-          CATALOG_BASELINE: ${{ github.event_name == 'push' && github.event.before || inputs.catalog_baseline || 'HEAD^' }}
-        run: bash ci/acceptance/performance.sh
-      - name: Report production and whole repository source size
-        id: size
-        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
-        run: python3 ci/full/code-size.py
-      - name: Record plugin and performance results before simulation
-        if: ${{ !cancelled() && steps.plugins.outcome == 'success' && steps.performance.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: magpie-checks-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.edition }}
-          path: |
-            build/full/tests/plugin-summary.json
-            build/acceptance/performance/summary.json
-          if-no-files-found: error
-          retention-days: 7
-      - name: Simulator unit and UI test gate
-        id: simulator
-        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
-        run: bash ci/test-ios.sh
-      - name: Collect simulator screenshots
-        if: always() && hashFiles('build/full/tests/Magpie.xcresult/Info.plist') != ''
-        run: xcrun xcresulttool export attachments --path build/full/tests/Magpie.xcresult --output-path build/full/screens
-      - name: Save simulator screenshots
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: magpie-screens-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.edition }}
-          path: |
-            build/full/screens
-            build/full/tests/summary.json
-            build/full/tests/page-timing.json
-            build/full/tests/plugin-summary.json
-            build/full/tests/legacy.json
-            build/full/tests/legacy17.json
-            build/full/tests/legacy16.json
-            build/full/tests/bench-mobile.json
-            build/full/tests/bench-mobile.log
-            build/full/tests/code-size.json
-            build/acceptance/performance
-            else/shared-backend-perf/runs/ci-catalog-sources-*/prepared.json
-            else/shared-backend-perf/runs/ci-catalog-sources-*/*.log
-            else/shared-backend-perf/runs/ci-catalog-production-*
-            !else/shared-backend-perf/runs/ci-catalog-production-*/go-cache/**
-            !else/shared-backend-perf/runs/ci-catalog-production-*/fixtures/**
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Archive and package unsigned IPA for local signing
-        if: ${{ success() && steps.plugins.outcome == 'success' && steps.performance.outcome == 'success' && steps.size.outcome == 'success' && steps.simulator.outcome == 'success' }}
-        run: bash ci/full/package.sh unsigned
-      - name: Encrypt extended package for local signing
-        if: success() && matrix.edition == 'extended'
+      - run: python3 CoreBridge/prepare.py
+      - run: bash ci/acceptance/modules.sh
+      - run: bash ci/full/test-plugins.sh
+      - run: bash ci/acceptance/performance.sh
+      - name: Cross-compile local browser probe
         run: |
-          directory=build/full/dist/unsigned
-          openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
-          "$openssl_bin" cms -encrypt -binary -aes-256-gcm -outform DER -in "$directory/MagpieFull-unsigned.ipa" -out "$directory/Extended.ipa.cms" -recip ci/full/extended-recipient.crt -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
-          test -s "$directory/Extended.ipa.cms"
-      - name: Upload encrypted extended archive
-        if: success() && matrix.edition == 'extended'
+          cp ci/acceptance/local_browser_test.go build/core/source/internal/plugin/local_browser_test.go
+          cd build/core/source
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -tags nogui -trimpath -ldflags='-s -w' -o "$RUNNER_TEMP/local-browser.test" ./internal/plugin
+  unsigned:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        edition: [standard, extended]
+    runs-on: ${{ matrix.edition == 'standard' && 'macos-26' || 'macos-15' }}
+    timeout-minutes: 220
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      PROJECT_FILE: MagpieFull.xcodeproj
+      SCHEME: MagpieFull
+      CONFIGURATION: Release
+      MAGPIE_IOS_PYTHON: ${{ matrix.edition == 'extended' && '1' || '0' }}
+    steps:
+      - name: Reject partial retries and debug output
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "${RUNNER_DEBUG:-0}" != 1
+          test "$GITHUB_REF" = refs/heads/verify/218-148-dd8d3eced40c4414
+          test "$GITHUB_TRIGGERING_ACTOR" = Zerolost
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash ci/full/ensure-simulator.sh
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.4
+      - run: bash ci/full/prepare.sh source
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: build/upstream/go.mod
+          check-latest: false
+          cache: false
+      - run: bash ci/acceptance/native-static.sh
+      - name: Generate ephemeral recipient on this runner
+        if: matrix.edition == 'extended'
+        run: |
+          set +x
+          umask 077
+          bin="$(brew --prefix openssl@3)/bin/openssl"
+          mkdir -m 700 "$RUNNER_TEMP/oneshot"
+          "$bin" req -new -x509 -newkey rsa:3072 -nodes -days 1 -subj "/CN=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/OU=$GITHUB_SHA" -keyout "$RUNNER_TEMP/oneshot/runner.pem" -out "$RUNNER_TEMP/runner.crt" 2>/dev/null
+          "$bin" x509 -in "$RUNNER_TEMP/runner.crt" -noout -fingerprint -sha256
+      - name: Publish ephemeral certificate
+        if: matrix.edition == 'extended'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: magpie-extended-encrypted-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            build/full/dist/unsigned/Extended.ipa.cms
-            build/full/dist/unsigned/SHA256SUMS
-            build/full/dist/unsigned/build-manifest.json
+          name: magpie-key-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runner.crt
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
+      - name: Receive single-use envelope for this dispatch
+        if: matrix.edition == 'extended'
+        timeout-minutes: 62
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          box="$RUNNER_TEMP/oneshot"
+          trap 'rm -rf "$box"' EXIT
+          bin="$(brew --prefix openssl@3)/bin/openssl"
+          entry="ci/full/key-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.cms"
+          echo "Waiting for $entry"
+          end=$((SECONDS+3600))
+          while true; do
+            if git fetch --no-tags --quiet origin refs/heads/verify/218-148-dd8d3eced40c4414; then
+              tip=$(git rev-parse FETCH_HEAD)
+              if [[ "$tip" != "$GITHUB_SHA" ]]; then
+                test "$(git rev-parse "$tip^")" = "$GITHUB_SHA"
+                test "$(git diff --name-only "$GITHUB_SHA" "$tip")" = "$entry"
+                git show "$tip:$entry" > "$box/key.cms"
+                echo "Verified envelope from $tip"
+                break
+              fi
+            fi
+            test "$SECONDS" -lt "$end"
+            sleep 20
+          done
+          exec >/dev/null 2>&1
+          test "$(wc -c < "$box/key.cms")" -le 16384
+          "$bin" cms -decrypt -binary -inform DER -recip "$RUNNER_TEMP/runner.crt" -inkey "$box/runner.pem" -in "$box/key.cms" -out "$box/input.b64"
+          "$bin" base64 -d -A -in "$box/input.b64" -out "$box/input.pem"
+          "$bin" cms -decrypt -binary -inform DER -inkey "$box/input.pem" -in ci/full/input.cms -out "$box/input.tar.gz"
+          test -s "$box/input.tar.gz"
+          tar -xzf "$box/input.tar.gz"
+          test -s build/additional.py
+      - name: Build, test, benchmark, simulate and validate archive
+        run: |
+          set -euo pipefail
+          if [[ "$MAGPIE_IOS_PYTHON" == 1 ]]; then
+            umask 077
+            exec >"$RUNNER_TEMP/build.log" 2>&1
+            unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
+            printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          fi
+          bash ci/full/prepare.sh build
+          bash ci/full/test-plugins.sh
+          bash ci/acceptance/performance.sh
+          test "$(cat build/acceptance/performance/catalog-baseline-source.txt)" = "$CATALOG_BASELINE"
+          python3 ci/full/code-size.py
+          bash ci/test-ios.sh
+          if [[ -f build/full/tests/Magpie.xcresult/Info.plist ]]; then
+            xcrun xcresulttool export attachments --path build/full/tests/Magpie.xcresult --output-path build/full/screens
+          fi
+          if [[ "$MAGPIE_IOS_PYTHON" == 1 ]]; then python3 build/additional.py; fi
+          bash ci/full/package.sh unsigned
+          dir=build/full/dist/unsigned
+          test -s "$dir/MagpieFull-unsigned.ipa"
+          test -s "$dir/build-manifest.json"
+          test -s "$dir/SHA256SUMS"
+          if [[ "$MAGPIE_IOS_PYTHON" == 1 ]]; then
+            bin="$(brew --prefix openssl@3)/bin/openssl"
+            test "$(shasum -a 256 ci/full/extended-recipient.crt | cut -d' ' -f1)" = ddcda486d516fc738fa487aaf31b8954059efc06bb97ae5ab5c51de5ab39cdc9
+            python3 build/additional.py receipt
+            tar -C "$dir" -cf - MagpieFull-unsigned.ipa SHA256SUMS receipt.json | "$bin" cms -encrypt -binary -stream -aes-256-gcm -outform DER -out "$RUNNER_TEMP/result.cms" -recip ci/full/extended-recipient.crt -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+            test -s "$RUNNER_TEMP/result.cms"
+          fi
+      - name: Seal failure record
+        id: failure_record
+        if: failure() && matrix.edition == 'extended'
+        run: |
+          set -euo pipefail
+          exec >/dev/null 2>&1
+          test -s "$RUNNER_TEMP/build.log" || exit 1
+          test "$(shasum -a 256 ci/full/extended-recipient.crt | cut -d' ' -f1)" = ddcda486d516fc738fa487aaf31b8954059efc06bb97ae5ab5c51de5ab39cdc9
+          bin="$(brew --prefix openssl@3)/bin/openssl"
+          tail -c 16777216 "$RUNNER_TEMP/build.log" | gzip -c | "$bin" cms -encrypt -binary -aes-256-gcm -outform DER -out "$RUNNER_TEMP/failure.cms" -recip ci/full/extended-recipient.crt -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+          test -s "$RUNNER_TEMP/failure.cms"
+      - name: Deliver sealed failure record
+        if: failure() && matrix.edition == 'extended' && steps.failure_record.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: magpie-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/failure.cms
+          if-no-files-found: error
+          retention-days: 1
           compression-level: 0
-      - name: Upload only unsigned deliverables
+      - name: Deliver standard archive
         if: success() && matrix.edition == 'standard'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: magpie-full-unsigned-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.edition }}
+          name: magpie-full-unsigned-${{ github.run_id }}-${{ github.run_attempt }}-standard
           path: |
             build/full/dist/unsigned/MagpieFull-unsigned.ipa
             build/full/dist/unsigned/SHA256SUMS
             build/full/dist/unsigned/build-manifest.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
+          compression-level: 0
+      - name: Deliver sealed archive
+        if: success() && matrix.edition == 'extended'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: magpie-extended-encrypted-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/result.cms
+          if-no-files-found: error
+          retention-days: 1
           compression-level: 0
