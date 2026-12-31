@@ -12,7 +12,6 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/tidwall/gjson"
 	"github.com/yetone/magpie/internal/lastgood"
 	"github.com/yetone/magpie/internal/steady"
 	"golang.org/x/sys/unix"
@@ -133,50 +132,113 @@ func (r *iosRegistryReader) decode(path string, raw []byte) (iosNPMRegistryMap, 
 	return mapping, nil
 }
 
-func iosPlainRegistry(raw []byte) (iosNPMRegistryMap, bool) {
-	var mapping iosNPMRegistryMap
-	if len(raw) > 2<<20 || bytes.IndexByte(raw, '\\') >= 0 || !utf8.Valid(raw) || !json.Valid(raw) {
-		return mapping, false
-	}
-	root := gjson.Parse(string(raw))
-	if !root.IsObject() {
-		return mapping, false
-	}
-	valid := true
-	root.ForEach(func(key, value gjson.Result) bool {
-		var target *map[string]string
-		switch key.Str {
-		case "fingerprint":
-			valid = value.Type == gjson.String
-			mapping.Fingerprint = value.Str
-			return valid
-		case "packages":
-			target = &mapping.Packages
-		case "specs":
-			target = &mapping.Specs
-		case "commits":
-			target = &mapping.Commits
+type iosRegistryJSON string
+
+func (s *iosRegistryJSON) take(c byte) bool {
+	for len(*s) != 0 {
+		switch (*s)[0] {
+		case ' ', '\r', '\n', '\t':
+			*s = (*s)[1:]
 		default:
-			valid = false
-			return false
-		}
-		if *target != nil || !value.IsObject() {
-			valid = false
-			return false
-		}
-		entries := make(map[string]string, strings.Count(value.Raw, `"`)/4)
-		value.ForEach(func(name, path gjson.Result) bool {
-			if path.Type != gjson.String {
-				valid = false
+			if (*s)[0] != c {
 				return false
 			}
-			entries[name.Str] = path.Str
+			*s = (*s)[1:]
 			return true
-		})
-		*target = entries
-		return valid
-	})
-	return mapping, valid && mapping.Packages != nil
+		}
+	}
+	return false
+}
+
+func (s *iosRegistryJSON) text() (string, bool) {
+	if !s.take('"') {
+		return "", false
+	}
+	raw := string(*s)
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c == '"' {
+			*s = (*s)[i+1:]
+			return raw[:i], true
+		}
+		if c < 32 || c == '\\' {
+			break
+		}
+	}
+	return "", false
+}
+
+func (s *iosRegistryJSON) entries() (map[string]string, bool) {
+	if !s.take('{') {
+		return nil, false
+	}
+	head, _, ok := strings.Cut(string(*s), "}")
+	if !ok {
+		return nil, false
+	}
+	entries := make(map[string]string, min(4096, strings.Count(head, `"`)/4))
+	if s.take('}') {
+		return entries, true
+	}
+	for {
+		name, ok := s.text()
+		if !ok || !s.take(':') {
+			return nil, false
+		}
+		path, ok := s.text()
+		if !ok {
+			return nil, false
+		}
+		entries[name] = path
+		if !s.take(',') {
+			return entries, s.take('}')
+		}
+	}
+}
+
+func iosPlainRegistry(raw []byte) (iosNPMRegistryMap, bool) {
+	var mapping iosNPMRegistryMap
+	if len(raw) > 2<<20 || !utf8.Valid(raw) {
+		return mapping, false
+	}
+	s := iosRegistryJSON(raw)
+	if !s.take('{') {
+		return mapping, false
+	}
+	for {
+		name, ok := s.text()
+		if !ok || !s.take(':') {
+			return mapping, false
+		}
+		switch name {
+		case "fingerprint":
+			mapping.Fingerprint, ok = s.text()
+		case "packages":
+			if mapping.Packages != nil {
+				return mapping, false
+			}
+			mapping.Packages, ok = s.entries()
+		case "specs":
+			if mapping.Specs != nil {
+				return mapping, false
+			}
+			mapping.Specs, ok = s.entries()
+		case "commits":
+			if mapping.Commits != nil {
+				return mapping, false
+			}
+			mapping.Commits, ok = s.entries()
+		default:
+			return mapping, false
+		}
+		if !ok {
+			return mapping, false
+		}
+		if !s.take(',') {
+			break
+		}
+	}
+	return mapping, mapping.Packages != nil && s.take('}') && strings.Trim(string(s), " \t\n\r") == ""
 }
 
 func iosSimpleGitSpec(spec string) bool {
