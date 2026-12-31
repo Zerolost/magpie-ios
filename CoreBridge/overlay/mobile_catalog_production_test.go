@@ -143,6 +143,32 @@ func TestIOSCatalogProductionHostToolFailureIsolation(t *testing.T) {
 	}
 }
 
+func TestIOSCatalogProductionRegistryFastPath(t *testing.T) {
+	raw := []byte(" {\n \t\"packages\" : {\"x\":\"目录}一\",\"b\":\"\"}, \"fingerprint\":\"🪶\", \"specs\":{},\"commits\":{\"k\":\"v\"}}\r\n")
+	var want iosNPMRegistryMap
+	got, ok := iosPlainRegistry(raw)
+	if !ok || json.Unmarshal(raw, &want) != nil || !reflect.DeepEqual(got, want) {
+		t.Fatal("indented registry differs")
+	}
+	for i := range raw {
+		prefix := raw[:i]
+		if _, accepted := iosPlainRegistry(prefix); accepted && !json.Valid(prefix) {
+			t.Fatalf("accepted truncation at %d", i)
+		}
+	}
+	for i := range raw {
+		raw[i] = 0
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal("retained mutable bytes")
+	}
+	for _, invalid := range []string{`{"packages":{"x":"v",}}`, `{"packages":{},}`, `{"packages":{"x":"v" "b":"t"}}`, `{"packages":{}}{}`, "{\"packages\":{\"a\":\"\x01\"}}", "{\"packages\":{\"a\":\"\xff\"}}", `{"packages":{"x":"a\\b"}}`, `{"packages":{},"packages":{}}`} {
+		if _, accepted := iosPlainRegistry([]byte(invalid)); accepted {
+			t.Fatalf("expected fallback: %q", invalid)
+		}
+	}
+}
+
 func TestIOSCatalogProductionRegistryDecoding(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registry.json")
 	reader := iosRegistryReader{}

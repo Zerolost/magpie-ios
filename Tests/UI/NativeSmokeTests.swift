@@ -639,6 +639,10 @@ final class NativeSmokeTests: XCTestCase {
     for (key, title) in [("about", "关于 Magpie"), ("updates", "版本更新")] {
       let link: XCUIElement = app.descendants(matching: .any)["magpie.settings." + key].firstMatch
       let text: XCUIElement = app.staticTexts[title].firstMatch
+      for _ in 0..<6 {
+        if link.exists { break }
+        app.swipeUp()
+      }
       XCTAssertTrue(link.waitForExistence(timeout: 8))
       XCTAssertTrue(link.label.contains(title))
       func labelFrame() -> CGRect {
