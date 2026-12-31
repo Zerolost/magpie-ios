@@ -40,3 +40,50 @@ final class NativeFingerprintTests: XCTestCase {
     XCTAssertNotNil(store.issue)
   }
 }
+
+extension NativeFingerprintTests {
+  @MainActor
+  func testBatchOptionsAndHeaderGuard() {
+    let store: NativeFingerprintStore = NativeFingerprintStore(isolated: true)
+    let items: [FingerprintModel] = (0..<25).map { FingerprintModel(id: "first/model-\($0)", native_endpoints: [$0 == 0 ? "/v1/messages" : "/v1/responses"]) }
+    store.models = items
+    store.bank = FingerprintBank(builtAt: "v", models: 90, bytes: 1, source: "cache")
+    store.select([items[0]] + items)
+    XCTAssertTrue(store.ready)
+    XCTAssertEqual(store.command().targets.count, 24)
+    XCTAssertEqual(store.command().targets.first?.format, .messages)
+    XCTAssertEqual(store.command().targets.last?.format, .responses)
+    store.options.strict = true
+    store.count = 1
+    XCTAssertFalse(store.ready)
+    store.count = 3
+    store.headerText = "User-Agent: LocalTest\nuser-agent: Duplicate"
+    XCTAssertFalse(store.ready)
+    store.headerText = "Host: example.invalid"
+    XCTAssertFalse(store.ready)
+    store.headerText = "X-Title: LocalTest"
+    XCTAssertTrue(store.ready)
+    XCTAssertEqual(store.command().headers["x-title"], "LocalTest")
+  }
+
+  func testHistoryMigrationAndPrivateFields() throws {
+    let sample: FingerprintResult.Sample = FingerprintResult.Sample(state: "streaming", numbers: 2, expected: 200)
+    let pending: FingerprintResult = FingerprintResult(decision: "running", used: 0, candidates: [], samples: [sample])
+    let row: FingerprintRecord = FingerprintRecord(id: UUID(), time: Date(), target: "provider/a", format: .responses, version: "1", result: pending)
+    let legacy: Data = try JSONEncoder().encode([row])
+    var batch: FingerprintBatch = try XCTUnwrap(FingerprintBatch.decode(legacy).first)
+    batch.end("interrupted")
+    XCTAssertEqual(batch.rows.first?.result.samples.first?.state, "interrupted")
+    var plan: FingerprintCommand = FingerprintCommand(action: "detect")
+    plan.account = "fixture@example.invalid"
+    plan.headers = ["x-title": "local-only"]
+    let report: FingerprintBatch = FingerprintBatch(id: batch.id, time: batch.time, rows: batch.rows, settings: FingerprintSettings(plan), challenges: [], replies: [row.id: ["489,317,421"]])
+    for file: Data in [try report.export(), try JSONEncoder().encode([report])] {
+      let text: String = String(decoding: file, as: UTF8.self)
+      XCTAssertTrue(text.contains("x-title"))
+      XCTAssertFalse(text.contains("local-only"))
+      XCTAssertFalse(text.contains("@example.invalid"))
+      XCTAssertFalse(text.contains("489,317,421"))
+    }
+  }
+}

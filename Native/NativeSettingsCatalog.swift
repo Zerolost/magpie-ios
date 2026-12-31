@@ -105,8 +105,8 @@ struct NativeSettingsGroup: Identifiable {
     ]),
     Self(id: "数据", entries: [
       NativeSettingsEntry("magpie.settings.fingerprint", .push(.fingerprint), "touchid",
-        detail: "下载参考库，检测本机网关模型",
-        controls: ["更新指纹库", "开始检测", "检测历史"],
+        detail: "下载参考库，批量对比模型指纹",
+        controls: ["更新指纹库", "开始检测", "检测历史", "多模型对比", "采样进度", "请求头预设", "候选排名", "导出检测结果"],
         keywords: "lm.ikale.io lmfpd dubias fingerprint 鉴别 参考数据 云端下载"),
       NativeSettingsEntry("magpie.settings.files", .push(.files), "doc.on.doc",
         detail: "选择文件并分享给其他 App",
