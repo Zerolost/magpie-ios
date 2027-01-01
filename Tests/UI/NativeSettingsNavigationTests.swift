@@ -1,5 +1,25 @@
 import XCTest
 
+extension XCUIApplication {
+  @discardableResult
+  func enterSettingsQuery(_ text: String) -> XCUIElement {
+    let field: XCUIElement = searchFields.firstMatch
+    XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    field.tap()
+    let keyboard: XCUIElement = keyboards.firstMatch
+    if !keyboard.waitForExistence(timeout: 10) {
+      let active: XCUIElement = searchFields.firstMatch
+      XCTAssertTrue(active.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      active.tap()
+    }
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 15))
+    typeText(text)
+    let result: XCUIElement = searchFields.matching(NSPredicate(format: "value == %@", text)).firstMatch
+    XCTAssertTrue(result.waitForExistence(timeout: 15), "设置搜索未收到完整输入")
+    return result
+  }
+}
+
 final class NativeSettingsNavigationTests: XCTestCase {
   private func openSettings() -> XCUIApplication {
     continueAfterFailure = false
@@ -13,12 +33,25 @@ final class NativeSettingsNavigationTests: XCTestCase {
     return app
   }
 
+  func testFingerprintSettingsOffline() {
+    let app: XCUIApplication = openSettings()
+    app.enterSettingsQuery("lmfpd")
+    let items: XCUIElementQuery = app.descendants(matching: .any)
+    let link: XCUIElement = items["magpie.settings.fingerprint"].firstMatch
+    XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 15))
+    link.tap()
+    XCTAssertTrue(app.navigationBars["模型指纹检测"].waitForExistence(timeout: 15))
+    for name: String in ["update", "choose", "run"] {
+      let button: XCUIElement = items["magpie.fingerprint." + name].firstMatch
+      for _ in 0..<4 where !button.waitForExistence(timeout: 3) { app.swipeUp() }
+      XCTAssertTrue(button.exists, name)
+      XCTAssertFalse(button.isEnabled, name)
+    }
+  }
+
   func testSearchFiltersNestedSettingsAndOpensGateway() {
     let app: XCUIApplication = openSettings()
-    let search: XCUIElement = app.searchFields.firstMatch
-    XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 10))
-    search.tap()
-    search.typeText("api")
+    app.enterSettingsQuery("api")
     let items: XCUIElementQuery = app.descendants(matching: .any)
     XCTAssertTrue(items["magpie.settings.service"].firstMatch.waitForNonExistence(timeout: 5))
     let gateway: XCUIElement = items["magpie.settings.gateway"].firstMatch
@@ -34,10 +67,7 @@ final class NativeSettingsNavigationTests: XCTestCase {
 
   func testTailscaleSearchOpensPanelWithNetworkDisabledInTestingMode() {
     let app: XCUIApplication = openSettings()
-    let search: XCUIElement = app.searchFields.firstMatch
-    XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    search.tap()
-    search.typeText("magicdns")
+    app.enterSettingsQuery("magicdns")
     let entry: XCUIElement = app.descendants(matching: .any)["magpie.settings.tailscale"].firstMatch
     XCTAssertTrue(entry.wait(for: \.isHittable, toEqual: true, timeout: 8))
     entry.tap()
@@ -83,31 +113,24 @@ final class NativeSettingsNavigationTests: XCTestCase {
     XCTAssertTrue(picker.waitForExistence(timeout: 8))
     XCTAssertFalse(picker.isEnabled)
     back.tap()
-    let search: XCUIElement = app.searchFields.firstMatch
-    XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    search.tap()
-    search.typeText("zzzzzz")
+    app.enterSettingsQuery("zzzzzz")
     XCTAssertTrue(app.descendants(matching: .any)["magpie.settings.empty"].firstMatch.waitForExistence(timeout: 5))
     XCTAssertFalse(files.exists)
   }
 
   func testAppearanceSettingsKeepsControlsReachable() {
     let app: XCUIApplication = openSettings()
-    let search: XCUIElement = app.searchFields.firstMatch
-    XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    search.tap()
-    search.typeText("外观")
+    let search: XCUIElement = app.enterSettingsQuery("外观")
     let appearance: XCUIElement = app.buttons["magpie.settings.appearance"].firstMatch
-    let visible: NSPredicate = NSPredicate { _, _ in
-      guard search.value as? String == "外观", appearance.exists else { return false }
-      let frame: CGRect = appearance.frame
-      let keyboard: XCUIElement = app.keyboards.firstMatch
-      let bottom: CGFloat = keyboard.exists ? keyboard.frame.minY : app.frame.maxY
-      return frame.width > 44 && frame.height > 20 && frame.minY >= search.frame.maxY && frame.maxY <= bottom
-    }
-    let ready: XCTNSPredicateExpectation = XCTNSPredicateExpectation(predicate: visible, object: appearance)
-    guard XCTWaiter.wait(for: [ready], timeout: 15) == .completed else { return XCTFail("外观搜索结果未完整显示") }
-    XCTAssertTrue(appearance.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    XCTAssertTrue(appearance.wait(for: \.isHittable, toEqual: true, timeout: 15))
+    let keyboard: XCUIElement = app.keyboards.firstMatch
+    let bottom: CGFloat = keyboard.exists ? keyboard.frame.minY : app.frame.maxY
+    let top: CGFloat = search.frame.maxY
+    let frame: CGRect = appearance.frame
+    XCTAssertGreaterThan(frame.width, 44)
+    XCTAssertGreaterThan(frame.height, 20)
+    XCTAssertGreaterThanOrEqual(frame.minY, top, "外观入口与搜索框重叠")
+    XCTAssertLessThanOrEqual(frame.maxY, bottom, "外观入口被键盘遮住")
     appearance.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     XCTAssertTrue(app.navigationBars["外观与动画"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.descendants(matching: .any)["magpie.appearance.scheme"].firstMatch.waitForExistence(timeout: 5))
@@ -133,10 +156,7 @@ final class NativeSettingsNavigationTests: XCTestCase {
 
   func testUpdatesSettingsKeepsNetworkDisabledInTestingMode() {
     let app: XCUIApplication = openSettings()
-    let search: XCUIElement = app.searchFields.firstMatch
-    XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    search.tap()
-    search.typeText("自动检查更新")
+    app.enterSettingsQuery("自动检查更新")
     let updates: XCUIElement = app.descendants(matching: .any)["magpie.settings.updates"].firstMatch
     XCTAssertTrue(updates.wait(for: \.isHittable, toEqual: true, timeout: 8))
     updates.tap()
@@ -156,10 +176,7 @@ final class NativeSettingsNavigationTests: XCTestCase {
 
   func testStorageSettingsSeparatesCacheFromPluginData() {
     let app: XCUIApplication = openSettings()
-    let search: XCUIElement = app.searchFields.firstMatch
-    XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    search.tap()
-    search.typeText("插件数据")
+    app.enterSettingsQuery("插件数据")
     let storage: XCUIElement = app.descendants(matching: .any)["magpie.settings.storage"].firstMatch
     XCTAssertTrue(storage.wait(for: \.isHittable, toEqual: true, timeout: 8))
     storage.tap()

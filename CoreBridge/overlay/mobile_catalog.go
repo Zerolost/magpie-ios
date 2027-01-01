@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
-	"github.com/tidwall/gjson"
 	"github.com/yetone/magpie/internal/lastgood"
 	"github.com/yetone/magpie/internal/steady"
 	"golang.org/x/sys/unix"
@@ -69,50 +69,97 @@ func (r *iosRegistryReader) read(path string) (iosNPMRegistryMap, error) {
 }
 
 func (r *iosRegistryReader) readAt(ctx context.Context, base string, dir int) (iosNPMRegistryMap, error) {
-	var empty iosNPMRegistryMap
-	const name = "npm-packages.json"
-	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
-	if err == unix.ENOENT {
-		return empty, nil
+	entry := &iosCatalogDirectory{base: base, fd: dir}
+	defer entry.closeRegistry()
+	return r.readDirectory(ctx, entry)
+}
+
+const iosRegistryFile = "npm-packages.json"
+
+func (entry *iosCatalogDirectory) openRegistry() error {
+	if entry.registry != nil {
+		var current unix.Stat_t
+		if unix.Fstatat(entry.fd, iosRegistryFile, &current, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+			iosSameCatalogNode(current, entry.registry.stat) && current.Size == entry.registry.stat.Size {
+			return nil
+		}
+		entry.closeRegistry()
 	}
+	fd, err := unix.Openat(entry.fd, iosRegistryFile, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
 	if err != nil {
+		return err
+	}
+	file := &iosCatalogFile{fd: fd}
+	if err := unix.Fstat(fd, &file.stat); err != nil {
+		unix.Close(fd)
+		return err
+	}
+	if file.stat.Mode&unix.S_IFMT != unix.S_IFREG || file.stat.Size <= 0 {
+		unix.Close(fd)
+		return errors.New("invalid registry file")
+	}
+	entry.registry = file
+	return nil
+}
+
+func (r *iosRegistryReader) readDirectory(ctx context.Context, entry *iosCatalogDirectory) (iosNPMRegistryMap, error) {
+	var empty iosNPMRegistryMap
+	if err := ctx.Err(); err != nil {
 		return empty, err
 	}
-	defer unix.Close(fd)
-	var stat unix.Stat_t
-	if err = unix.Fstat(fd, &stat); err != nil {
+	if err := entry.openRegistry(); err != nil {
+		if err == unix.ENOENT {
+			return empty, nil
+		}
 		return empty, err
-	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Size <= 0 {
-		return empty, errors.New("invalid registry file")
 	}
 	buffer := iosTakeCatalogBuffer()
 	defer buffer.release()
-	raw := buffer[:0]
+	raw, err := iosReadCatalogFile(ctx, entry.registry.fd, entry.registry.stat.Size, buffer[:])
+	if err != nil {
+		entry.closeRegistry()
+		return empty, err
+	}
+	return r.decode(entry.base+"/"+iosRegistryFile, raw)
+}
+
+func iosReadCatalogFile(ctx context.Context, fd int, size int64, scratch []byte) ([]byte, error) {
+	if size <= 0 {
+		return nil, io.ErrUnexpectedEOF
+	}
+	data := scratch[:cap(scratch)]
+	if size >= int64(len(data)) && size <= 2<<20 {
+		data = make([]byte, int(size)+1)
+	}
+	used := 0
 	for {
-		if err = ctx.Err(); err != nil {
-			return empty, err
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		if len(raw) == cap(raw) {
-			raw = append(raw, 0)
-			raw = raw[:len(raw)-1]
+		if used == len(data) {
+			data = append(data, 0)
+			data = data[:cap(data)]
 		}
-		n, readErr := unix.Read(fd, raw[len(raw):cap(raw)])
-		if readErr == unix.EINTR {
+		remaining := size - int64(used)
+		dst := data[used:]
+		if remaining < int64(len(dst)) {
+			dst = dst[:remaining+1]
+		}
+		n, err := unix.Pread(fd, dst, int64(used))
+		if err == unix.EINTR {
 			continue
 		}
-		if readErr != nil {
-			return empty, readErr
+		if err != nil {
+			return nil, err
+		}
+		if int64(n) > remaining || n == 0 && remaining != 0 {
+			return nil, io.ErrUnexpectedEOF
 		}
 		if n == 0 {
-			break
+			return data[:used], ctx.Err()
 		}
-		raw = raw[:len(raw)+n]
+		used += n
 	}
-	if int64(len(raw)) != stat.Size {
-		return empty, io.ErrUnexpectedEOF
-	}
-	return r.decode(base+"/"+name, raw)
 }
 
 func (r *iosRegistryReader) decode(path string, raw []byte) (iosNPMRegistryMap, error) {
@@ -133,50 +180,113 @@ func (r *iosRegistryReader) decode(path string, raw []byte) (iosNPMRegistryMap, 
 	return mapping, nil
 }
 
-func iosPlainRegistry(raw []byte) (iosNPMRegistryMap, bool) {
-	var mapping iosNPMRegistryMap
-	if len(raw) > 2<<20 || bytes.IndexByte(raw, '\\') >= 0 || !utf8.Valid(raw) || !json.Valid(raw) {
-		return mapping, false
-	}
-	root := gjson.Parse(string(raw))
-	if !root.IsObject() {
-		return mapping, false
-	}
-	valid := true
-	root.ForEach(func(key, value gjson.Result) bool {
-		var target *map[string]string
-		switch key.Str {
-		case "fingerprint":
-			valid = value.Type == gjson.String
-			mapping.Fingerprint = value.Str
-			return valid
-		case "packages":
-			target = &mapping.Packages
-		case "specs":
-			target = &mapping.Specs
-		case "commits":
-			target = &mapping.Commits
+type iosRegistryJSON string
+
+func (s *iosRegistryJSON) take(c byte) bool {
+	for len(*s) != 0 {
+		switch (*s)[0] {
+		case ' ', '\r', '\n', '\t':
+			*s = (*s)[1:]
 		default:
-			valid = false
-			return false
-		}
-		if *target != nil || !value.IsObject() {
-			valid = false
-			return false
-		}
-		entries := make(map[string]string, strings.Count(value.Raw, `"`)/4)
-		value.ForEach(func(name, path gjson.Result) bool {
-			if path.Type != gjson.String {
-				valid = false
+			if (*s)[0] != c {
 				return false
 			}
-			entries[name.Str] = path.Str
+			*s = (*s)[1:]
 			return true
-		})
-		*target = entries
-		return valid
-	})
-	return mapping, valid && mapping.Packages != nil
+		}
+	}
+	return false
+}
+
+func (s *iosRegistryJSON) text() (string, bool) {
+	if !s.take('"') {
+		return "", false
+	}
+	raw := string(*s)
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c == '"' {
+			*s = (*s)[i+1:]
+			return raw[:i], true
+		}
+		if c < 32 || c == '\\' {
+			break
+		}
+	}
+	return "", false
+}
+
+func (s *iosRegistryJSON) entries() (map[string]string, bool) {
+	if !s.take('{') {
+		return nil, false
+	}
+	head, _, ok := strings.Cut(string(*s), "}")
+	if !ok {
+		return nil, false
+	}
+	entries := make(map[string]string, min(4096, strings.Count(head, `"`)/4))
+	if s.take('}') {
+		return entries, true
+	}
+	for {
+		name, ok := s.text()
+		if !ok || !s.take(':') {
+			return nil, false
+		}
+		path, ok := s.text()
+		if !ok {
+			return nil, false
+		}
+		entries[name] = path
+		if !s.take(',') {
+			return entries, s.take('}')
+		}
+	}
+}
+
+func iosPlainRegistry(raw []byte) (iosNPMRegistryMap, bool) {
+	var mapping iosNPMRegistryMap
+	if len(raw) > 2<<20 || !utf8.Valid(raw) {
+		return mapping, false
+	}
+	s := iosRegistryJSON(raw)
+	if !s.take('{') {
+		return mapping, false
+	}
+	for {
+		name, ok := s.text()
+		if !ok || !s.take(':') {
+			return mapping, false
+		}
+		switch name {
+		case "fingerprint":
+			mapping.Fingerprint, ok = s.text()
+		case "packages":
+			if mapping.Packages != nil {
+				return mapping, false
+			}
+			mapping.Packages, ok = s.entries()
+		case "specs":
+			if mapping.Specs != nil {
+				return mapping, false
+			}
+			mapping.Specs, ok = s.entries()
+		case "commits":
+			if mapping.Commits != nil {
+				return mapping, false
+			}
+			mapping.Commits, ok = s.entries()
+		default:
+			return mapping, false
+		}
+		if !ok {
+			return mapping, false
+		}
+		if !s.take(',') {
+			break
+		}
+	}
+	return mapping, mapping.Packages != nil && s.take('}') && strings.Trim(string(s), " \t\n\r") == ""
 }
 
 func iosSimpleGitSpec(spec string) bool {
@@ -380,32 +490,11 @@ func iosPackageManifestAtRootContext(ctx context.Context, base, root string, dir
 	}
 	buffer := iosTakeCatalogBuffer()
 	defer buffer.release()
-	data := buffer[:]
-	if stat.Size >= int64(len(data)) {
-		data = make([]byte, int(stat.Size)+1)
-	}
-	data = data[:int(stat.Size)+1]
-	read := 0
-	for read < len(data) {
-		if err := ctx.Err(); err != nil {
-			return "", false, err
-		}
-		n, err := unix.Read(fd, data[read:])
-		if err == unix.EINTR {
-			continue
-		}
-		if err != nil {
-			return "", false, ctx.Err()
-		}
-		if n == 0 {
-			break
-		}
-		read += n
-	}
-	if read != int(stat.Size) {
+	data, err := iosReadCatalogFile(ctx, fd, stat.Size, buffer[:])
+	if err != nil {
 		return "", false, ctx.Err()
 	}
-	name := iosCatalogManifestName(data[:read])
+	name := iosCatalogManifestName(data)
 	return name, name != "", ctx.Err()
 }
 
@@ -516,7 +605,91 @@ func (c *IOSCatalog) Resolve(spec string) string {
 	return root
 }
 
+type iosCatalogFile struct {
+	fd   int
+	stat unix.Stat_t
+}
+
+type iosCatalogDirectory struct {
+	base     string
+	fd       int
+	stat     unix.Stat_t
+	registry *iosCatalogFile
+}
+
+func iosSameCatalogNode(a, b unix.Stat_t) bool {
+	return a.Dev == b.Dev && a.Ino == b.Ino && a.Mode == b.Mode && a.Uid == b.Uid && a.Gid == b.Gid && a.Ctim == b.Ctim
+}
+
+func (entry *iosCatalogDirectory) closeRegistry() {
+	if entry.registry != nil {
+		unix.Close(entry.registry.fd)
+		entry.registry = nil
+	}
+}
+
+func (entry *iosCatalogDirectory) dispose() {
+	entry.closeRegistry()
+	unix.Close(entry.fd)
+}
+
+var iosIdleDirectory struct {
+	sync.Mutex
+	entry *iosCatalogDirectory
+	timer *time.Timer
+}
+
+func iosTakeDirectory(base string) *iosCatalogDirectory {
+	pool := &iosIdleDirectory
+	pool.Lock()
+	entry := pool.entry
+	pool.entry = nil
+	pool.Unlock()
+	if entry != nil {
+		var stat unix.Stat_t
+		if entry.base == base && unix.Lstat(base, &stat) == nil && iosSameCatalogNode(stat, entry.stat) {
+			return entry
+		}
+		entry.dispose()
+	}
+	fd, err := unix.Open(base, iosCatalogDirectoryFlags, 0)
+	if err != nil {
+		return nil
+	}
+	entry = &iosCatalogDirectory{base: base, fd: fd}
+	if unix.Fstat(fd, &entry.stat) != nil || entry.stat.Mode&unix.S_IFMT != unix.S_IFDIR {
+		unix.Close(fd)
+		return nil
+	}
+	return entry
+}
+
+func (entry *iosCatalogDirectory) release() {
+	pool := &iosIdleDirectory
+	pool.Lock()
+	if pool.entry != nil {
+		pool.Unlock()
+		entry.dispose()
+		return
+	}
+	pool.entry = entry
+	if pool.timer == nil {
+		pool.timer = time.AfterFunc(5*time.Second, func() {
+			pool.Lock()
+			idle := pool.entry
+			pool.entry = nil
+			pool.timer = nil
+			pool.Unlock()
+			if idle != nil {
+				idle.dispose()
+			}
+		})
+	}
+	pool.Unlock()
+}
+
 type iosCatalogResolver struct {
+	handle        *iosCatalogDirectory
 	ctx           context.Context
 	catalog       *IOSCatalog
 	base          string
@@ -529,8 +702,9 @@ func newIOSCatalogResolver(ctx context.Context, catalog *IOSCatalog) *iosCatalog
 }
 
 func (r *iosCatalogResolver) close() {
-	if r.directory >= 0 {
-		unix.Close(r.directory)
+	if r.handle != nil {
+		r.handle.release()
+		r.handle = nil
 		r.directory = -1
 	}
 }
@@ -567,8 +741,9 @@ func (r *iosCatalogResolver) resolve(entry Entry) (string, error) {
 		}
 		r.rootAttempted = true
 		if filepath.IsAbs(r.base) {
-			if fd, err := unix.Open(r.base, iosCatalogDirectoryFlags, 0); err == nil {
-				r.directory = fd
+			r.handle = iosTakeDirectory(r.base)
+			if r.handle != nil {
+				r.directory = r.handle.fd
 			}
 		}
 		if err := r.ctx.Err(); err != nil {
@@ -580,7 +755,7 @@ func (r *iosCatalogResolver) resolve(entry Entry) (string, error) {
 		return "", nil
 	}
 	if !r.catalog.loaded {
-		mapping, readErr := iosRegistry.readAt(r.ctx, r.base, r.directory)
+		mapping, readErr := iosRegistry.readDirectory(r.ctx, r.handle)
 		if err := r.ctx.Err(); err != nil {
 			return "", err
 		}

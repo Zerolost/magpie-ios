@@ -32,10 +32,7 @@ final class NativeUpdatePromptTests: XCTestCase {
     let settings: XCUIElement = app.tabBars.buttons["设置"].firstMatch
     XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 15))
     settings.tap()
-    let search: XCUIElement = app.searchFields.firstMatch
-    XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    search.tap()
-    search.typeText("自动检查更新")
+    app.enterSettingsQuery("自动检查更新")
     if app.keyboards.firstMatch.exists {
       let submit: XCUIElement = app.keyboards.buttons.matching(NSPredicate(format: "label IN %@", ["搜索", "Search", "return", "换行", "完成"])).firstMatch
       if submit.exists { submit.tap() }

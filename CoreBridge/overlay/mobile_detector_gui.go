@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -17,11 +18,25 @@ import (
 )
 
 type deviceProbeRequest struct {
-	Action string    `json:"action"`
+	Action   string              `json:"action"`
+	Model    string              `json:"model"`
+	Format   lmfpd.API           `json:"format"`
+	Count    int                 `json:"count"`
+	Stream   bool                `json:"stream"`
+	Targets  []deviceProbeTarget `json:"targets"`
+	Strict   bool                `json:"strict"`
+	Effort   string              `json:"effort"`
+	Tier     string              `json:"serviceTier"`
+	Parallel int                 `json:"targetParallel"`
+	Samples  int                 `json:"sampleParallel"`
+	Deadline int                 `json:"deadlineSeconds"`
+	Account  string              `json:"account"`
+	Headers  map[string]string   `json:"headers"`
+}
+
+type deviceProbeTarget struct {
 	Model  string    `json:"model"`
 	Format lmfpd.API `json:"format"`
-	Count  int       `json:"count"`
-	Stream bool      `json:"stream"`
 }
 
 type deviceProbeModel struct {
@@ -36,13 +51,24 @@ type deviceProbeSample struct {
 	Numbers  int    `json:"numbers"`
 	Expected int    `json:"expected"`
 	Latency  *int64 `json:"latency"`
+	Elapsed  int64  `json:"elapsed,omitempty"`
+	Minimum  int    `json:"minimum,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Route    string `json:"route,omitempty"`
+	Reported string `json:"reported,omitempty"`
+	Failure  string `json:"failure,omitempty"`
+	Status   int    `json:"httpStatus,omitempty"`
+	Outliers int    `json:"outliers,omitempty"`
 }
 
 type deviceProbeAnswer struct {
-	Decision   string                 `json:"decision"`
-	Used       int                    `json:"used"`
-	Candidates []lmfpd.AnalysisResult `json:"candidates"`
-	Samples    []deviceProbeSample    `json:"samples"`
+	Decision          string                 `json:"decision"`
+	Used              int                    `json:"used"`
+	Candidates        []lmfpd.AnalysisResult `json:"candidates"`
+	Samples           []deviceProbeSample    `json:"samples"`
+	Sequence          *lmfpd.Sequence        `json:"sequence,omitempty"`
+	Method            string                 `json:"method,omitempty"`
+	ProbabilityStatus string                 `json:"probabilityStatus,omitempty"`
 }
 
 var deviceProbeLock = make(chan struct{}, 1)
@@ -92,11 +118,12 @@ func deviceProbeModels(ctx context.Context, base string) ([]deviceProbeModel, er
 func deviceProbeResult(round *lmfpd.DetectResult) deviceProbeAnswer {
 	out := deviceProbeAnswer{Decision: "unscorable", Candidates: []lmfpd.AnalysisResult{}, Samples: []deviceProbeSample{}}
 	for _, s := range round.Samples {
-		out.Samples = append(out.Samples, deviceProbeSample{s.State, s.Count, s.ExpectedCount, s.FirstByteMs})
+		out.Samples = append(out.Samples, deviceProbeSample{State: s.State, Numbers: s.Count, Expected: s.ExpectedCount, Latency: s.FirstByteMs})
 	}
 	if a := round.Analysis; a != nil {
 		out.Decision = a.Decision
 		out.Used = a.UsedOutputs
+		out.Sequence, out.Method, out.ProbabilityStatus = a.Sequence, a.Evidence.Method, a.ProbabilityStatus
 		out.Candidates = append(out.Candidates, a.Results[:min(5, len(a.Results))]...)
 	}
 	return out
@@ -111,21 +138,28 @@ func nativeFingerprint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in deviceProbeRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 48<<10))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || !slices.Contains([]string{"status", "update", "models", "detect"}, in.Action) {
 		http.Error(w, "invalid request", 400)
 		return
 	}
-	if in.Action == "detect" && (in.Model == "" || in.Count < 1 || in.Count > 3 || !slices.Contains([]lmfpd.API{lmfpd.APIChatCompletions, lmfpd.APIResponses, lmfpd.APIMessages}, in.Format)) {
+	if in.Action == "detect" && !in.valid() {
 		http.Error(w, "invalid detection", 400)
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	enc := json.NewEncoder(w)
-	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)
+	timeout := 6 * time.Minute
+	if in.Action == "detect" {
+		timeout = time.Duration(in.Deadline+60) * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
+	var write sync.Mutex
 	send := func(v any) {
+		write.Lock()
+		defer write.Unlock()
 		if ctx.Err() != nil {
 			return
 		}
@@ -156,9 +190,11 @@ func nativeFingerprint(w http.ResponseWriter, r *http.Request) {
 			send(map[string]any{"models": rows})
 			return
 		}
-		if !slices.ContainsFunc(rows, func(row deviceProbeModel) bool { return row.ID == in.Model }) {
-			failProbe("model")
-			return
+		for _, target := range in.Targets {
+			if !slices.ContainsFunc(rows, func(row deviceProbeModel) bool { return row.ID == target.Model }) {
+				failProbe("model")
+				return
+			}
 		}
 	}
 	if in.Action == "status" {
@@ -186,18 +222,5 @@ func nativeFingerprint(w http.ResponseWriter, r *http.Request) {
 		send(map[string]any{"bank": info})
 		return
 	}
-	config := lmfpd.DetectConfig{BaseURL: base, APIKey: gateway.Token, Model: in.Model, API: in.Format, Count: in.Count, Parallel: 1, NoStream: !in.Stream, Timeout: 90 * time.Second}
-	var last [3]string
-	result, err := detector.Detect(ctx, config, lmfpd.OnSample(func(index int, sample lmfpd.Sample) {
-		if index < 0 || index >= in.Count || last[index] == sample.State {
-			return
-		}
-		last[index] = sample.State
-		send(map[string]any{"sample": index, "state": sample.State})
-	}))
-	if err != nil || result == nil {
-		failProbe("detect")
-		return
-	}
-	send(map[string]any{"result": deviceProbeResult(result), "bank": info})
+	in.run(ctx, base, detector, info, send)
 }
