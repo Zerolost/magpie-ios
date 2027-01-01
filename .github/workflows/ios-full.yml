@@ -39,7 +39,7 @@ jobs:
           BID: ${{ inputs.bundle_id }}
         run: |
           test "$GITHUB_REPOSITORY" = Zerolost/magpie-ios
-          test "$GITHUB_REF" = refs/heads/verify/218-148-6cee5194b6136c56
+          test "$GITHUB_REF" = refs/heads/verify/218-fix-6ad2b22933fd03bd
           test "$GITHUB_ACTOR" = Zerolost && test "$GITHUB_TRIGGERING_ACTOR" = Zerolost || exit 1
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$BASE" = "$CATALOG_BASELINE"
@@ -86,7 +86,7 @@ jobs:
         run: |
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "${RUNNER_DEBUG:-0}" != 1
-          test "$GITHUB_REF" = refs/heads/verify/218-148-6cee5194b6136c56
+          test "$GITHUB_REF" = refs/heads/verify/218-fix-6ad2b22933fd03bd
           test "$GITHUB_TRIGGERING_ACTOR" = Zerolost
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -135,7 +135,7 @@ jobs:
           echo "Waiting for $entry"
           end=$((SECONDS+3600))
           while true; do
-            if git fetch --no-tags --quiet origin refs/heads/verify/218-148-6cee5194b6136c56; then
+            if git fetch --no-tags --quiet origin refs/heads/verify/218-fix-6ad2b22933fd03bd; then
               tip=$(git rev-parse FETCH_HEAD)
               if [[ "$tip" != "$GITHUB_SHA" ]]; then
                 test "$(git rev-parse "$tip^")" = "$GITHUB_SHA"
@@ -187,6 +187,23 @@ jobs:
             python3 build/additional.py receipt
             tar -C "$dir" -cf - MagpieFull-unsigned.ipa SHA256SUMS receipt.json | "$bin" cms -encrypt -binary -stream -aes-256-gcm -outform DER -out "$RUNNER_TEMP/result.cms" -recip ci/full/extended-recipient.crt -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
             test -s "$RUNNER_TEMP/result.cms"
+            python3 - <<'PY'
+            from pathlib import Path
+            import json,shutil,re
+            folder=Path('build/full/screens')
+            output=Path('build/full/selected')
+            output.mkdir(exist_ok=True)
+            for group in json.loads((folder/'manifest.json').read_bytes()):
+              for item in group.get('attachments',[]):
+                name=item['suggestedHumanReadableName']
+                m=re.match(r'(Magpie(?:Widget|Preview|Check)-[a-zA-Z0-9_-]+)',name)
+                if m:
+                  src=folder/item['exportedFileName']
+                  assert src.resolve().parent==folder.resolve() and src.stat().st_size<6000000
+                  if src.read_bytes().startswith(b'\x89PNG'):
+                    shutil.copyfile(src,output/(m[1]+'.png'))
+            PY
+            tar -C build/full/selected -czf - . | "$bin" cms -encrypt -binary -stream -aes-256-gcm -outform DER -out "$RUNNER_TEMP/screens.cms" -recip ci/full/extended-recipient.crt -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
           fi
       - name: Seal failure record
         id: failure_record
@@ -226,6 +243,16 @@ jobs:
         with:
           name: magpie-extended-encrypted-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/result.cms
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: Deliver sealed previews
+        if: success() && matrix.edition == 'extended'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: magpie-screens-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/screens.cms
           if-no-files-found: error
           retention-days: 1
           compression-level: 0

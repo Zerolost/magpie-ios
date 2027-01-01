@@ -27,25 +27,30 @@ struct FingerprintReport: View {
   var body: some View {
     NavigationStack {
       List {
-        if batch.rows.count == 1, let row: FingerprintRecord = batch.rows.first {
-          FingerprintDetails(row: row, replies: batch.replies[row.id] ?? [])
-        } else {
-          Section("同批模型对比") {
-            ForEach(batch.rows) { row in
-              NavigationLink {
-                List { FingerprintDetails(row: row, replies: batch.replies[row.id] ?? []) }
-                  .magpiePage().navigationTitle("检测详情").navigationBarTitleDisplayMode(.inline)
-              } label: { FingerprintHeading(row: row) }
+        Group {
+          if batch.rows.count == 1, let row: FingerprintRecord = batch.rows.first {
+            FingerprintDetails(row: row, replies: batch.replies[row.id] ?? [])
+          } else {
+            Section("同批模型对比") {
+              ForEach(batch.rows) { row in
+                NavigationLink {
+                  List { FingerprintDetails(row: row, replies: batch.replies[row.id] ?? []).listRowBackground(NativePalette.card) }
+                    .listStyle(.insetGrouped)
+                    .magpiePage().navigationTitle("检测详情").navigationBarTitleDisplayMode(.inline)
+                } label: { FingerprintHeading(row: row) }
+              }
             }
           }
+          parameters
+          Section {
+            Button { export(copy: true) } label: { Label("复制 JSON", systemImage: "doc.on.doc") }
+            Button { export(copy: false) } label: { Label("导出 JSON 文件", systemImage: "square.and.arrow.up") }
+            if let notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+          } footer: { Text("导出本批所有模型、题目、路由和评分信息。账号标识、头值与原始回答不会导出。") }
         }
-        parameters
-        Section {
-          Button { export(copy: true) } label: { Label("复制 JSON", systemImage: "doc.on.doc") }
-          Button { export(copy: false) } label: { Label("导出 JSON 文件", systemImage: "square.and.arrow.up") }
-          if let notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-        } footer: { Text("导出本批所有模型、题目、路由和评分信息。账号标识、头值与原始回答不会导出。") }
+        .listRowBackground(NativePalette.card)
       }
+      .listStyle(.insetGrouped)
       .magpiePage()
       .navigationTitle("检测结果")
       .navigationBarTitleDisplayMode(.inline)
@@ -123,6 +128,7 @@ private struct FingerprintHeading: View {
 }
 
 private struct FingerprintDetails: View {
+  @Environment(\.magpieAccent) private var accent: Color
   let row: FingerprintRecord
   let replies: [String]
   private var calibrated: Bool { row.result.decision == "scored" && row.result.candidates.first?.probability != nil }
@@ -177,7 +183,7 @@ private struct FingerprintDetails: View {
       }
       Text("\(item.family_name) · \(item.model)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
       if calibrated, let probability: Double = item.probability {
-        ProgressView(value: min(1, max(0, probability))).tint(rank == 0 ? Color.accentColor : Color.secondary)
+        ProgressView(value: min(1, max(0, probability))).tint(rank == 0 ? accent : Color.secondary)
       }
     }
   }

@@ -32,7 +32,7 @@ private struct NativeRootContent: View {
 
   var body: some View {
     rootTabs
-      .tint(NativeAccentChoice(rawValue: accentRawValue)?.color ?? .indigo)
+      .modifier(NativeAccentScope(choice: NativeAccentChoice(rawValue: accentRawValue) ?? .indigo))
       .magpieMotion(value: accentRawValue)
       .background(NativePalette.background.ignoresSafeArea())
       .magpieTabBehavior()

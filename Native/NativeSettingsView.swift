@@ -80,6 +80,7 @@ private struct NativeSettingsList: View {
   let isUITest: Bool
   let onOpenSync: () -> Void
   @State private var query: String = ""
+  @Environment(\.magpieAccent) private var accent: Color
 
   var body: some View {
     let groups: [NativeSettingsGroup] = NativeSettingsGroup.matching(query)
@@ -151,13 +152,13 @@ private struct NativeSettingsList: View {
   private func label(_ entry: NativeSettingsEntry, filtering: Bool) -> some View {
     Label {
       VStack(alignment: .leading, spacing: 3) {
-        Text(entry.action.title).foregroundStyle(.primary)
+        Text(entry.action.title).foregroundStyle(accent)
         if filtering {
           Text(entry.detail).font(.footnote).foregroundStyle(.secondary)
         }
       }
     } icon: {
-      Image(systemName: entry.symbol).foregroundStyle(.tint)
+      Image(systemName: entry.symbol).foregroundStyle(accent)
     }
   }
 
@@ -191,7 +192,9 @@ struct NativeActivitySheet: UIViewControllerRepresentable {
   }
 }
 
+@MainActor
 private struct NativeAboutScreen: View {
+  @ObservedObject private var icons: NativeAppIconModel = .shared
   let version: String
   private let build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
 
@@ -200,7 +203,7 @@ private struct NativeAboutScreen: View {
       Group {
         Section {
           VStack(spacing: 8) {
-            Image(NativeAppIconModel.shared.current == .classic ? "MagpieClassicPreview" : "MagpieIconPreview")
+            Image((icons.unverified ?? icons.current) == .classic ? "MagpieClassicPreview" : "MagpieIconPreview")
               .renderingMode(.original)
               .resizable()
               .scaledToFit()
@@ -209,6 +212,7 @@ private struct NativeAboutScreen: View {
               .shadow(color: .black.opacity(0.10), radius: 5, y: 3)
               .accessibilityHidden(true)
             Text("Magpie iOS").font(.title2.bold())
+            if icons.unverified != nil { Text("图标待系统确认").font(.caption).foregroundStyle(.secondary) }
             Text(verbatim: "\(version) (\(build))").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
           }
           .padding(.vertical, 12)
