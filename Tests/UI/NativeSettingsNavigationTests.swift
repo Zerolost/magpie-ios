@@ -41,6 +41,10 @@ final class NativeSettingsNavigationTests: XCTestCase {
     XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 15))
     link.tap()
     XCTAssertTrue(app.navigationBars["模型指纹检测"].waitForExistence(timeout: 15))
+    let shot: XCTAttachment = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "MagpieCheck-Fingerprint"
+    shot.lifetime = .keepAlways
+    add(shot)
     for name: String in ["update", "choose", "run"] {
       let button: XCUIElement = items["magpie.fingerprint." + name].firstMatch
       for _ in 0..<4 where !button.waitForExistence(timeout: 3) { app.swipeUp() }

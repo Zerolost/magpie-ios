@@ -66,6 +66,42 @@ enum NativeAccentChoice: String, CaseIterable, Identifiable {
   }
 }
 
+extension NativeAccentChoice {
+  func readable(dark: Bool) -> Color {
+    let rgb: Int
+    switch self {
+    case .indigo: rgb = dark ? 0xAFAEFF : 0x5146BF
+    case .blue: rgb = dark ? 0x79BCFF : 0x095FB9
+    case .teal: rgb = dark ? 0x52D7CD : 0x006D69
+    case .green: rgb = dark ? 0x73D896 : 0x14703C
+    case .orange: rgb = dark ? 0xFFB36A : 0xA64A05
+    case .pink: rgb = dark ? 0xFF91AD : 0xBB245A
+    }
+    return Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+  }
+}
+
+private struct NativeAccentKey: EnvironmentKey {
+  static let defaultValue: Color = .indigo
+}
+
+extension EnvironmentValues {
+  var magpieAccent: Color {
+    get { self[NativeAccentKey.self] }
+    set { self[NativeAccentKey.self] = newValue }
+  }
+}
+
+struct NativeAccentScope: ViewModifier {
+  let choice: NativeAccentChoice
+  @Environment(\.colorScheme) private var scheme: ColorScheme
+
+  func body(content: Content) -> some View {
+    let accent: Color = choice.readable(dark: scheme == .dark)
+    return content.environment(\.magpieAccent, accent).tint(accent)
+  }
+}
+
 enum NativeMotionStyle: String, CaseIterable, Identifiable {
   case balanced
   case gentle

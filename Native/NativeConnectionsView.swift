@@ -6,6 +6,7 @@ struct NativeConnectionsScreen: View {
   @State private var showingEditor = false
   @State private var connectionToDelete: NativeConnection?
   @State private var filter: String = ""
+  @Environment(\.magpieAccent) private var accent: Color
 
   private var results: [NativeConnection] {
     NativeConnection.visible(model.remoteConnections, activeID: model.pageDataStoreIdentifier, filter: filter)
@@ -43,13 +44,13 @@ struct NativeConnectionsScreen: View {
           NavigationLink {
             NativeWidgetSettings(model: model)
           } label: {
-            Label("桌面小组件", systemImage: "rectangle.grid.2x2")
+            Label("桌面小组件", systemImage: "rectangle.grid.2x2").foregroundStyle(accent)
           }
           .accessibilityIdentifier("magpie.widgets")
           NavigationLink {
             NativeShortcutSettings(model: model)
           } label: {
-            Label("快捷指令", systemImage: "square.stack.3d.up")
+            Label("快捷指令", systemImage: "square.stack.3d.up").foregroundStyle(accent)
           }
           .accessibilityIdentifier("magpie.shortcuts")
         }
@@ -110,6 +111,7 @@ struct NativeConnectionsScreen: View {
           HStack(spacing: 6) {
             Text(connection.name)
               .font(.headline)
+              .foregroundStyle(connection.id == model.pageDataStoreIdentifier ? accent : Color.primary)
             if connection.id == model.pageDataStoreIdentifier {
               Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(.tint)

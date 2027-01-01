@@ -14,7 +14,12 @@ struct NativeAppIconSection: View {
   }
 
   private var failureMessage: String {
-    icons.writeFailed ? "未能更换图标，请稍后重试。" : "暂时无法确认当前图标，请稍后重试。"
+    if icons.writeFailed { return "系统未能更换图标，请稍后重试。" }
+    if let target: NativeAppIcon = icons.unverified {
+      let title: String = target == .primary ? "衔果" : "经典"
+      return "已请求使用“\(title)”，系统暂未确认。请核对主屏幕，或点按要恢复的图标。"
+    }
+    return "暂时无法确认当前图标，请稍后重试。"
   }
 
   private var previewScheme: ColorScheme {
@@ -34,7 +39,7 @@ struct NativeAppIconSection: View {
       }
       .padding(.vertical, 6)
       .disabled(!icons.canChange || scenePhase != .active)
-      .magpieMotion(value: icons.current)
+      .magpieMotion(value: icons.selection)
       .onAppear { Task { await icons.refreshOnActivation() } }
       .magpieOnChange(of: scenePhase) { _, phase in
         if phase == .active { Task { await icons.refreshOnActivation() } }
@@ -58,6 +63,9 @@ struct NativeAppIconSection: View {
         } else if icons.phase == .failed {
           Label(failureMessage, systemImage: "exclamationmark.circle").foregroundStyle(.primary)
         }
+        if icons.supported && !icons.isUITest {
+          Text("若主屏幕仍是经典图标，点按“衔果”可重新应用。")
+        }
         if #available(iOS 18.0, *) {
           Text("预览随界面外观变化。实际图标的明暗由主屏幕的图标样式决定。")
         } else {
@@ -69,12 +77,12 @@ struct NativeAppIconSection: View {
   }
 
   private func option(_ icon: NativeAppIcon, title: String, preview: Image) -> some View {
-    let selected: Bool = icons.current == icon
+    let selected: Bool = icons.selection == icon
     let changing: Bool = icons.phase == .changing(icon)
     let mask: RoundedRectangle = RoundedRectangle(cornerRadius: 16, style: .continuous)
     return Button {
       guard scenePhase == .active else { return }
-      Task { await icons.select(icon) }
+      Task { await icons.selectFromSettings(icon) }
     } label: {
       VStack(spacing: 10) {
         preview
@@ -90,10 +98,11 @@ struct NativeAppIconSection: View {
           if changing {
             ProgressView().controlSize(.small)
           } else {
-            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+            Image(systemName: icons.unverified == icon ? "clock" : selected ? "checkmark.circle.fill" : "circle")
               .foregroundStyle(selected ? accent : Color.secondary)
           }
           Text(title).font(.subheadline.weight(.medium))
+            .foregroundStyle(selected ? accent : Color.primary)
         }
       }
       .padding(.vertical, 14)
@@ -104,7 +113,7 @@ struct NativeAppIconSection: View {
     }
     .buttonStyle(.plain)
     .accessibilityLabel(title + (icon == .primary ? "，默认图标" : "，原版图标"))
-    .accessibilityValue(changing ? "正在更换" : "")
+    .accessibilityValue(changing ? "正在更换" : icons.unverified == icon ? "等待系统确认" : "")
     .accessibilityAddTraits(selected ? .isSelected : [])
     .accessibilityIdentifier("magpie.appearance.icon.\(icon.rawValue)")
   }

@@ -36,6 +36,81 @@ final class NativeWidgetRenderTests: XCTestCase {
     XCTAssertEqual(count, 18)
   }
 
+  func testTrendPointsAlignWithSixBucketTops() {
+    let size: CGSize = .init(width: 138, height: 43)
+    let chart: NativeWidgetTrendLayout = .init(values: [0, 2, 4, 8, 6, 0, 999], size: size)
+    XCTAssertEqual(chart.peak, 8)
+    XCTAssertEqual(chart.barWidth, 18)
+    XCTAssertEqual(chart.points.map(\.x), [9, 33, 57, 81, 105, 129])
+    XCTAssertEqual(chart.points.map(\.y), [40, 30.75, 21.5, 3, 12.25, 40])
+    XCTAssertEqual(chart.points, chart.buckets.map(\.top))
+
+    let partial: NativeWidgetTrendLayout = .init(values: [4, -1, 2], size: size)
+    XCTAssertEqual(partial.buckets.map(\.value), [4, 0, 2, nil, nil, nil])
+    XCTAssertEqual(partial.points.map(\.y), [3, 40, 21.5])
+    let emptySeries: [[Int]] = [[], [0, 0, 0, 0, 0, 0]]
+    for values in emptySeries {
+      let empty: NativeWidgetTrendLayout = .init(values: values, size: size)
+      XCTAssertEqual(empty.peak, 0)
+      XCTAssertTrue(empty.points.isEmpty)
+      XCTAssertEqual(empty.buckets.map(\.top.y), [40, 40, 40, 40, 40, 40])
+    }
+  }
+
+  @MainActor func testPreviewSwitchingPreservesOrResetsSize() throws {
+    var selection: NativeWidgetPreviewSelection = .init()
+    XCTAssertEqual(selection.panel, .overview)
+    XCTAssertEqual(selection.family, .systemMedium)
+    XCTAssertEqual(selection.radius, 21)
+    try renderPreview(selection, mode: .light, name: "MagpiePreview-overview-medium-light", size: CGSize(width: 352, height: 162))
+    let initial: NativeWidgetPreviewSelection = selection
+    selection.select(family: .systemSmall)
+    XCTAssertEqual(selection, initial)
+
+    selection.select(panel: .usage)
+    XCTAssertFalse(selection.forward)
+    selection.select(family: .systemSmall)
+    XCTAssertFalse(selection.forward)
+    selection.select(panel: .errors)
+    XCTAssertTrue(selection.forward)
+    XCTAssertEqual(selection.family, .systemSmall)
+    XCTAssertEqual(selection.radius, 20)
+    try renderPreview(selection, mode: .light, name: "MagpiePreview-errors-small-light", size: CGSize(width: 162, height: 162))
+
+    selection.select(panel: .fleet)
+    XCTAssertEqual(selection.family, .systemMedium)
+    selection.select(family: .systemLarge)
+    XCTAssertTrue(selection.forward)
+    XCTAssertEqual(selection.radius, 22)
+    try renderPreview(selection, mode: .dark, name: "MagpiePreview-fleet-large-dark", size: CGSize(width: 352, height: 348))
+    selection.select(panel: .status)
+    XCTAssertFalse(selection.forward)
+    XCTAssertEqual(selection.family, .systemMedium)
+    selection.select(panel: .fleet)
+    XCTAssertEqual(selection.family, .systemMedium)
+    selection.select(panel: .overview)
+    XCTAssertEqual(selection.family, .systemMedium)
+  }
+
+  @MainActor private func renderPreview(_ selection: NativeWidgetPreviewSelection, mode: ColorScheme, name: String, size: CGSize) throws {
+    let entry: NativeWidgetEntry = .sample(at: Date(timeIntervalSince1970: 1798554600))
+    let renderer = ImageRenderer(content: NativeWidgetPreviewCard(selection: selection, entry: entry)
+      .padding(12)
+      .background(NativePalette.background)
+      .environment(\.locale, Locale(identifier: "zh_CN"))
+      .environment(\.colorScheme, mode))
+    renderer.proposedSize = ProposedViewSize(width: 376, height: nil)
+    renderer.scale = 2
+    let image: UIImage = try XCTUnwrap(renderer.uiImage)
+    XCTAssertEqual(image.size, CGSize(width: size.width + 24, height: size.height + 24))
+    let data: Data = try XCTUnwrap(image.pngData())
+    XCTAssertGreaterThan(data.count, 1000)
+    let attachment: XCTAttachment = .init(data: data, uniformTypeIdentifier: "public.png")
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
   func testUnavailableSelectionCannotLeakAggregate() {
     let now: Date = Date()
     let example: NativeWidgetEntry = .sample(at: now)

@@ -65,6 +65,42 @@ struct NativeWidgetEntry: TimelineEntry {
   }
 }
 
+struct NativeWidgetTrendLayout {
+  struct Bucket: Identifiable {
+    let id: Int
+    let value: Int?
+    let top: CGPoint
+  }
+
+  let buckets: [Bucket]
+  let barWidth: CGFloat
+  let peak: Int
+
+  var points: [CGPoint] {
+    guard peak > 0 else { return [] }
+    return buckets.compactMap { $0.value == nil ? nil : $0.top }
+  }
+
+  init(values: [Int], size: CGSize) {
+    let samples: ArraySlice<Int> = values.prefix(6)
+    let maximum: Int = max(0, samples.max() ?? 0)
+    let width: CGFloat = max(0, size.width)
+    let height: CGFloat = max(0, size.height)
+    let gap: CGFloat = min(6, width / 12)
+    let column: CGFloat = (width - 5 * gap) / 6
+    let inset: CGFloat = min(3, height / 2)
+    peak = maximum
+    barWidth = column
+    buckets = (0..<6).map { index in
+      let value: Int? = index < samples.count ? max(0, samples[index]) : nil
+      let fraction: CGFloat = CGFloat(value ?? 0) / CGFloat(max(1, maximum))
+      let x: CGFloat = column / 2 + CGFloat(index) * (column + gap)
+      let y: CGFloat = height - inset - fraction * (height - 2 * inset)
+      return Bucket(id: index, value: value, top: CGPoint(x: x, y: y))
+    }
+  }
+}
+
 private struct NativeWidgetSurface: View {
   @Environment(\.colorScheme) private var scheme: ColorScheme
   @Environment(\.widgetRenderingMode) private var rendering: WidgetRenderingMode
@@ -289,16 +325,36 @@ struct NativeWidgetCard: View {
   }
 
   private func trend(_ values: [Int]) -> some View {
-    let peak: Int = max(1, values.max() ?? 0)
-    return VStack(spacing: 4) {
-      HStack(alignment: .bottom, spacing: 6) {
-        ForEach(0..<6, id: \.self) { index in
-          let value: Int = index < values.count ? max(values[index], 0) : 0
-          Capsule().fill(tint.opacity(value == peak ? 1 : value > 0 ? 0.55 : 0.16))
-            .frame(height: max(3, 43 * CGFloat(value) / CGFloat(peak)))
-            .accessibilityLabel("\(index * 4) 点起 \(value) 次")
+    VStack(spacing: 4) {
+      GeometryReader { area in
+        let layout: NativeWidgetTrendLayout = .init(values: values, size: area.size)
+        let points: [CGPoint] = layout.points
+        let diameter: CGFloat = min(5.5, layout.barWidth)
+        ZStack(alignment: .topLeading) {
+          ForEach(layout.buckets) { bucket in
+            let height: CGFloat = area.size.height - bucket.top.y
+            let count: Int = bucket.value ?? 0
+            let opacity: Double = count == 0 ? 0.12 : count == layout.peak ? 0.42 : 0.26
+            let label: String = bucket.value.map { "\($0) 次" } ?? "暂无数据"
+            Capsule().fill(tint.opacity(opacity))
+              .frame(width: layout.barWidth, height: height)
+              .position(x: bucket.top.x, y: bucket.top.y + height / 2)
+              .accessibilityLabel("\(bucket.id * 4) 点起 \(label)")
+          }
+          if points.count > 1 {
+            Path { path in path.addLines(points) }
+              .stroke(tint, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+              .accessibilityHidden(true)
+          }
+          ForEach(points.indices, id: \.self) { index in
+            Circle().fill(tint)
+              .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1))
+              .frame(width: diameter, height: diameter)
+              .position(points[index])
+              .accessibilityHidden(true)
+          }
         }
-      }.frame(height: 43, alignment: .bottom).widgetAccentable()
+      }.frame(height: 43).widgetAccentable()
       HStack {
         Text("00")
         Spacer()

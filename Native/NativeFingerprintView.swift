@@ -21,42 +21,45 @@ struct NativeFingerprintView: View {
   }
 
   private var local: URL? { model.localState == .running && !model.isUITest ? model.localURL : nil }
-  private var ink: Color { scheme == .dark ? .mint : Color(red: 0.03, green: 0.42, blue: 0.47) }
+  @Environment(\.magpieAccent) private var ink: Color
 
   var body: some View {
     List {
       Section {
         reference
-          .listRowBackground(LinearGradient(colors: [ink.opacity(0.13), Color.accentColor.opacity(0.065), NativePalette.card], startPoint: .topLeading, endPoint: .bottomTrailing))
+          .listRowBackground(NativePalette.card.overlay(LinearGradient(colors: [ink.opacity(0.13), ink.opacity(0.065), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)))
       } footer: {
         Text("参考数据来自 lm.ikale.io 或 jsdmirror 镜像。首次下载约 8 MB，校验后保存在本机。检测时只向所选模型发送数字题，评分在本机完成。")
       }
-      if let issue: String = store.issue {
+      Group {
+        if let issue: String = store.issue {
+          Section {
+            Label(issue, systemImage: "exclamationmark.triangle").font(.subheadline)
+            if local != nil { Button("重新读取本机状态") { store.start("refresh", url: local) }.disabled(store.busy) }
+          }
+        }
+        setup
+        if let batch: FingerprintBatch = store.current {
+          if store.operation == "detect" { live(batch) }
+          else { summary(batch) }
+        }
+        if !store.history.isEmpty { history }
         Section {
-          Label(issue, systemImage: "exclamationmark.triangle").font(.subheadline)
-          if local != nil { Button("重新读取本机状态") { store.start("refresh", url: local) }.disabled(store.busy) }
+          Link(destination: URL(string: "https://lm.ikale.io/docs/en/sdk")!) {
+            Label("检测原理与参考数据", systemImage: "arrow.up.right.square")
+          }
+        } footer: {
+          Text("lmfpd 0.4.0 · MIT · © 2026 xqy2006")
         }
       }
-      setup
-      if let batch: FingerprintBatch = store.current {
-        if store.operation == "detect" { live(batch) }
-        else { summary(batch) }
-      }
-      if !store.history.isEmpty { history }
-      Section {
-        Link(destination: URL(string: "https://lm.ikale.io/docs/en/sdk")!) {
-          Label("检测原理与参考数据", systemImage: "arrow.up.right.square")
-        }
-      } footer: {
-        Text("lmfpd 0.4.0 · MIT · © 2026 xqy2006")
-      }
+      .listRowBackground(NativePalette.card)
     }
     .listStyle(.insetGrouped)
     .magpiePage()
     .animation(reduced ? nil : .easeInOut(duration: 0.23), value: store.operation)
     .navigationTitle("模型指纹检测")
-    .sheet(isPresented: $picking) { picker }
-    .sheet(item: $viewing) { batch in FingerprintReport(batch: batch) }
+    .magpieSheet(isPresented: $picking) { picker }
+    .magpieSheet(item: $viewing) { batch in FingerprintReport(batch: batch) }
     .onAppear { if !store.busy && store.models.isEmpty { store.start("refresh", url: local) } }
     .onDisappear { store.cancel("interrupted") }
     .magpieOnChange(of: phase) { _, value in
@@ -116,7 +119,7 @@ struct NativeFingerprintView: View {
       } label: {
         HStack {
           VStack(alignment: .leading, spacing: 5) {
-            Text(store.selected.isEmpty ? "选择模型" : "已选择 \(store.selected.count) / 24 个模型").foregroundStyle(.primary)
+            Text(store.selected.isEmpty ? "选择模型" : "已选择 \(store.selected.count) / 24 个模型").foregroundStyle(ink)
             if !store.selected.isEmpty {
               Text(store.selected.map(\.id).joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(3)
             }
@@ -154,8 +157,10 @@ struct NativeFingerprintView: View {
           withAnimation(reduced ? nil : .easeInOut(duration: 0.23)) { advanced = false }
           store.start("detect", url: local)
         } label: {
-          Label(store.current == nil ? "开始检测" : "重新检测", systemImage: "waveform.path.ecg").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5)
+          NativePrimaryActionLabel(title: store.current == nil ? "开始检测" : "重新检测", symbol: "waveform.path.ecg", fallback: "waveform")
+            .foregroundStyle(scheme == .dark ? Color.black : Color.white)
         }.buttonStyle(.borderedProminent).disabled(!store.ready || local == nil).accessibilityIdentifier("magpie.fingerprint.run")
+          .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
       }
     } header: {
       HStack {
@@ -209,9 +214,9 @@ struct NativeFingerprintView: View {
               else if draft.count < 24 { draft.append(item) }
             } label: {
               HStack {
-                Image(systemName: checked ? "checkmark.circle.fill" : "circle").foregroundStyle(checked ? Color.accentColor : Color.secondary)
+                Image(systemName: checked ? "checkmark.circle.fill" : "circle").foregroundStyle(checked ? ink : Color.secondary)
                 VStack(alignment: .leading, spacing: 5) {
-                  Text(item.id).foregroundStyle(.primary)
+                  Text(item.id).foregroundStyle(checked ? ink : Color.primary)
                   Text(item.format.title).font(.caption).foregroundStyle(.secondary)
                 }
               }
@@ -220,7 +225,10 @@ struct NativeFingerprintView: View {
         } header: {
           HStack { Text("已选择 \(draft.count) / 24"); Spacer(); Button("清空选择") { draft = [] } }
         }
+        .listRowBackground(NativePalette.card)
       }
+      .listStyle(.insetGrouped)
+      .magpiePage()
       .navigationTitle("选择模型")
       .navigationBarTitleDisplayMode(.inline)
       .searchable(text: $query, prompt: "模型或供应商")
@@ -275,7 +283,7 @@ struct NativeFingerprintView: View {
       ForEach(store.history) { batch in
         Button { viewing = store.current?.id == batch.id ? store.current : batch } label: {
           VStack(alignment: .leading, spacing: 5) {
-            Text(batch.rows.map(\.target).joined(separator: " · ")).lineLimit(2).foregroundStyle(.primary)
+            Text(batch.rows.map(\.target).joined(separator: " · ")).lineLimit(2).foregroundStyle(ink)
             Text(batch.rows.count == 1 ? batch.rows.first?.result.summary ?? "" : "\(batch.rows.count) 个模型 · \(batch.rows.filter { !$0.result.candidates.isEmpty }.count) 个有排名").font(.subheadline).foregroundStyle(.secondary)
             Text(batch.time, style: .relative).font(.caption).foregroundStyle(.secondary)
           }

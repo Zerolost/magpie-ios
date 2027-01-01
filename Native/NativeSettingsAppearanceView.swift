@@ -8,6 +8,7 @@ struct NativeSettingsAppearanceView: View {
   @AppStorage(NativeInterfacePreferences.motionKey)
   private var motionRawValue: String = NativeMotionStyle.balanced.rawValue
   @Environment(\.nativeMotion) private var motion
+  @Environment(\.magpieAccent) private var textAccent: Color
   @State private var previewShifted: Bool = false
 
   private var accent: NativeAccentChoice {
@@ -43,7 +44,7 @@ struct NativeSettingsAppearanceView: View {
         } header: {
           Text("强调色")
         } footer: {
-          Text("强调色会应用到按钮、选中状态和系统控件。")
+          Text("强调色用于设置入口、操作文字、选中项与控件。正文和状态提示保留原色。")
         }
 
         Section {
@@ -77,7 +78,7 @@ struct NativeSettingsAppearanceView: View {
             }
             .frame(width: 50, height: 44)
             VStack(alignment: .leading, spacing: 3) {
-              Text("界面预览")
+              Text("界面预览").foregroundStyle(textAccent)
                 .font(.body.weight(.medium))
               Text("外观、强调色与动画设置即时生效")
                 .font(.caption)
@@ -96,12 +97,12 @@ struct NativeSettingsAppearanceView: View {
           .accessibilityIdentifier("magpie.appearance.preview")
         }
 
-        NativeAppIconSection(accent: accent.color)
+        NativeAppIconSection(accent: textAccent)
       }
       .listRowBackground(NativePalette.card)
     }
     .magpieMotion(value: accentRawValue)
-    .tint(accent.color)
+    .tint(textAccent)
     .magpiePage()
     .navigationTitle("外观与动画")
     .navigationBarTitleDisplayMode(.inline)
@@ -128,9 +129,11 @@ struct NativeSettingsAppearanceView: View {
         }
         Text(option.title)
           .font(.caption)
-          .foregroundStyle(.primary)
+          .foregroundStyle(selected ? textAccent : Color.primary)
+          .fontWeight(selected ? .semibold : .regular)
       }
-      .frame(maxWidth: .infinity, minHeight: 54)
+      .frame(maxWidth: .infinity, minHeight: 58)
+      .background(selected ? textAccent.opacity(0.09) : Color.clear, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
