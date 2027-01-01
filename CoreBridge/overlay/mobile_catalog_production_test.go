@@ -143,6 +143,32 @@ func TestIOSCatalogProductionHostToolFailureIsolation(t *testing.T) {
 	}
 }
 
+func TestIOSCatalogProductionRegistryFastPath(t *testing.T) {
+	raw := []byte(" {\n \t\"packages\" : {\"x\":\"目录}一\",\"b\":\"\"}, \"fingerprint\":\"🪶\", \"specs\":{},\"commits\":{\"k\":\"v\"}}\r\n")
+	var want iosNPMRegistryMap
+	got, ok := iosPlainRegistry(raw)
+	if !ok || json.Unmarshal(raw, &want) != nil || !reflect.DeepEqual(got, want) {
+		t.Fatal("indented registry differs")
+	}
+	for i := range raw {
+		prefix := raw[:i]
+		if _, accepted := iosPlainRegistry(prefix); accepted && !json.Valid(prefix) {
+			t.Fatalf("accepted truncation at %d", i)
+		}
+	}
+	for i := range raw {
+		raw[i] = 0
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal("retained mutable bytes")
+	}
+	for _, invalid := range []string{`{"packages":{"x":"v",}}`, `{"packages":{},}`, `{"packages":{"x":"v" "b":"t"}}`, `{"packages":{}}{}`, "{\"packages\":{\"a\":\"\x01\"}}", "{\"packages\":{\"a\":\"\xff\"}}", `{"packages":{"x":"a\\b"}}`, `{"packages":{},"packages":{}}`} {
+		if _, accepted := iosPlainRegistry([]byte(invalid)); accepted {
+			t.Fatalf("expected fallback: %q", invalid)
+		}
+	}
+}
+
 func TestIOSCatalogProductionRegistryDecoding(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registry.json")
 	reader := iosRegistryReader{}
@@ -229,6 +255,127 @@ func TestIOSCatalogProductionSpecClassification(t *testing.T) {
 			t.Errorf("unexpected classification for %q: git=%v name=%q", spec, git, name)
 		}
 	}
+}
+
+func TestIOSCatalogProductionReopensRegistry(t *testing.T) {
+	base := t.TempDir()
+	dir := iosTakeDirectory(base)
+	if dir == nil {
+		t.Fatal("open directory")
+	}
+	defer dir.dispose()
+	path := filepath.Join(base, iosRegistryFile)
+	reader := iosRegistryReader{}
+	for i, text := range []string{"one", "two", "one", "six"} {
+		target := path
+		if i == 2 {
+			target += ".new"
+		}
+		if err := os.WriteFile(target, []byte(`{"packages":{"plugin":"`+text+`"}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if target != path {
+			if err := os.Rename(target, path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for j := 0; j < 2; j++ {
+			got, err := reader.readDirectory(context.Background(), dir)
+			if err != nil || got.Packages["plugin"] != text {
+				t.Fatalf("attempt %d,%d got %v: %v", i, j, got, err)
+			}
+		}
+	}
+	if err := os.Rename(path, path+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path+".saved", path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.readDirectory(context.Background(), dir); err == nil || dir.registry != nil {
+		t.Fatal("accepted replaced registry")
+	}
+}
+
+func TestIOSCatalogProductionDirectoryOwnership(t *testing.T) {
+	base := t.TempDir()
+	first := iosTakeDirectory(base)
+	if first == nil {
+		t.Fatal("missing first handle")
+	}
+	second := iosTakeDirectory(base)
+	if second == nil || first.fd == second.fd {
+		t.Fatal("active directory was shared")
+	}
+	first.release()
+	defer second.release()
+	third := iosTakeDirectory(base)
+	if third == nil || third.fd == second.fd {
+		t.Fatal("active handle was reused")
+	}
+	defer third.release()
+	if _, err := iosRegistry.readAt(context.Background(), base, second.fd); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIOSCatalogProductionFileLengthGuard(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot")
+	for _, size := range []int{1, 32767, 32768, 32769, 65536, 70001} {
+		content := strings.Repeat("x", size)
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, delta := range []int{0, -1, 1} {
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := iosReadCatalogFile(context.Background(), int(file.Fd()), int64(size+delta), make([]byte, 32768))
+			file.Close()
+			if delta == 0 && (err != nil || string(data) != content) || delta != 0 && err == nil {
+				t.Fatalf("size %d delta %d: read %d, err %v", size, delta, len(data), err)
+			}
+		}
+	}
+}
+
+func TestIOSCatalogProductionChecksReplacedDirectory(t *testing.T) {
+	entries := iosCatalogFixture(t, 1)
+	base := iosPackageBase()
+	original := base + ".original"
+	check := func(want bool) {
+		t.Helper()
+		catalog := &IOSCatalog{Entries: entries}
+		_, root, found, err := catalog.ResolveSpecContext(context.Background(), entries[0].Spec)
+		if err != nil || !found || (root != "") != want || catalog.Incomplete == want {
+			t.Fatalf("changed package directory: found %v, root %q, error %v, want valid %v", found, root, err, want)
+		}
+	}
+	check(true)
+	check(true)
+	if err := os.Rename(base, original); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := os.Symlink(original, base); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := os.Remove(base); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(original, base); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if err := os.Rename(base, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
 }
 
 func TestIOSCatalogProductionRefreshesChangedManifest(t *testing.T) {
