@@ -42,6 +42,29 @@ enum NativePalette {
   }
 }
 
+struct NativePrimaryActionLabel: View {
+  let title: String
+  let symbol: String
+  let fallback: String
+  @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 19
+
+  var body: some View {
+    Text(title)
+      .font(.headline)
+      .multilineTextAlignment(.center)
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(.horizontal, iconSize + 16)
+      .frame(maxWidth: .infinity, minHeight: max(34, iconSize + 8), alignment: .center)
+      .overlay(alignment: .leading) {
+        Image(systemName: UIImage(systemName: symbol) == nil ? fallback : symbol)
+          .font(.system(size: iconSize, weight: .semibold))
+          .frame(width: iconSize + 8)
+          .accessibilityHidden(true)
+      }
+      .contentShape(Rectangle())
+  }
+}
+
 extension View {
   func magpiePage() -> some View {
     self

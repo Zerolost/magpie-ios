@@ -14,6 +14,7 @@ final class NativeAppIconTests: XCTestCase {
       XCTAssertEqual(primary["CFBundleIconName"] as? String, "AppIcon", key)
       let alternatives: [String: Any] = try XCTUnwrap(icons["CFBundleAlternateIcons"] as? [String: Any], key)
       XCTAssertNotNil(alternatives[name], key)
+      XCTAssertNotNil(alternatives[NativeAppIcon.fruitName], key)
     }
     for preview: String in ["MagpieIconPreview", "MagpieClassicPreview"] {
       for style: UIUserInterfaceStyle in [.light, .dark] {
@@ -195,6 +196,45 @@ final class NativeAppIconTests: XCTestCase {
     XCTAssertEqual(system.calls.count, 3)
     XCTAssertEqual(icons.current, .classic)
     XCTAssertEqual(icons.phase, .idle)
+  }
+
+  @MainActor
+  func testReapplyFruitEvenWhenSystemStillReportsDefault() async {
+    let system: IconSystem = IconSystem()
+    let icons: NativeAppIconModel = system.model()
+    system.appliesChange = false
+    await icons.select(.classic)
+    XCTAssertEqual(icons.phase, .failed)
+    XCTAssertNil(icons.selection)
+    XCTAssertEqual(icons.unverified, .classic)
+    system.appliesChange = true
+    await icons.selectFromSettings(.primary)
+    XCTAssertEqual(system.calls, ["AppIconClassic", "AppIconFruit"])
+    XCTAssertNil(icons.unverified)
+    XCTAssertEqual(icons.selection, .primary)
+    await icons.selectFromSettings(.classic)
+    await icons.selectFromSettings(.primary)
+    XCTAssertEqual(system.calls, ["AppIconClassic", "AppIconFruit", "AppIconClassic", nil])
+    XCTAssertEqual(icons.selection, .primary)
+  }
+
+  @MainActor
+  func testReapplyChecksExactNameAndRespectsIsolation() async {
+    let system: IconSystem = IconSystem()
+    let icons: NativeAppIconModel = system.model()
+    system.appliesChange = false
+    await icons.selectFromSettings(.primary)
+    XCTAssertEqual(icons.phase, .failed)
+    XCTAssertNil(icons.selection)
+    icons.refresh()
+    XCTAssertNil(icons.selection)
+    system.name = NativeAppIcon.fruitName
+    await icons.refreshOnActivation()
+    XCTAssertEqual(icons.selection, .primary)
+    XCTAssertEqual(icons.phase, .idle)
+    let isolated: NativeAppIconModel = system.model(isUITest: true)
+    await isolated.selectFromSettings(.primary)
+    XCTAssertEqual(system.calls, ["AppIconFruit"])
   }
 
   func testIconSearchOnlyOpensAppearance() {
