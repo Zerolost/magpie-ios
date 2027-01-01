@@ -166,9 +166,13 @@ final class NativeSmokeTests: XCTestCase {
     capture(app, "Magpie-Local-Compact-Menu")
     expandMenu(app, "切换页面", "magpie.web.pages")
     XCTAssertTrue(app.buttons["供应商"].firstMatch.waitForExistence(timeout: 10))
+    let routing: XCUIElement = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "magpie.web.routing", "路由")).firstMatch
+    XCTAssertTrue(routing.wait(for: \.isHittable, toEqual: true, timeout: 12))
     XCTAssertFalse(app.buttons["智能体"].exists)
     capture(app, "Magpie-Local-Providers-Menu")
-    app.buttons["路由"].firstMatch.tap()
+    XCTAssertTrue(routing.wait(for: \.isHittable, toEqual: true, timeout: 12))
+    XCTAssertEqual(routing.label, "路由")
+    routing.tap()
     assertPage("路由", in: app)
     try checkRoutingLinks(in: app)
   }
@@ -394,7 +398,8 @@ final class NativeSmokeTests: XCTestCase {
     let installed: XCUIElement = web.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "已安装")).firstMatch
     XCTAssertTrue(installed.wait(for: \.isHittable, toEqual: true, timeout: 12))
     XCTAssertTrue(isPressed(installed))
-    discover.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertFalse(isPressed(discover))
+    discover.tap()
     let selected: NSPredicate = NSPredicate { _, _ in self.isPressed(discover) && !self.isPressed(installed) }
     let ready: XCTNSPredicateExpectation = XCTNSPredicateExpectation(predicate: selected, object: discover)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
@@ -639,6 +644,10 @@ final class NativeSmokeTests: XCTestCase {
     for (key, title) in [("about", "关于 Magpie"), ("updates", "版本更新")] {
       let link: XCUIElement = app.descendants(matching: .any)["magpie.settings." + key].firstMatch
       let text: XCUIElement = app.staticTexts[title].firstMatch
+      for _ in 0..<6 {
+        if link.exists { break }
+        app.swipeUp()
+      }
       XCTAssertTrue(link.waitForExistence(timeout: 8))
       XCTAssertTrue(link.label.contains(title))
       func labelFrame() -> CGRect {

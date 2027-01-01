@@ -24,7 +24,9 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
       func exposed() -> Bool {
         guard control.exists, control.isHittable else { return false }
         let frame: CGRect = control.frame
-        return frame.minY >= bar.frame.maxY && frame.maxY <= tabs.frame.minY - 4
+        guard frame.minY >= bar.frame.maxY, frame.maxY <= tabs.frame.minY - 4 else { return false }
+        if name == "curve" && panel.exists && panel.frame.intersects(frame) { return false }
+        return true
       }
       for _ in 0..<6 {
         if exposed() { break }
@@ -37,9 +39,16 @@ final class NativeDiagnosticsNavigationTests: XCTestCase {
       let initial: String? = control.value as? String
       XCTAssertTrue(initial == "0" || initial == "1", name)
       let expected: String = initial == "1" ? "0" : "1"
-      let inset: CGFloat = min(42, control.frame.width / 2)
-      control.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-        .withOffset(CGVector(dx: -inset, dy: 0)).tap()
+      XCTAssertTrue(control.isEnabled, name)
+      let child: XCUIElement = control.descendants(matching: .switch).firstMatch
+      if child.exists && child.isHittable && child.frame.width <= 82 {
+        child.tap()
+      } else {
+        let bounds: CGRect = control.frame
+        let inset: CGFloat = bounds.width <= 82 ? bounds.width / 2 : 40
+        let point: CGVector = CGVector(dx: bounds.maxX - inset, dy: bounds.midY)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
+      }
       let updated: XCUIElement = app.switches.matching(NSPredicate(format: "identifier == %@ AND value == %@", "magpie.diagnostics." + name, expected)).firstMatch
       XCTAssertTrue(updated.waitForExistence(timeout: 15), name)
       XCTAssertEqual(app.switches["magpie.diagnostics." + name].firstMatch.value as? String, expected, name)

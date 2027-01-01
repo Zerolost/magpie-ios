@@ -86,3 +86,64 @@ func TestNativeFingerprintCachedStatus(t *testing.T) {
 		t.Fatal("bad cache accepted")
 	}
 }
+
+func TestNativeFingerprintBatchLimits(t *testing.T) {
+	in := deviceProbeRequest{Count: 3, Strict: true, Targets: []deviceProbeTarget{{Model: "a/one", Format: lmfpd.APIResponses}, {Model: "b/two", Format: lmfpd.APIMessages}}}
+	if !in.valid() {
+		t.Fatal("valid pair rejected")
+	}
+	for _, edit := range []func(*deviceProbeRequest){
+		func(c *deviceProbeRequest) { c.Account = "one" },
+		func(c *deviceProbeRequest) { c.Count = 2 },
+		func(c *deviceProbeRequest) { c.Targets = append(c.Targets, c.Targets[0]) },
+		func(c *deviceProbeRequest) { c.Targets = make([]deviceProbeTarget, 25) },
+		func(c *deviceProbeRequest) { c.Headers = map[string]string{"Host": "example.invalid"} },
+		func(c *deviceProbeRequest) { c.Parallel = 4 },
+		func(c *deviceProbeRequest) { c.Samples = 4 },
+		func(c *deviceProbeRequest) { c.Deadline = 901 },
+	} {
+		test := in
+		edit(&test)
+		if test.valid() {
+			t.Fatal("invalid configuration accepted")
+		}
+	}
+}
+
+func TestNativeFingerprintDecoders(t *testing.T) {
+	for _, test := range []struct {
+		api     lmfpd.API
+		body    string
+		stream  bool
+		failure string
+	}{
+		{lmfpd.APIChatCompletions, `{"choices":[{"message":{"content":"12,34"},"finish_reason":"stop"}]}`, false, ""},
+		{lmfpd.APIMessages, `{"content":[{"type":"thinking","text":"skip"},{"type":"text","text":"12,34"}],"stop_reason":"end_turn"}`, false, ""},
+		{lmfpd.APIResponses, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"12,34"}]}]}`, false, ""},
+		{lmfpd.APIResponses, `data: {"type":"response.output_text.delta","delta":"12,34"}
+
+data: {"type":"response.completed","response":{"status":"completed"}}
+
+`, true, ""},
+		{lmfpd.APIMessages, `data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"12,34"}}
+
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
+
+data: {"type":"message_stop"}
+
+`, true, ""},
+		{lmfpd.APIChatCompletions, `data: {"choices":[{"delta":{"content":"12,34"},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`, true, ""},
+		{lmfpd.APIResponses, `data: {"type":"response.output_text.delta","delta":"12,34"}`, true, "incomplete"},
+		{lmfpd.APIChatCompletions, `{"choices":[{"message":{"refusal":"no"}}]}`, false, "refused"},
+	} {
+		p := probeReply{api: test.api}
+		got := p.read(strings.NewReader(test.body), test.stream, func() {})
+		if got != test.failure || got == "" && p.text != "12,34" {
+			t.Fatalf("%s stream=%t: %q", test.api, test.stream, got)
+		}
+	}
+}
