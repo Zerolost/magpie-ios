@@ -87,6 +87,67 @@ final class NativeWidgetRenderTests: XCTestCase {
     }
   }
 
+  func testOverviewBarsKeepStraightEdgesAndBaseline() {
+    for width: CGFloat in [0, 24, 138] {
+      let chart: NativeWidgetTrendLayout = .init(values: [0, 1, 100], size: CGSize(width: width, height: 43))
+      for bucket in chart.buckets {
+        XCTAssertEqual(bucket.top.y + bucket.height, 43, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(bucket.cornerRadius, 1.5)
+        XCTAssertLessThanOrEqual(bucket.cornerRadius, min(bucket.height, chart.barWidth) / 4)
+      }
+      if width == 138 {
+        XCTAssertEqual(chart.buckets[0].cornerRadius, 0.75)
+        XCTAssertEqual(chart.buckets[2].cornerRadius, 1.5)
+      }
+    }
+  }
+
+  func testPreviewMotionRespectsDirectionSizeAndAccessibility() {
+    let motion: NativeMotionPolicy = .init(style: .balanced, reduced: false)
+    var selection: NativeWidgetPreviewSelection = .init()
+    selection.select(panel: .usage)
+    let offset: CGFloat = selection.insertionOffset(direction: .leftToRight, motion: motion)
+    XCTAssertLessThan(offset, 0)
+    XCTAssertEqual(selection.insertionOffset(direction: .rightToLeft, motion: motion), -offset)
+    selection.select(panel: .errors)
+    XCTAssertEqual(selection.insertionOffset(direction: .leftToRight, motion: motion), -offset)
+    XCTAssertEqual(selection.insertionOffset(direction: .leftToRight, motion: .init(style: .off, reduced: false)), 0)
+    XCTAssertEqual(selection.insertionOffset(direction: .leftToRight, motion: .init(style: .lively, reduced: true)), 0)
+    selection.select(family: .systemSmall)
+    XCTAssertEqual(selection.insertionOffset(direction: .leftToRight, motion: motion), 0)
+    selection.select(panel: .overview)
+    XCTAssertEqual(selection.family, .systemMedium)
+    XCTAssertEqual(selection.insertionOffset(direction: .leftToRight, motion: motion), 0)
+    let overview: NativeWidgetPreviewSelection = selection
+    selection.select(family: .systemLarge)
+    XCTAssertEqual(selection, overview)
+    selection.select(panel: .fleet)
+    XCTAssertGreaterThan(selection.insertionOffset(direction: .leftToRight, motion: motion), 0)
+  }
+
+  @MainActor func testNarrowPreviewWithLargeTextRespectsAvailableSizes() throws {
+    let entry: NativeWidgetEntry = .sample(at: Date(timeIntervalSince1970: 1798554600))
+    var selection: NativeWidgetPreviewSelection = .init()
+    for panel in NativeWidgetPanel.allCases {
+      selection.select(panel: panel)
+      for family in NativeWidgetPreviewSelection.sizes {
+        let previous: NativeWidgetPreviewSelection = selection
+        selection.select(family: family)
+        guard panel.families.contains(family) else {
+          XCTAssertEqual(selection, previous)
+          continue
+        }
+        XCTAssertEqual(selection.family, family)
+        let renderer = ImageRenderer(content: NativeWidgetPreviewCard(selection: selection, entry: entry)
+          .environment(\.dynamicTypeSize, .accessibility3)
+          .environment(\.nativeMotion, NativeMotionPolicy(style: .balanced, reduced: true)))
+        renderer.proposedSize = ProposedViewSize(width: 278, height: nil)
+        let image: UIImage = try XCTUnwrap(renderer.uiImage)
+        XCTAssertEqual(image.size, CGSize(width: min(278, selection.size.width), height: selection.size.height))
+      }
+    }
+  }
+
   @MainActor func testPreviewSwitchingPreservesOrResetsSize() throws {
     var selection: NativeWidgetPreviewSelection = .init()
     XCTAssertEqual(selection.panel, .overview)

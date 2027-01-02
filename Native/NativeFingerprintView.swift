@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @MainActor
 struct NativeFingerprintView: View {
@@ -56,6 +57,20 @@ struct NativeFingerprintView: View {
     .listStyle(.insetGrouped)
     .magpiePage()
     .magpieMotion(value: store.operation)
+    .overlay(alignment: .top) {
+      if let item: FingerprintFeedback = store.feedback {
+        FingerprintCelebration(item: item)
+          .id(item.id)
+          .allowsHitTesting(false)
+          .transition(.opacity)
+          .task {
+            UIAccessibility.post(notification: .announcement, argument: item.title + "。" + item.detail)
+            do { try await Task.sleep(nanoseconds: 2_600_000_000) } catch { return }
+            if store.feedback?.id == item.id { store.feedback = nil }
+          }
+      }
+    }
+    .magpieMotion(value: store.feedback?.id)
     .navigationTitle("模型指纹检测")
     .magpieSheet(isPresented: $picking) { picker }
     .magpieSheet(item: $viewing) { batch in FingerprintReport(batch: batch) }
@@ -269,6 +284,7 @@ struct NativeFingerprintView: View {
         VStack(alignment: .leading, spacing: 5) {
           Text(row.target).font(.subheadline).foregroundStyle(.secondary)
           Text(row.result.summary).font(.headline)
+          FingerprintComparisonLabel(row: row)
           Text("\(row.result.label) · \(row.result.used)/\(row.result.samples.count) 有效样本").font(.caption).foregroundStyle(.secondary)
         }
       }
@@ -295,5 +311,149 @@ struct NativeFingerprintView: View {
           Button("取消", role: .cancel) {}
         }
     } header: { Text("检测历史") } footer: { Text("左滑可删除单批。受保护的本机历史最多保留 20 批、1 MB。原始回复仅在本次结果页临时显示，不写入历史和导出文件。") }
+  }
+}
+
+struct FingerprintComparisonLabel: View {
+  let row: FingerprintRecord
+  var body: some View {
+    Group {
+      switch row.comparison {
+      case .same:
+        Label("首位候选相符", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+      case .different:
+        Label("首位候选不同", systemImage: "arrow.triangle.branch").foregroundStyle(.orange)
+      case .undecided:
+        if row.result.decision == "partial" || row.result.decision == "scored" {
+          Label("暂无法判断是否相符", systemImage: "questionmark.circle").foregroundStyle(.secondary)
+        }
+      }
+    }.font(.subheadline.weight(.medium))
+  }
+}
+
+private struct FingerprintCelebration: View {
+  let item: FingerprintFeedback
+  @State private var start: Date = Date()
+  @Environment(\.nativeMotion) private var motion: NativeMotionPolicy
+  @Environment(\.accessibilityReduceMotion) private var reduced: Bool
+
+  var body: some View {
+    ZStack(alignment: .top) {
+      if motion.enabled && !reduced {
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
+          FingerprintTrails(matched: item.matched, elapsed: timeline.date.timeIntervalSince(start))
+        }.frame(maxHeight: 350).accessibilityHidden(true)
+      }
+      FingerprintBanner(item: item).padding(.horizontal, 16).padding(.top, 12)
+    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+  }
+}
+
+struct FingerprintBanner: View {
+  let item: FingerprintFeedback
+  @Environment(\.accessibilityReduceTransparency) private var solid: Bool
+  var body: some View {
+    HStack(spacing: 12) {
+      Image(systemName: item.matched ? "checkmark.seal.fill" : "arrow.triangle.branch")
+        .font(.title2.weight(.semibold))
+        .foregroundStyle(item.matched ? Color.green : Color.orange)
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(item.title).font(.subheadline.weight(.semibold))
+        Text(item.detail).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+      }
+    }
+    .padding(.horizontal, 18).padding(.vertical, 12)
+    .background {
+      let shape: RoundedRectangle = RoundedRectangle(cornerRadius: 22, style: .continuous)
+      if solid { shape.fill(Color(uiColor: .secondarySystemBackground)) }
+      else { shape.fill(.regularMaterial) }
+    }
+    .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+    .accessibilityElement(children: .combine)
+  }
+}
+
+struct FingerprintTrails: View {
+  let matched: Bool
+  let elapsed: TimeInterval
+  private static let palette: [Color] = [.pink, .yellow, .cyan, .indigo, .orange, .mint]
+
+  var body: some View {
+    Canvas { context, size in
+      let t: CGFloat = CGFloat(elapsed)
+      guard t >= 0, t < 2, size.width > 0, size.height > 0 else { return }
+      for side: CGFloat in [-1, 1] {
+        if matched {
+          burst(context, size: size, side: side, time: t - (side > 0 ? 0.28 : 0))
+        } else {
+          branch(context, size: size, side: side, time: t)
+        }
+      }
+    }.clipped()
+  }
+
+  private func burst(_ canvas: GraphicsContext, size: CGSize, side: CGFloat, time: CGFloat) {
+    guard time >= 0, time < 1.62 else { return }
+    var context: GraphicsContext = canvas
+    let span: CGFloat = min(size.width, 520)
+    let center: CGPoint = CGPoint(x: size.width / 2 + side * span * 0.245, y: size.height * (side < 0 ? 0.46 : 0.37))
+    if time < 0.3 {
+      let remaining: CGFloat = 1 - time / 0.3
+      let distance: CGFloat = remaining * remaining
+      let x: CGFloat = center.x + side * distance * 26
+      let y: CGFloat = center.y + distance * 142
+      var spark: Path = Path()
+      spark.move(to: CGPoint(x: x, y: y))
+      spark.addLine(to: CGPoint(x: x + side * 4, y: y + 22))
+      context.stroke(spark, with: .color(.orange), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+      return
+    }
+    let age: CGFloat = time - 0.3
+    let fade: CGFloat = min(1, (1.32 - age) / 0.7)
+    let spread: CGFloat = min(1, span / 390) * (1 - exp(-3.5 * age))
+    for index: Int in 0..<36 {
+      let angle: CGFloat = CGFloat(index) * 2.39996 + side
+      let radius: CGFloat = CGFloat(42 + index * 53 % 80) * spread
+      let x: CGFloat = center.x + cos(angle) * radius + side * age * 8
+      let y: CGFloat = center.y + sin(angle) * radius + 104 * age * age
+      let color: Color = Self.palette[index % Self.palette.count]
+      var dot: GraphicsContext = context
+      dot.opacity = Double(fade)
+      dot.translateBy(x: x, y: y)
+      dot.rotate(by: .radians(Double(angle + age * CGFloat(2 + index % 7))))
+      let length: CGFloat = 4 + 6 * abs(cos(angle + age * 6))
+      let rect: CGRect = CGRect(x: -length / 2, y: -1.8, width: length, height: 3.6)
+      dot.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(color))
+    }
+  }
+
+  private func branch(_ canvas: GraphicsContext, size: CGSize, side: CGFloat, time: CGFloat) {
+    guard time < 1.35 else { return }
+    var context: GraphicsContext = canvas
+    let width: CGFloat = min(size.width * 0.34, 160)
+    let p: CGFloat = min(1, time / 0.88)
+    func point(_ u: CGFloat) -> CGPoint {
+      let x: CGFloat = size.width / 2 + side * width * u * u * (3 - 2 * u)
+      return CGPoint(x: x, y: 66 + 114 * u + side * 10 * u)
+    }
+    context.opacity = Double(min(1, (1.35 - time) / 0.55))
+    let color: Color = side < 0 ? .orange : .yellow
+    for i: Int in 1...24 {
+      let head: CGFloat = p - CGFloat(i - 1) * 0.025
+      if head <= 0 { break }
+      var line: Path = Path()
+      line.move(to: point(head))
+      line.addLine(to: point(max(0, head - 0.025)))
+      context.stroke(line, with: .color(color.opacity(1 - Double(i) / 25)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+    }
+    let tip: CGPoint = point(p)
+    context.fill(Path(ellipseIn: CGRect(x: tip.x - 4, y: tip.y - 4, width: 8, height: 8)), with: .color(color))
+    if p == 1 {
+      let radius: CGFloat = 5 + (time - 0.88) * 32
+      let ring: CGRect = CGRect(x: tip.x - radius, y: tip.y - radius, width: radius * 2, height: radius * 2)
+      context.stroke(Path(ellipseIn: ring), with: .color(color), lineWidth: 1.5)
+    }
   }
 }

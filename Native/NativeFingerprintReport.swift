@@ -119,6 +119,7 @@ private struct FingerprintHeading: View {
     VStack(alignment: .leading, spacing: 6) {
       Text(row.target).font(.subheadline).foregroundStyle(.secondary)
       Text(row.result.summary).font(.title3.bold())
+      FingerprintComparisonLabel(row: row)
       if let best: FingerprintResult.Candidate = row.result.candidates.first {
         Text("模型家族 · \(best.family_name)").font(.subheadline).foregroundStyle(.tint)
       }
