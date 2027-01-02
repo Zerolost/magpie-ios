@@ -161,7 +161,7 @@ func iosWindowParts() (pages []pluginPage, panels []pluginPanel, partial bool, f
     if err!=nil { http.Error(rw,"plugin catalog unavailable",http.StatusServiceUnavailable);return }''')
   edit(pages, '\t\tname := plugin.PackageName(e.Spec)', '\t\tname := plugin.PackageName(root)')
   edit(pages, 'p.Title = cmp.Or(plugin.InstalledName(e.Spec), plugin.ShortName(name))\n\t\t\t}\n\t\t\tif spec.Icon', 'p.Title = cmp.Or(plugin.InstalledName(root), plugin.ShortName(name))\n\t\t\t}\n\t\t\tif spec.Icon')
-  edit(pages, 'p.Title = cmp.Or(plugin.InstalledName(e.Spec), plugin.ShortName(name))\n\t\t\t}\n\t\t\tif p.Slot', 'p.Title = cmp.Or(plugin.InstalledName(root), plugin.ShortName(name))\n\t\t\t}\n\t\t\tif p.Slot')
+  edit(pages, 'p.Title = cmp.Or(plugin.InstalledName(e.Spec), plugin.ShortName(name))\n\t\t\t}\n\t\t\tif w.Page != nil && !only', 'p.Title = cmp.Or(plugin.InstalledName(root), plugin.ShortName(name))\n\t\t\t}\n\t\t\tif w.Page != nil && !only')
   edit(pages, '\t\twriteJSON(rw, out)\n\t})\n\tmux.HandleFunc("POST /api/plugin-pages/arrange",', """    if r.URL.Query().Get("catalog")=="1" {
       if panels==nil {panels=[]pluginPanel{}}
       rw.Header().Set("Cache-Control","no-store")
