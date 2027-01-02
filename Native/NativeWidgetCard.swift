@@ -73,6 +73,10 @@ struct NativeWidgetTrendLayout {
     let top: CGPoint
     let height: CGFloat
     let cornerRadius: CGFloat
+
+    var bar: RoundedRectangle {
+      RoundedRectangle(cornerRadius: cornerRadius, style: .circular)
+    }
   }
 
   let buckets: [Bucket]
@@ -342,16 +346,10 @@ struct NativeWidgetCard: View {
             let count: Int = bucket.value ?? 0
             let opacity: Double = count == 0 ? 0.12 : count == layout.peak ? 0.42 : 0.26
             let label: String = bucket.value.map { "\($0) 次" } ?? "暂无数据"
-            Group {
-              if panel == .overview {
-                RoundedRectangle(cornerRadius: bucket.cornerRadius, style: .circular).fill(tint.opacity(opacity))
-              } else {
-                Capsule().fill(tint.opacity(opacity))
-              }
-            }
-            .frame(width: layout.barWidth, height: bucket.height)
-            .position(x: bucket.top.x, y: bucket.top.y + bucket.height / 2)
-            .accessibilityLabel("\(bucket.id * 4) 点起 \(label)")
+            bucket.bar.fill(tint.opacity(opacity))
+              .frame(width: layout.barWidth, height: bucket.height)
+              .position(x: bucket.top.x, y: bucket.top.y + bucket.height / 2)
+              .accessibilityLabel("\(bucket.id * 4) 点起 \(label)")
           }
           if points.count > 1 {
             Path { path in path.addLines(points) }
