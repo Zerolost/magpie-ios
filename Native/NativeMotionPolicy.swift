@@ -12,6 +12,7 @@ struct NativeMotionPolicy: Equatable {
   var enabled: Bool { !reduced && style != .off }
   var animation: Animation? { style.animation(reducedMotion: reduced) }
   var pairingDuration: UInt64 { NativeToolbarMotion.pairingDuration(reduced: reduced, style: style) }
+  var toolbarPairingDuration: UInt64 { style == .lively ? pairingDuration : 0 }
 
   var revealDuration: TimeInterval {
     guard enabled else { return 0 }
@@ -27,14 +28,14 @@ struct NativeMotionPolicy: Equatable {
     if !enabled || transaction.disablesAnimations {
       transaction.animation = nil
       transaction.disablesAnimations = true
-    } else if !transaction.isContinuous && transaction.animation != nil {
+    } else if style != .balanced && !transaction.isContinuous && transaction.animation != nil {
       transaction.animation = animation
     }
   }
 
   func perform(in original: Transaction = Transaction(), _ change: () -> Void) {
-    var transaction = original
-    if !transaction.isContinuous { transaction.animation = animation }
+    var transaction: Transaction = original
+    if !transaction.isContinuous && transaction.animation == nil { transaction.animation = animation }
     apply(to: &transaction)
     withTransaction(transaction, change)
   }
@@ -68,7 +69,9 @@ private struct NativeMotionScope: ViewModifier {
       .environment(\.nativeMotion, motion)
       .environmentObject(registry)
       .magpieToolbarMotionNamespace(namespace)
-      .transaction { motion.apply(to: &$0) }
+      .transaction { transaction in
+        if !motion.enabled { motion.apply(to: &transaction) }
+      }
       .magpieOnChange(of: motion) { _, _ in registry.motionChanged() }
       .magpieOnChange(of: scenePhase) { _, phase in
         if phase != .active { registry.settle() }
@@ -83,7 +86,9 @@ private struct NativeMotionChange<Value: Equatable>: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .transaction { motion.apply(to: &$0) }
+      .transaction { transaction in
+        if !motion.enabled { motion.apply(to: &transaction) }
+      }
       .animation(motion.animation, value: value)
   }
 }
@@ -96,17 +101,15 @@ extension View {
   func magpieSheet<Sheet: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
                                  @ViewBuilder content: @escaping () -> Sheet) -> some View {
     sheet(isPresented: isPresented, onDismiss: onDismiss) {
-      content().magpieMotionScope(initialPage: .sheet)
+      content().magpieMotionScope(initialPage: .sheet).modifier(NativeAccentScope())
     }
-    .magpieMotion(value: isPresented.wrappedValue)
   }
 
   func magpieSheet<Item: Identifiable, Sheet: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil,
                                                     @ViewBuilder content: @escaping (Item) -> Sheet) -> some View {
     sheet(item: item, onDismiss: onDismiss) { selected in
-      content(selected).magpieMotionScope(initialPage: .sheet)
+      content(selected).magpieMotionScope(initialPage: .sheet).modifier(NativeAccentScope())
     }
-    .magpieMotion(value: item.wrappedValue?.id)
   }
 
   func magpieMotion<Value: Equatable>(value: Value) -> some View {

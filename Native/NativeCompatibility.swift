@@ -1,12 +1,5 @@
 import SwiftUI
 
-extension Animation {
-  static var magpieNavigation: Animation {
-    if #available(iOS 17.0, *) { return .smooth(duration: 0.24) }
-    return .spring(response: 0.24, dampingFraction: 1)
-  }
-}
-
 extension View {
   @ViewBuilder
   func magpieOnChange<Value: Equatable>(of value: Value, initial: Bool = false, _ action: @escaping (Value, Value) -> Void) -> some View {

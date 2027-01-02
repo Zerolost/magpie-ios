@@ -30,7 +30,8 @@ enum NativeWidgetPanel: String, CaseIterable, Identifiable {
     default: return [.systemSmall, .systemMedium]
     }
   }
-  func accent(dark: Bool, errors: Int?) -> Color {
+  func accent(dark: Bool, errors: Int?, preview: Color? = nil) -> Color {
+    if let preview, self != .errors { return preview }
     switch self {
     case .status, .fleet: return Self.jade(dark)
     case .usage: return dark ? Color(red: 0.49, green: 0.79, blue: 1) : Color(red: 0.045, green: 0.38, blue: 0.78)
@@ -106,9 +107,10 @@ private struct NativeWidgetSurface: View {
   @Environment(\.widgetRenderingMode) private var rendering: WidgetRenderingMode
   let panel: NativeWidgetPanel
   let errors: Int?
+  let previewAccent: Color?
   var body: some View {
     let dark: Bool = scheme == .dark
-    let accent: Color = panel.accent(dark: dark, errors: errors)
+    let accent: Color = panel.accent(dark: dark, errors: errors, preview: previewAccent)
     ZStack {
       Color(uiColor: .systemBackground)
       if rendering == .fullColor {
@@ -125,6 +127,7 @@ struct NativeWidgetCard: View {
   let panel: NativeWidgetPanel
   let entry: NativeWidgetEntry
   let family: WidgetFamily
+  var previewAccent: Color? = nil
   var small: Bool { family == .systemSmall }
   var large: Bool { family == .systemLarge }
   var rows: [NativeWidgetSnapshot.Row] { entry.snapshot?.rows ?? [] }
@@ -132,10 +135,10 @@ struct NativeWidgetCard: View {
   var unknown: Int { rows.filter { $0.online == nil }.count }
   var stamp: Date? { panel == .status || panel == .fleet ? entry.snapshot?.updatedAt : entry.stats?.updatedAt }
   var selected: String { entry.item?.label ?? (entry.snapshot?.selected == nil ? "全部实例" : "所选实例") }
-  var tint: Color { rendering == .fullColor ? panel.accent(dark: scheme == .dark, errors: entry.counts?.errors) : .primary }
+  var tint: Color { rendering == .fullColor ? panel.accent(dark: scheme == .dark, errors: entry.counts?.errors, preview: previewAccent) : .primary }
   var jade: Color { NativeWidgetPanel.jade(scheme == .dark) }
   var rust: Color { NativeWidgetPanel.rust(scheme == .dark) }
-  var backdrop: some View { NativeWidgetSurface(panel: panel, errors: entry.counts?.errors) }
+  var backdrop: some View { NativeWidgetSurface(panel: panel, errors: entry.counts?.errors, previewAccent: previewAccent) }
   var caption: Font { .system(.caption2, design: .rounded).weight(.medium) }
   var label: Font { .system(.caption, design: .rounded).weight(.semibold) }
   var body: some View {

@@ -61,9 +61,10 @@ function gwKeysShown() {
   return iosFriends || !!(''')
   edit(client, '      $("#foldConnect").append', '''      if (iosFriends) iosMountFriends();
       $("#foldConnect").append''')
-  edit(client, '  renderGateway();\n  renderGatewayLan();', '''  if (iosFriends) return;
+  edit(client, '  renderGateway();\n  renderGatewayPrefs();', '''  if (iosFriends) return;
   renderGateway();
-  renderGatewayLan();''')
+  renderGatewayPrefs();''')
+  edit(client, 'function renderGatewayPrefs() {', 'function renderGatewayPrefs() {\n  if (iosFriends) return;')
   edit(client, '  page.classList.add("loading");', '''  if (iosFriends) return;
   page.classList.add("loading");''')
   edit(client, '    held() {', '    held() {\n      if (iosFriends) return;')

@@ -96,11 +96,13 @@ struct NativeBrowserScreen: UIViewControllerRepresentable {
   func makeUIViewController(context: Context) -> SFSafariViewController {
     let controller = SFSafariViewController(url: url)
     controller.dismissButtonStyle = .close
-    controller.preferredControlTintColor = .systemIndigo
+    controller.preferredControlTintColor = UIColor(context.environment.magpieAccent)
     return controller
   }
 
-  func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+  func updateUIViewController(_ controller: SFSafariViewController, context: Context) {
+    controller.preferredControlTintColor = UIColor(context.environment.magpieAccent)
+  }
 }
 
 struct NativeBrowserStartScreen: View {

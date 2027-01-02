@@ -278,20 +278,13 @@ private struct NativeToolbarPairModifier: ViewModifier {
   let page: NativeToolbarPage
 
   func body(content: Content) -> some View {
-    let paired = namespace != nil && motion.enabled && registry.isPaired(pair, token: registration)
+    let paired: Bool = motion.style == .lively && motion.enabled && namespace != nil && pair.slot != .principal && registry.isPaired(pair, token: registration)
     let geometry: GeometryID = paired ? .slot(pair.slot) : .isolated(registration)
-    let pending = motion.enabled && registry.activePage == page && !registry.entered.contains(pair.slot)
     content
-      .opacity(pending ? 0.52 : 1)
-      .scaleEffect(pending ? 0.96 : 1)
-      .offset(y: pending ? 5 : 0)
-      .transaction { transaction in
-        if pending { transaction.animation = nil }
-      }
       .matchedGeometryEffect(
         id: geometry,
         in: namespace ?? localNamespace,
-        properties: pair.geometry,
+        properties: paired ? pair.geometry : [],
         anchor: .center,
         isSource: !paired || registry.isSource(registration)
       )
@@ -309,7 +302,7 @@ private struct NativeToolbarPairModifier: ViewModifier {
   }
 
   private func enter() {
-    motion.perform { registry.enter(registration) }
+    registry.enter(registration)
   }
 }
 
@@ -322,27 +315,16 @@ private struct NativePageToolbar: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .toolbar {
-        ToolbarItem(placement: .principal) {
-          Text(title)
-            .font(.headline)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .accessibilityAddTraits(.isHeader)
-            .magpieToolbarEntrance(pair: .principalTitle, page: page)
-        }
-      }
+      .navigationTitle(title)
       .onAppear { appear() }
       .magpieOnChange(of: page) { _, _ in appear() }
       .onDisappear {
-        registry.disappear(owner: owner, durationNanoseconds: motion.pairingDuration)
+        registry.disappear(owner: owner, durationNanoseconds: motion.toolbarPairingDuration)
       }
   }
 
   private func appear() {
-    motion.perform {
-      registry.appear(page, owner: owner, durationNanoseconds: motion.pairingDuration)
-    }
+    registry.appear(page, owner: owner, durationNanoseconds: motion.toolbarPairingDuration)
   }
 }
 
@@ -362,20 +344,15 @@ extension View {
 
 struct NativeToolbarTitle: View {
   let title: String
-  @Environment(\.nativeMotion) private var motion
 
   var body: some View {
-    ZStack {
-      Text(title)
-        .font(.headline)
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .accessibilityIdentifier("magpie.web.pageTitle")
-        .accessibilityAddTraits(.isHeader)
-        .id(title)
-        .transition(motion.enabled ? .push(from: .bottom) : .identity)
-    }
-    .clipped()
-    .magpieMotion(value: title)
+    Text(title)
+      .font(.headline)
+      .lineLimit(1)
+      .minimumScaleFactor(0.8)
+      .accessibilityIdentifier("magpie.web.pageTitle")
+      .accessibilityAddTraits(.isHeader)
+      .contentTransition(.opacity)
+      .magpieMotion(value: title)
   }
 }

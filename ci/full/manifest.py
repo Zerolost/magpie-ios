@@ -49,6 +49,29 @@ def check_core(archive: zipfile.ZipFile, executable: str, revision: str) -> None
   raise SystemExit('Missing pinned Go Core revision in the application executable')
 
 
+def check_icons(archive: zipfile.ZipFile, root: str, app: dict[str, Any]) -> None:
+  catalog: bytes = archive.read(root + 'Assets.car')
+  for name in ('AppIcon', 'AppIconClassic', 'AppIconFruit', 'MagpieIconPreview', 'MagpieClassicPreview'):
+    if name.encode() + b'\0' not in catalog:
+      raise SystemExit(f'Missing {name} in Assets.car')
+  for key, stem, suffix, size in (
+    ('CFBundleIcons', 'AppIcon60x60', '@2x.png', 120),
+    ('CFBundleIcons~ipad', 'AppIcon76x76', '@2x~ipad.png', 152)
+  ):
+    icons: dict[str, Any] = app.get(key, {})
+    primary: dict[str, Any] = icons.get('CFBundlePrimaryIcon', {})
+    if primary.get('CFBundleIconName') != 'AppIcon' or stem not in primary.get('CFBundleIconFiles', []):
+      raise SystemExit(f'Missing primary icon in {key}')
+    image: bytes = archive.read(root + stem + suffix)
+    header: int = image.find(b'IHDR')
+    if not image.startswith(b'\x89PNG\r\n\x1a\n') or header < 0 or image[header + 4:header + 12] != struct.pack('>II', size, size):
+      raise SystemExit(f'Invalid {stem + suffix}')
+    alternates: dict[str, Any] = icons.get('CFBundleAlternateIcons', {})
+    for name in ('AppIconClassic', 'AppIconFruit'):
+      if alternates.get(name, {}).get('CFBundleIconName') != name:
+        raise SystemExit(f'Invalid {name} in {key}')
+
+
 def main() -> None:
   ipa: Path = Path(sys.argv[1]).resolve()
   mode: str = sys.argv[2]
@@ -74,8 +97,7 @@ def main() -> None:
       raise SystemExit('Missing application executable')
     if app.get('CFBundleIdentifier') != requested_bundle:
       raise SystemExit('Built bundle identifier does not match MAGPIE_BUNDLE_ID')
-    if not app.get('CFBundleIcons') and not app.get('CFBundleIconName'):
-      raise SystemExit('Missing compiled application icon metadata')
+    check_icons(archive, app_root, app)
     if 'public.zip-archive' not in json.dumps(app.get('CFBundleDocumentTypes', [])):
       raise SystemExit('Missing document registration for plugin archives')
     extension_root: str = app_root + 'PlugIns/MagpieShare.appex/'
@@ -93,8 +115,6 @@ def main() -> None:
     if any(widget.get(field) != app.get(field) for field in ('CFBundleVersion','CFBundleShortVersionString')) or not (archive.getinfo(widget_binary).external_attr >> 16) & 0o100:
       raise SystemExit('Invalid widget version or executable')
     check_deployment(archive, widget_binary, widget)
-    if 'AppIconClassic' not in app.get('CFBundleIcons', {}).get('CFBundleAlternateIcons', {}):
-      raise SystemExit('Missing classic alternate icon')
     revision: str = Path('UPSTREAM_SHA').read_text().strip()
     version: str = command('ruby', '-ryaml', '-e', 'puts YAML.load_file("project-full.yml").fetch("settings").fetch("base").fetch("MARKETING_VERSION")')
     if not version or app.get('CFBundleShortVersionString') != version:

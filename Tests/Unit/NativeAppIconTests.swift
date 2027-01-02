@@ -15,6 +15,8 @@ final class NativeAppIconTests: XCTestCase {
       let alternatives: [String: Any] = try XCTUnwrap(icons["CFBundleAlternateIcons"] as? [String: Any], key)
       XCTAssertNotNil(alternatives[name], key)
       XCTAssertNotNil(alternatives[NativeAppIcon.fruitName], key)
+      let installed: Set<String> = NativeAppIcon.declarations(in: info, isPad: key == "CFBundleIcons~ipad")
+      XCTAssertEqual(installed, [name, NativeAppIcon.fruitName], key)
     }
     for preview: String in ["MagpieIconPreview", "MagpieClassicPreview"] {
       for style: UIUserInterfaceStyle in [.light, .dark] {
@@ -237,6 +239,141 @@ final class NativeAppIconTests: XCTestCase {
     XCTAssertEqual(system.calls, ["AppIconFruit"])
   }
 
+  @MainActor
+  func testClassicReadbackRevertsAndExplicitResetDoesNotClaimSuccess() async throws {
+    let suite: String = "magpie.icon.\(UUID().uuidString)"
+    let defaults: UserDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let system: IconSystem = IconSystem()
+    let icons: NativeAppIconModel = system.model(preferences: defaults)
+    await icons.selectFromSettings(.classic)
+    XCTAssertEqual(icons.selection, .classic)
+    system.name = nil
+    await icons.refreshOnActivation()
+    XCTAssertNil(icons.selection)
+    XCTAssertEqual(icons.unverified, .classic)
+    let restored: NativeAppIconModel = system.model(preferences: defaults)
+    XCTAssertNil(restored.selection)
+    XCTAssertEqual(restored.unverified, .classic)
+    await restored.restoreDefault()
+    XCTAssertEqual(system.calls, ["AppIconClassic", nil])
+    XCTAssertNil(restored.selection)
+    XCTAssertEqual(restored.phase, .failed)
+    await restored.selectFromSettings(.primary)
+    XCTAssertEqual(system.calls, ["AppIconClassic", nil, "AppIconFruit"])
+    XCTAssertEqual(restored.selection, .primary)
+    XCTAssertEqual(restored.phase, .idle)
+  }
+
+  @MainActor
+  func testUpgradeObservesClassicBeforeReadbackReverts() async {
+    let system: IconSystem = IconSystem()
+    system.name = "AppIconClassic"
+    let icons: NativeAppIconModel = system.model()
+    XCTAssertEqual(icons.selection, .classic)
+    system.name = nil
+    await icons.refreshOnActivation()
+    XCTAssertEqual(icons.unverified, .classic)
+    XCTAssertNil(icons.selection)
+    await icons.selectFromSettings(.primary)
+    XCTAssertEqual(system.calls, [nil])
+    XCTAssertNil(icons.selection)
+    await icons.selectFromSettings(.primary)
+    XCTAssertEqual(system.calls, [nil, "AppIconFruit"])
+    XCTAssertEqual(icons.selection, .primary)
+  }
+
+  @MainActor
+  func testSameNameResetCannotBeConfirmedByRestartOrForeground() async throws {
+    let suite: String = "magpie.icon.\(UUID().uuidString)"
+    let defaults: UserDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let system: IconSystem = IconSystem()
+    let icons: NativeAppIconModel = system.model(preferences: defaults)
+    await icons.restoreDefault()
+    XCTAssertEqual(system.calls, [nil])
+    XCTAssertNil(icons.selection)
+    let restored: NativeAppIconModel = system.model(preferences: defaults)
+    await restored.refreshOnActivation()
+    XCTAssertEqual(restored.unverified, .primary)
+    XCTAssertNil(restored.selection)
+    await restored.selectFromSettings(.primary)
+    XCTAssertEqual(system.calls, [nil, "AppIconFruit"])
+    XCTAssertEqual(restored.selection, .primary)
+    system.name = nil
+    restored.refresh()
+    XCTAssertNil(restored.selection)
+    XCTAssertEqual(restored.unverified, .primary)
+    system.name = "AppIconFruit"
+    restored.refresh()
+    XCTAssertEqual(restored.selection, .primary)
+  }
+
+  @MainActor
+  func testFruitRetryUsesOtherPublicRequestOnlyOnNewTap() async {
+    let system: IconSystem = IconSystem()
+    let icons: NativeAppIconModel = system.model()
+    system.appliesChange = false
+    await icons.selectFromSettings(.primary)
+    XCTAssertEqual(system.calls, ["AppIconFruit"])
+    system.duringWrite = { throw NSError(domain: "IconTest", code: 77, userInfo: [NSLocalizedDescriptionKey: "切换受限"]) }
+    await icons.selectFromSettings(.primary)
+    XCTAssertEqual(system.calls, ["AppIconFruit", nil])
+    await icons.refreshOnActivation()
+    XCTAssertTrue(icons.writeFailed)
+    XCTAssertEqual(icons.writeError?.domain, "IconTest")
+    XCTAssertEqual(icons.writeError?.code, 77)
+    XCTAssertEqual(icons.writeError?.localizedDescription, "切换受限")
+    XCTAssertEqual(icons.phase, .failed)
+    XCTAssertNil(icons.selection)
+    system.appliesChange = true
+    await icons.selectFromSettings(.primary)
+    XCTAssertEqual(system.calls, ["AppIconFruit", nil, "AppIconFruit"])
+    XCTAssertEqual(icons.selection, .primary)
+    XCTAssertNil(icons.writeError)
+  }
+
+  @MainActor
+  func testClassicToDefaultRetryUsesNamedFruitAfterStaleClassic() async {
+    let system: IconSystem = IconSystem()
+    system.name = "AppIconClassic"
+    let icons: NativeAppIconModel = system.model()
+    system.appliesChange = false
+    await icons.selectFromSettings(.primary)
+    XCTAssertEqual(system.calls, [nil])
+    XCTAssertNil(icons.selection)
+    system.appliesChange = true
+    await icons.selectFromSettings(.primary)
+    XCTAssertEqual(system.calls, [nil, "AppIconFruit"])
+    XCTAssertEqual(icons.selection, .primary)
+  }
+
+  @MainActor
+  func testResignedBundleWithPartialDeclarationsUsesDeviceKeys() async {
+    let info: [String: Any] = [
+      "CFBundleIcons": ["CFBundleAlternateIcons": ["AppIconFruit": ["CFBundleIconName": "AppIconFruit"]]],
+      "CFBundleIcons~ipad": ["CFBundleAlternateIcons": ["AppIconClassic": ["CFBundleIconFiles": ["Legacy"]]]]
+    ]
+    let phone: Set<String> = NativeAppIcon.declarations(in: info, isPad: false)
+    let pad: Set<String> = NativeAppIcon.declarations(in: info, isPad: true)
+    XCTAssertEqual(phone, ["AppIconFruit"])
+    XCTAssertEqual(pad, ["AppIconClassic"])
+    let system: IconSystem = IconSystem()
+    let icons: NativeAppIconModel = system.model(declarations: pad)
+    await icons.selectFromSettings(.primary)
+    XCTAssertEqual(system.calls, [nil])
+    XCTAssertNil(icons.selection)
+    let restricted: NativeAppIconModel = system.model(declarations: phone)
+    await restricted.selectFromSettings(.classic)
+    XCTAssertEqual(system.calls, [nil])
+    system.supported = false
+    await restricted.restoreDefault()
+    XCTAssertEqual(system.calls, [nil])
+    system.supported = true
+    await system.model(isUITest: true).restoreDefault()
+    XCTAssertEqual(system.calls, [nil])
+  }
+
   func testIconSearchOnlyOpensAppearance() {
     for query: String in ["图标", "主屏幕图标", "App Icon", "切换图标", "衔果", "原版", "经典"] {
       let entries: [NativeSettingsEntry] = NativeSettingsGroup.matching(query).flatMap(\.entries)
@@ -258,9 +395,15 @@ private final class IconSystem {
   var duringWrite: (@MainActor () async throws -> Void)?
   var duringWait: (@MainActor () async throws -> Void)?
 
-  func model(isUITest: Bool = false) -> NativeAppIconModel {
+  func model(
+    isUITest: Bool = false,
+    preferences: UserDefaults? = nil,
+    declarations: Set<String> = ["AppIconClassic", "AppIconFruit"]
+  ) -> NativeAppIconModel {
     NativeAppIconModel(
       isUITest: isUITest,
+      preferences: preferences,
+      declarations: declarations,
       read: { (self.supported, self.name) },
       isActive: { self.active },
       wait: { (_: Duration) in

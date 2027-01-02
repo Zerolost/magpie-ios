@@ -102,14 +102,13 @@ struct NativePluginsScreen: View {
   @State private var showingLocalPluginImporter: Bool = false
   @State private var pickedPlugin: Result<[URL], Error>?
   @State private var showingHelp: Bool = false
-  @Environment(\.nativeMotion) private var motion
   @State private var browserDestination: NativeBrowserDestination?
   @State private var shareItem: NativeShareItem?
 
   private var tools: NativePluginTools {
     let mode: Binding<PluginMode> = Binding(get: { session.pluginDestination.mode }, set: { choice, transaction in
       guard session.pluginDestination.mode != choice else { return }
-      motion.perform(in: transaction) { session.selectPluginMode(choice) }
+      withTransaction(transaction) { session.selectPluginMode(choice) }
     })
     return NativePluginTools(model: model, mode: mode, showHelp: { showingHelp = true }, openImporter: {
       model.pluginFilePickerIsVisible = true
@@ -347,11 +346,11 @@ struct NativePluginTools: ToolbarContent {
         Button(action: openImporter) {
           ZStack {
             if model.isImportingLocalPlugin {
-              ProgressView().transition(.scale.combined(with: .opacity))
+              ProgressView().transition(.opacity)
             } else {
               Label("导入插件", systemImage: "square.and.arrow.down")
                 .labelStyle(.iconOnly)
-                .transition(.scale.combined(with: .opacity))
+                .transition(.opacity)
             }
           }
           .magpieMotion(value: model.isImportingLocalPlugin)

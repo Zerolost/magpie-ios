@@ -83,7 +83,6 @@ private struct NativeUpdatePromptModifier: ViewModifier {
             }
           }
         }
-        .tint(.indigo)
         .magpieSheet()
         .presentationDetents(textSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)

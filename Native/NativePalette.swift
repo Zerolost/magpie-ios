@@ -84,10 +84,11 @@ extension View {
   @ViewBuilder
   func magpieTabSurface() -> some View {
     if #available(iOS 26.0, *) {
-      self
+      self.modifier(NativeAccentScope())
     } else {
       self.toolbarBackground(NativePalette.background, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
+        .modifier(NativeAccentScope())
     }
   }
 

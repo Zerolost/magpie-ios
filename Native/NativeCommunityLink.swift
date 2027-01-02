@@ -31,7 +31,7 @@ struct NativeCommunityLink: View {
         if !textSize.isAccessibilitySize {
           Image(systemName: "arrow.up.right")
             .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(scheme == .dark ? Color.cyan : Color.blue)
+            .foregroundStyle(.tint)
             .frame(width: 32, height: 32)
             .magpieFloatingControl()
         }
@@ -50,7 +50,7 @@ struct NativeCommunityLink: View {
       }
       .contentShape(Rectangle())
     }
-    .buttonStyle(CommunityPress())
+    .buttonStyle(.borderless)
     .accessibilityLabel("Magpie iOS Telegram 交流群")
     .accessibilityHint("打开 Telegram 群邀请链接")
     .accessibilityIdentifier("magpie.about.telegram")
@@ -65,15 +65,5 @@ private struct FlightTrail: Shape {
     path.addCurve(to: CGPoint(x: 45, y: rect.midY + 7), control1: CGPoint(x: 19, y: rect.midY + 8), control2: CGPoint(x: 28, y: rect.height - 3))
     path.addCurve(to: CGPoint(x: rect.width, y: 0), control1: CGPoint(x: 64, y: rect.midY - 15), control2: CGPoint(x: 62, y: 8))
     return path
-  }
-}
-
-private struct CommunityPress: ButtonStyle {
-  @Environment(\.nativeMotion) private var motion
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .scaleEffect(configuration.isPressed && motion.enabled ? 0.976 : 1)
-      .opacity(configuration.isPressed ? 0.78 : 1)
-      .magpieMotion(value: configuration.isPressed)
   }
 }

@@ -212,7 +212,7 @@ func (r *tailRuntime) configure(ctx context.Context, c tailSettings, st *ipnstat
 	return nil
 }
 func tailSnapshot(st *ipnstate.Status, c tailSettings) (tailStatus, *netproxy.IOSTailRoute) {
-	out := tailStatus{tailSettings: c, State: st.BackendState, Addresses: st.TailscaleIPs, Health: st.Health, Version: "1.102.5"}
+	out := tailStatus{tailSettings: c, State: st.BackendState, Addresses: st.TailscaleIPs, Health: st.Health, Version: tsnet.MagpieVersion}
 	if st.BackendState == "NeedsLogin" || st.BackendState == "Starting" {
 		if u, e := url.Parse(st.AuthURL); e == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil {
 			out.AuthURL = st.AuthURL
@@ -273,7 +273,7 @@ func (r *tailRuntime) proxyDial(ctx context.Context, network, address string) (n
 func (r *tailRuntime) command(root string, req tailRequest) tailStatus {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	off := tailStatus{State: "Off", Version: "1.102.5"}
+	off := tailStatus{State: "Off", Version: tsnet.MagpieVersion}
 	switch req.Op {
 	case "connect":
 		if err := r.connect(root, req); err != nil {

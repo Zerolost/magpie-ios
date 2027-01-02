@@ -11,7 +11,6 @@ struct NativeFingerprintView: View {
   @State private var viewing: FingerprintBatch?
   @State private var query: String = ""
   @Environment(\.scenePhase) private var phase: ScenePhase
-  @Environment(\.accessibilityReduceMotion) private var reduced: Bool
   @Environment(\.colorScheme) private var scheme: ColorScheme
   @Environment(\.dynamicTypeSize) private var typeSize: DynamicTypeSize
 
@@ -56,7 +55,7 @@ struct NativeFingerprintView: View {
     }
     .listStyle(.insetGrouped)
     .magpiePage()
-    .animation(reduced ? nil : .easeInOut(duration: 0.23), value: store.operation)
+    .magpieMotion(value: store.operation)
     .navigationTitle("模型指纹检测")
     .magpieSheet(isPresented: $picking) { picker }
     .magpieSheet(item: $viewing) { batch in FingerprintReport(batch: batch) }
@@ -154,7 +153,7 @@ struct NativeFingerprintView: View {
         HStack { ProgressView(); Text("正在检测"); Spacer(); Button("取消任务", role: .cancel) { store.cancel() } }
       } else {
         Button {
-          withAnimation(reduced ? nil : .easeInOut(duration: 0.23)) { advanced = false }
+          advanced = false
           store.start("detect", url: local)
         } label: {
           NativePrimaryActionLabel(title: store.current == nil ? "开始检测" : "重新检测", symbol: "waveform.path.ecg", fallback: "waveform")
@@ -246,7 +245,7 @@ struct NativeFingerprintView: View {
       VStack(alignment: .leading, spacing: 8) {
         Text("\(finished)/\(batch.rows.count) 个模型完成 · \(settled)/\(store.states.count) 条采样已结束").font(.footnote).monospacedDigit()
         ProgressView(value: Double(settled), total: Double(max(1, store.states.count))).tint(ink)
-          .animation(reduced ? nil : .easeInOut(duration: 0.23), value: settled)
+          .magpieMotion(value: settled)
       }
       ForEach(batch.rows) { row in
         VStack(alignment: .leading, spacing: 6) {

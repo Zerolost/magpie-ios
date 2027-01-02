@@ -4,6 +4,36 @@ import WidgetKit
 @testable import Magpie
 
 final class NativeWidgetRenderTests: XCTestCase {
+  func testPreviewAccentKeepsErrorStateColors() {
+    for dark: Bool in [false, true] {
+      for choice: NativeAccentChoice in NativeAccentChoice.allCases {
+        let accent: Color = choice.readable(dark: dark)
+        for panel: NativeWidgetPanel in NativeWidgetPanel.allCases {
+          let color: Color = panel.accent(dark: dark, errors: 1, preview: accent)
+          XCTAssertEqual(color, panel == .errors ? NativeWidgetPanel.rust(dark) : accent)
+        }
+        XCTAssertEqual(NativeWidgetPanel.errors.accent(dark: dark, errors: 0, preview: accent), NativeWidgetPanel.jade(dark))
+      }
+    }
+  }
+
+  @MainActor
+  func testPreviewChangesWithEnvironmentAccentWithoutResizing() throws {
+    let entry: NativeWidgetEntry = .sample(at: Date(timeIntervalSince1970: 1798554600))
+    let selection: NativeWidgetPreviewSelection = .init()
+    let preview: NativeWidgetPreviewCard = .init(selection: selection, entry: entry)
+    @MainActor func render<Content: View>(_ content: Content) throws -> Data {
+      let renderer: ImageRenderer<Content> = ImageRenderer(content: content)
+      renderer.proposedSize = ProposedViewSize(width: 376, height: nil)
+      let image: UIImage = try XCTUnwrap(renderer.uiImage)
+      XCTAssertEqual(image.size, selection.size)
+      return try XCTUnwrap(image.pngData())
+    }
+    let first: Data = try render(preview.environment(\.magpieAccent, Color.pink))
+    let second: Data = try render(preview.environment(\.magpieAccent, Color.green))
+    XCTAssertNotEqual(first, second)
+  }
+
   @MainActor func testPanelRendering() throws {
     let now: Date = Date(timeIntervalSince1970: 1798554600)
     let entry: NativeWidgetEntry = .sample(at: now)

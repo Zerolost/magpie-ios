@@ -22,6 +22,7 @@ struct NativeSettingsScreen: View {
         destination(for: page)
           .navigationBarTitleDisplayMode(.inline)
           .magpieToolbarTitle(page.rawValue, page: .detail(page))
+          .modifier(NativeAccentScope())
       }
     }
     .onAppear {
@@ -105,17 +106,19 @@ private struct NativeSettingsList: View {
     .listStyle(.insetGrouped)
     .magpiePage()
     .overlay {
-      if groups.isEmpty {
-        NativeUnavailableView("没有匹配的设置", systemImage: "magnifyingglass", description: Text("试试搜索“亮屏”、“端口”或“备份”。"))
-          .accessibilityIdentifier("magpie.settings.empty")
+      ZStack {
+        if groups.isEmpty {
+          NativeUnavailableView("没有匹配的设置", systemImage: "magnifyingglass", description: Text("试试搜索“亮屏”、“端口”或“备份”。"))
+            .accessibilityIdentifier("magpie.settings.empty")
+            .transition(.opacity)
+        }
       }
+      .magpieMotion(value: groups.isEmpty)
     }
     .scrollDismissesKeyboard(.interactively)
     .navigationTitle("设置")
     .navigationBarTitleDisplayMode(.inline)
     .magpieToolbarTitle("设置", page: .settings)
-    .magpieMotion(value: filtering)
-    .magpieMotion(value: groups.isEmpty)
     .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索设置")
   }
 
@@ -203,7 +206,7 @@ private struct NativeAboutScreen: View {
       Group {
         Section {
           VStack(spacing: 8) {
-            Image((icons.unverified ?? icons.current) == .classic ? "MagpieClassicPreview" : "MagpieIconPreview")
+            Image(icons.current == .classic ? "MagpieClassicPreview" : "MagpieIconPreview")
               .renderingMode(.original)
               .resizable()
               .scaledToFit()
@@ -212,7 +215,11 @@ private struct NativeAboutScreen: View {
               .shadow(color: .black.opacity(0.10), radius: 5, y: 3)
               .accessibilityHidden(true)
             Text("Magpie iOS").font(.title2.bold())
-            if icons.unverified != nil { Text("图标待系统确认").font(.caption).foregroundStyle(.secondary) }
+            if icons.writeFailed {
+              Text("系统未能切换图标").font(.caption).foregroundStyle(.secondary)
+            } else if icons.unverified != nil {
+              Text("图标待系统确认").font(.caption).foregroundStyle(.secondary)
+            }
             Text(verbatim: "\(version) (\(build))").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
           }
           .padding(.vertical, 12)
@@ -256,6 +263,7 @@ private struct NativeAboutScreen: View {
       .listRowBackground(NativePalette.card)
     }
     .magpiePage()
+    .onAppear { icons.refresh() }
     .navigationTitle("关于 Magpie")
     .navigationBarTitleDisplayMode(.inline)
   }

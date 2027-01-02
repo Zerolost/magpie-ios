@@ -13,7 +13,7 @@ private struct NativeRootContent: View {
   @Environment(\.nativeMotion) private var motion
   @EnvironmentObject private var toolbarMotion: NativeToolbarMotionRegistry
   @AppStorage(NativeInterfacePreferences.appearanceKey) private var appearance: NativeInterfaceAppearance = .system
-  @AppStorage(NativeInterfacePreferences.accentKey) private var accentRawValue = NativeAccentChoice.indigo.rawValue
+  @AppStorage(NativeInterfacePreferences.accentKey) private var accent: NativeAccentChoice = .indigo
   @State private var selectedTab = 0
   @State private var showingImport = false
   @State private var showingRemoteLink = false
@@ -23,8 +23,8 @@ private struct NativeRootContent: View {
   private var tabSelection: Binding<Int> {
     Binding(get: { selectedTab }, set: { tab, transaction in
       guard tab != selectedTab else { return }
-      motion.perform(in: transaction) {
-        toolbarMotion.activateTab(tab, durationNanoseconds: transaction.disablesAnimations ? 0 : motion.pairingDuration)
+      withTransaction(transaction) {
+        toolbarMotion.activateTab(tab, durationNanoseconds: transaction.disablesAnimations ? 0 : motion.toolbarPairingDuration)
         selectedTab = tab
       }
     })
@@ -32,8 +32,6 @@ private struct NativeRootContent: View {
 
   var body: some View {
     rootTabs
-      .modifier(NativeAccentScope(choice: NativeAccentChoice(rawValue: accentRawValue) ?? .indigo))
-      .magpieMotion(value: accentRawValue)
       .background(NativePalette.background.ignoresSafeArea())
       .magpieTabBehavior()
       .modifier(NativeRequestCollectionModifier(model: model))
@@ -44,6 +42,10 @@ private struct NativeRootContent: View {
         if model.pluginScreenIsVisible != pluginsVisible { model.pluginScreenIsVisible = pluginsVisible }
         model.home.setVisible(tab == 0)
         model.plugins.setVisible(pluginsVisible)
+      }
+      .magpieOnChange(of: accent) { _, choice in
+        NativeMagpieWebView.updateRetainedAccent(choice, in: model.home)
+        NativeMagpieWebView.updateRetainedAccent(choice, in: model.plugins)
       }
       .magpieOnChange(of: model.pluginImportRevision) { _, _ in
         guard model.plugins.shouldShowImportedPlugin else { return }
@@ -69,6 +71,7 @@ private struct NativeRootContent: View {
       .nativeUpdatePrompt(updates, blocked: showingImport || showingRemoteLink ||
         shareItem != nil || browserDestination != nil || model.incomingSheetActive ||
         model.pendingIncomingPlugin != nil || model.pendingExternalURL != nil || model.notice != nil)
+      .modifier(NativeAccentScope(updatesWindow: true))
       .preferredColorScheme(testAppearance ?? appearance.scheme)
   }
 

@@ -183,6 +183,28 @@ final class NativeAppearanceTests: XCTestCase {
   }
 
   @MainActor
+  func testLiveAccentUpdatesOneMagpieDocumentWithoutReplacingContent() async throws {
+    let web: WKWebView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 780))
+    let page: String = "<html data-theme='light'><body class='web window'><input id='draft'></body></html>"
+    try await web.loadLayoutFixture(page, verifying: "!!document.getElementById('draft')")
+    _ = try await web.evaluateJavaScript("document.getElementById('draft').value = '保留'")
+    for choice: NativeAccentChoice in [.teal, .pink] {
+      let result: Any? = try await web.magpieScript("return " + NativeWebAppearance.accentScript(for: choice))
+      XCTAssertEqual(result as? Bool, true)
+      let color: String? = try await web.evaluateJavaScript("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()") as? String
+      XCTAssertEqual(color, String(format: "#%06x", choice.readableRGB(dark: false)))
+    }
+    _ = try await web.evaluateJavaScript("document.documentElement.dataset.theme = 'dark'")
+    let dark: String? = try await web.evaluateJavaScript("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()") as? String
+    XCTAssertEqual(dark, "#ff91ad")
+    let value: String? = try await web.evaluateJavaScript("document.getElementById('draft').value") as? String
+    XCTAssertEqual(value, "保留")
+    _ = try await web.evaluateJavaScript("document.body.className = ''")
+    let outside: Any? = try await web.magpieScript("return " + NativeWebAppearance.accentScript(for: .blue))
+    XCTAssertEqual(outside as? Bool, false)
+  }
+
+  @MainActor
   func testForcedWebAppearanceRestoresEachConnectionTheme() async throws {
     for (own, forced) in [("dark", NativeInterfaceAppearance.light), ("light", NativeInterfaceAppearance.dark)] {
       let web: WKWebView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 780))

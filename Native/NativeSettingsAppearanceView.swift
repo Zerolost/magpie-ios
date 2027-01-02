@@ -4,16 +4,12 @@ struct NativeSettingsAppearanceView: View {
   @AppStorage(NativeInterfacePreferences.appearanceKey)
   private var appearance: NativeInterfaceAppearance = .system
   @AppStorage(NativeInterfacePreferences.accentKey)
-  private var accentRawValue: String = NativeAccentChoice.indigo.rawValue
+  private var accent: NativeAccentChoice = .indigo
   @AppStorage(NativeInterfacePreferences.motionKey)
   private var motionRawValue: String = NativeMotionStyle.balanced.rawValue
   @Environment(\.nativeMotion) private var motion
   @Environment(\.magpieAccent) private var textAccent: Color
-  @State private var previewShifted: Bool = false
-
-  private var accent: NativeAccentChoice {
-    NativeAccentChoice(rawValue: accentRawValue) ?? .indigo
-  }
+  @State private var previewHighlighted: Bool = false
 
   private var previewDisabled: Bool {
     !motion.enabled
@@ -65,18 +61,13 @@ struct NativeSettingsAppearanceView: View {
 
         Section("预览") {
           HStack(spacing: 14) {
-            ZStack(alignment: .leading) {
-              RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(accent.color.opacity(0.12))
-                .frame(width: 44, height: 44)
-              Image(systemName: "sparkles")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(accent.color)
-                .frame(width: 44, height: 44)
-                .offset(x: previewShifted ? 6 : 0)
-                .accessibilityHidden(true)
-            }
-            .frame(width: 50, height: 44)
+            Image(systemName: previewHighlighted ? "checkmark.circle.fill" : "sparkles")
+              .font(.title2.weight(.semibold))
+              .foregroundStyle(textAccent)
+              .contentTransition(.opacity)
+              .frame(width: 44, height: 44)
+              .background(textAccent.opacity(previewHighlighted ? 0.20 : 0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+              .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
               Text("界面预览").foregroundStyle(textAccent)
                 .font(.body.weight(.medium))
@@ -90,7 +81,7 @@ struct NativeSettingsAppearanceView: View {
           .frame(minHeight: 52)
           Button(previewDisabled ? "动画预览已停用" : "播放动画预览") {
             motion.perform {
-              previewShifted.toggle()
+              previewHighlighted.toggle()
             }
           }
           .disabled(previewDisabled)
@@ -101,22 +92,20 @@ struct NativeSettingsAppearanceView: View {
       }
       .listRowBackground(NativePalette.card)
     }
-    .magpieMotion(value: accentRawValue)
-    .tint(textAccent)
     .magpiePage()
     .navigationTitle("外观与动画")
     .navigationBarTitleDisplayMode(.inline)
-    .magpieOnChange(of: motionRawValue) { _, _ in
-      var transaction = Transaction()
+    .magpieOnChange(of: motion) { _, _ in
+      var transaction: Transaction = Transaction()
       transaction.disablesAnimations = true
-      withTransaction(transaction) { previewShifted = false }
+      withTransaction(transaction) { previewHighlighted = false }
     }
   }
 
   private func accentButton(_ option: NativeAccentChoice) -> some View {
-    let selected = accent == option
+    let selected: Bool = accent == option
     return Button {
-      accentRawValue = option.rawValue
+      accent = option
     } label: {
       VStack(spacing: 6) {
         ZStack {
@@ -127,6 +116,7 @@ struct NativeSettingsAppearanceView: View {
               .foregroundStyle(.white)
           }
         }
+        .magpieMotion(value: selected)
         Text(option.title)
           .font(.caption)
           .foregroundStyle(selected ? textAccent : Color.primary)
@@ -142,3 +132,4 @@ struct NativeSettingsAppearanceView: View {
     .accessibilityIdentifier("magpie.appearance.accent.\(option.rawValue)")
   }
 }
+

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WidgetKit
 
 private actor NativeWidgetWriter {
@@ -124,24 +125,13 @@ struct NativeWidgetPreviewSelection: Equatable {
 }
 
 struct NativeWidgetPreviewCard: View {
-  @Environment(\.nativeMotion) private var motion: NativeMotionPolicy
-  @Environment(\.layoutDirection) private var direction: LayoutDirection
+  @Environment(\.magpieAccent) private var accent: Color
   @Environment(\.colorScheme) private var scheme: ColorScheme
   let selection: NativeWidgetPreviewSelection
   let entry: NativeWidgetEntry
 
-  private var transition: AnyTransition {
-    guard motion.enabled else { return .identity }
-    let distance: CGFloat = motion.style == .gentle ? 5 : motion.style == .lively ? 13 : 9
-    let offset: CGFloat = selection.forward == (direction == .leftToRight) ? distance : -distance
-    return .asymmetric(
-      insertion: .opacity.combined(with: .offset(x: offset, y: 0)),
-      removal: .opacity.combined(with: .scale(scale: 0.985))
-    )
-  }
-
   var body: some View {
-    let card: NativeWidgetCard = .init(panel: selection.panel, entry: entry, family: selection.family)
+    let card: NativeWidgetCard = .init(panel: selection.panel, entry: entry, family: selection.family, previewAccent: accent)
     let shape: RoundedRectangle = .init(cornerRadius: selection.radius, style: .continuous)
     let dark: Bool = scheme == .dark
     card.backdrop
@@ -151,7 +141,7 @@ struct NativeWidgetPreviewCard: View {
         ZStack {
           card.padding(selection.family == .systemSmall ? 14 : 16)
             .id("\(selection.panel.rawValue)-\(selection.family.rawValue)")
-            .transition(transition)
+            .transition(.opacity)
         }
       }
       .clipShape(shape)
@@ -163,58 +153,50 @@ struct NativeWidgetPreviewCard: View {
   }
 }
 
+private struct NativeWidgetSizePicker: UIViewRepresentable {
+  @Binding var selection: NativeWidgetPreviewSelection
+
+  func makeUIView(context: Context) -> UISegmentedControl {
+    let picker: UISegmentedControl = UISegmentedControl(items: ["小号", "中号", "大号"])
+    picker.accessibilityLabel = "组件尺寸"
+    let action: UIAction = UIAction { [binding = $selection] action in
+      let sizes: [WidgetFamily] = NativeWidgetPreviewSelection.sizes
+      guard let sender: UISegmentedControl = action.sender as? UISegmentedControl,
+            sizes.indices.contains(sender.selectedSegmentIndex) else { return }
+      binding.wrappedValue.select(family: sizes[sender.selectedSegmentIndex])
+    }
+    picker.addAction(action, for: .valueChanged)
+    return picker
+  }
+
+  func updateUIView(_ picker: UISegmentedControl, context: Context) {
+    let sizes: [WidgetFamily] = NativeWidgetPreviewSelection.sizes
+    let accent: UIColor = UIColor(context.environment.magpieAccent)
+    picker.setTitleTextAttributes([.foregroundColor: accent], for: .selected)
+    for (index, family) in sizes.enumerated() {
+      picker.setEnabled(selection.panel.families.contains(family), forSegmentAt: index)
+    }
+    if let index: Int = sizes.firstIndex(of: selection.family), picker.selectedSegmentIndex != index {
+      picker.selectedSegmentIndex = index
+    }
+  }
+}
+
 private struct NativeWidgetPreview: View {
-  @Environment(\.nativeMotion) private var motion: NativeMotionPolicy
-  @Environment(\.colorScheme) private var scheme: ColorScheme
-  @Environment(\.magpieAccent) private var accent: Color
-  @Namespace private var sizes
   @State private var selection: NativeWidgetPreviewSelection = .init()
   @State private var sample: NativeWidgetEntry = .sample(at: Date())
 
   private var panel: Binding<NativeWidgetPanel> {
-    Binding(get: { selection.panel }, set: { next, transaction in
-      motion.perform(in: transaction) { selection.select(panel: next) }
-    })
-  }
-
-  private var sizePicker: some View {
-    HStack(spacing: 0) {
-      ForEach(NativeWidgetPreviewSelection.sizes, id: \.self) { item in
-        let active: Bool = selection.family == item
-        let available: Bool = selection.panel.families.contains(item)
-        Button {
-          motion.perform { selection.select(family: item) }
-        } label: {
-          Text(item == .systemLarge ? "大号" : item == .systemSmall ? "小号" : "中号")
-            .font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
-            .foregroundStyle(active ? accent : Color.primary.opacity(available ? 1 : 0.32))
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background {
-              if active {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                  .fill(scheme == .dark ? NativePalette.card : Color.white)
-                  .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
-                  .matchedGeometryEffect(id: "size", in: sizes)
-                  .padding(.vertical, 3)
-              }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!available)
-        .accessibilityAddTraits(active ? .isSelected : [])
-      }
-    }
-    .padding(.horizontal, 3).frame(maxWidth: 232)
-    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    .accessibilityElement(children: .contain).accessibilityLabel("组件尺寸")
+    Binding(get: { selection.panel }, set: { next in selection.select(panel: next) })
   }
 
   var body: some View {
     Section {
       VStack(spacing: 15) {
-        sizePicker
+        NativeWidgetSizePicker(selection: $selection)
+          .frame(maxWidth: 232, minHeight: 44)
         NativeWidgetPreviewCard(selection: selection, entry: sample)
+          .magpieMotion(value: selection)
       }
       .frame(maxWidth: .infinity).padding(.horizontal, 7).padding(.vertical, 12)
       .listRowBackground(Color.clear).listRowInsets(EdgeInsets())

@@ -43,12 +43,14 @@ struct NativeConnectionsScreen: View {
         Section {
           NavigationLink {
             NativeWidgetSettings(model: model)
+              .modifier(NativeAccentScope())
           } label: {
             Label("桌面小组件", systemImage: "rectangle.grid.2x2").foregroundStyle(accent)
           }
           .accessibilityIdentifier("magpie.widgets")
           NavigationLink {
             NativeShortcutSettings(model: model)
+              .modifier(NativeAccentScope())
           } label: {
             Label("快捷指令", systemImage: "square.stack.3d.up").foregroundStyle(accent)
           }
@@ -57,6 +59,8 @@ struct NativeConnectionsScreen: View {
         .listRowBackground(NativePalette.card)
         Section("本地实例") {
           Label(model.localState.title, systemImage: localStatusSymbol)
+            .contentTransition(.opacity)
+            .magpieMotion(value: model.localState)
             .accessibilityIdentifier("magpie.status")
           Text("如需在锁屏后使用本机网关，可在「设置 → 服务与后台」中选择保活方式。iOS 仍可能挂起应用。")
             .font(.footnote)
@@ -66,7 +70,6 @@ struct NativeConnectionsScreen: View {
       }
       .magpiePage()
       .magpieMotion(value: model.remoteConnections.map(\.id))
-      .magpieMotion(value: model.localState)
       .navigationTitle("连接")
       .navigationBarTitleDisplayMode(.inline)
       .magpieToolbarTitle("连接", page: .connections)

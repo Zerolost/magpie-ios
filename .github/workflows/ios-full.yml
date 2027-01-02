@@ -11,7 +11,7 @@ on:
         description: Catalog baseline
         required: true
         type: string
-        default: 933a7b40ad074afcd5fcadba6f5e3ba775fe1820
+        default: 8eedff94b90073f2e0fa1d21142471d07ce1b16c
 permissions:
   contents: read
 concurrency:
@@ -25,8 +25,8 @@ env:
   GOTOOLCHAIN: local
   GOMAXPROCS: '2'
   GOFLAGS: -p=2
-  CATALOG_BASELINE: 933a7b40ad074afcd5fcadba6f5e3ba775fe1820
-  MAGPIE_CATALOG_FALLBACK: 933a7b40ad074afcd5fcadba6f5e3ba775fe1820
+  CATALOG_BASELINE: 8eedff94b90073f2e0fa1d21142471d07ce1b16c
+  MAGPIE_CATALOG_FALLBACK: 8eedff94b90073f2e0fa1d21142471d07ce1b16c
   MAGPIE_BUNDLE_ID: com.magpie.client
 jobs:
   acceptance:
@@ -39,7 +39,7 @@ jobs:
           BID: ${{ inputs.bundle_id }}
         run: |
           test "$GITHUB_REPOSITORY" = Zerolost/magpie-ios
-          test "$GITHUB_REF" = refs/heads/verify/218-fix-818b759d65e4bc22
+          test "$GITHUB_REF" = refs/heads/verify/218-fix-30809d89136104d6
           test "$GITHUB_ACTOR" = Zerolost && test "$GITHUB_TRIGGERING_ACTOR" = Zerolost || exit 1
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$BASE" = "$CATALOG_BASELINE"
@@ -55,7 +55,7 @@ jobs:
       - run: bash ci/full/prepare.sh source
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
-          go-version-file: build/upstream/go.mod
+          go-version: '1.27.5'
           check-latest: false
           cache: false
       - run: python3 CoreBridge/prepare.py
@@ -86,7 +86,7 @@ jobs:
         run: |
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "${RUNNER_DEBUG:-0}" != 1
-          test "$GITHUB_REF" = refs/heads/verify/218-fix-818b759d65e4bc22
+          test "$GITHUB_REF" = refs/heads/verify/218-fix-30809d89136104d6
           test "$GITHUB_TRIGGERING_ACTOR" = Zerolost
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -100,7 +100,7 @@ jobs:
       - run: bash ci/full/prepare.sh source
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
-          go-version-file: build/upstream/go.mod
+          go-version: '1.27.5'
           check-latest: false
           cache: false
       - run: bash ci/acceptance/native-static.sh
@@ -135,7 +135,7 @@ jobs:
           echo "Waiting for $entry"
           end=$((SECONDS+3600))
           while true; do
-            if git fetch --no-tags --quiet origin refs/heads/verify/218-fix-818b759d65e4bc22; then
+            if git fetch --no-tags --quiet origin refs/heads/verify/218-fix-30809d89136104d6; then
               tip=$(git rev-parse FETCH_HEAD)
               if [[ "$tip" != "$GITHUB_SHA" ]]; then
                 test "$(git rev-parse "$tip^")" = "$GITHUB_SHA"

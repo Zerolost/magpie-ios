@@ -18,7 +18,7 @@ import "errors"
 
 func Exec(path string, argv, env []string) error { return errors.ErrUnsupported }
 '''
-  edit(procdir / 'exec_unix.go', '//go:build !windows && !(darwin && cgo)\n', '//go:build !windows && !ios && !(darwin && cgo)\n')
+  edit(procdir / 'exec_unix.go', '//go:build !(darwin && cgo)\n', '//go:build !ios && !(darwin && cgo)\n')
 
   agent: Path = root / "internal/agent"
   edit(agent / "launchenv_darwin.go", "//go:build darwin && cgo\n", "//go:build darwin && cgo && !ios\n")

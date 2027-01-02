@@ -130,6 +130,9 @@ final class NativeRenderTests: XCTestCase {
     XCTAssertNotEqual(input, NativeMagpieWebView(model: model, session: page, bottom: 25))
     XCTAssertNotEqual(input, NativeMagpieWebView(model: model, session: model.plugins, bottom: 24))
     XCTAssertNotEqual(input, NativeMagpieWebView(model: model, session: page, bottom: 24, appearance: .dark))
+    let pink: NativeMagpieWebView = NativeMagpieWebView(model: model, session: page, bottom: 24, accent: .pink)
+    XCTAssertNotEqual(input, pink)
+    XCTAssertEqual(pink, NativeMagpieWebView(model: model, session: page, bottom: 24, accent: .pink))
     let url: URL = URL(string: "https://example.test/")!
     page.begin(url, message: "加载")
     let changed: NativeMagpieWebView = NativeMagpieWebView(model: model, session: page, bottom: 24)

@@ -68,6 +68,11 @@ enum NativeAccentChoice: String, CaseIterable, Identifiable {
 
 extension NativeAccentChoice {
   func readable(dark: Bool) -> Color {
+    let rgb: Int = readableRGB(dark: dark)
+    return Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+  }
+
+  func readableRGB(dark: Bool) -> Int {
     let rgb: Int
     switch self {
     case .indigo: rgb = dark ? 0xAFAEFF : 0x5146BF
@@ -77,7 +82,7 @@ extension NativeAccentChoice {
     case .orange: rgb = dark ? 0xFFB36A : 0xA64A05
     case .pink: rgb = dark ? 0xFF91AD : 0xBB245A
     }
-    return Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+    return rgb
   }
 }
 
@@ -93,12 +98,50 @@ extension EnvironmentValues {
 }
 
 struct NativeAccentScope: ViewModifier {
-  let choice: NativeAccentChoice
+  @AppStorage(NativeInterfacePreferences.accentKey) private var choice: NativeAccentChoice = .indigo
   @Environment(\.colorScheme) private var scheme: ColorScheme
+  let updatesWindow: Bool
+
+  init(updatesWindow: Bool = false) {
+    self.updatesWindow = updatesWindow
+  }
 
   func body(content: Content) -> some View {
     let accent: Color = choice.readable(dark: scheme == .dark)
-    return content.environment(\.magpieAccent, accent).tint(accent)
+    content
+      .environment(\.magpieAccent, accent)
+      .tint(accent)
+      .background {
+        if updatesWindow {
+          NativeWindowAccent(accent: accent).frame(width: 0, height: 0).allowsHitTesting(false)
+        }
+      }
+  }
+}
+
+private struct NativeWindowAccent: UIViewRepresentable {
+  let accent: Color
+
+  final class Anchor: UIView {
+    var color: UIColor? {
+      didSet { apply() }
+    }
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      apply()
+    }
+
+    private func apply() {
+      guard let color, window?.tintColor != color else { return }
+      window?.tintColor = color
+    }
+  }
+
+  func makeUIView(context: Context) -> Anchor { Anchor() }
+
+  func updateUIView(_ view: Anchor, context: Context) {
+    view.color = UIColor(accent)
   }
 }
 
@@ -121,7 +164,7 @@ enum NativeMotionStyle: String, CaseIterable, Identifiable {
 
   var detail: String {
     switch self {
-    case .balanced: return "短促平滑，适合日常使用"
+    case .balanced: return "使用系统默认动画"
     case .gentle: return "节奏舒缓，弱化移动感"
     case .lively: return "带有轻微弹性"
     case .off: return "立即切换，不播放界面动画"
@@ -131,9 +174,9 @@ enum NativeMotionStyle: String, CaseIterable, Identifiable {
   func animation(reducedMotion: Bool) -> Animation? {
     guard !reducedMotion else { return nil }
     switch self {
-    case .balanced: return .magpieNavigation
-    case .gentle: return .easeInOut(duration: 0.34)
-    case .lively: return .spring(response: 0.38, dampingFraction: 0.78)
+    case .balanced: return .default
+    case .gentle: return .easeInOut
+    case .lively: return .spring()
     case .off: return nil
     }
   }
@@ -143,6 +186,11 @@ enum NativeInterfacePreferences {
   static let appearanceKey = "magpie.interface.appearance"
   static let accentKey = "magpie.interface.accent"
   static let motionKey = "magpie.interface.motion"
+
+  static var accent: NativeAccentChoice {
+    guard let rawValue: String = UserDefaults.standard.string(forKey: accentKey) else { return .indigo }
+    return NativeAccentChoice(rawValue: rawValue) ?? .indigo
+  }
 
   static var appearance: NativeInterfaceAppearance {
     guard let rawValue = UserDefaults.standard.string(forKey: appearanceKey),

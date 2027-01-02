@@ -63,6 +63,38 @@ enum NativeWebAppearance {
     with: "(typeof appearance === 'string' && (appearance === 'dark' || appearance === 'light')) ? appearance : null"
   )
 
+  static func accentScript(for choice: NativeAccentChoice) -> String {
+    func rules(dark: Bool) -> String {
+      let rgb: Int = choice.readableRGB(dark: dark)
+      let ink: String = String(format: "#%06x", rgb)
+      let channels: String = "\(rgb >> 16),\((rgb >> 8) & 255),\(rgb & 255)"
+      return """
+      --accent: \(ink) !important;
+      --accent-fg: \(dark ? "#14142a" : "#ffffff") !important;
+      --accent-soft: rgba(\(channels),0.10) !important;
+      --sel: rgba(\(channels),0.14) !important;
+      --mark: \(ink) !important;
+      --mark-fill: rgba(\(channels),0.12) !important;
+      """
+    }
+    let light: String = rules(dark: false)
+    let dark: String = rules(dark: true)
+    return """
+    (() => {
+      if (!document.body?.matches('body.web.window') || !document.head) return false
+      const style = window.__magpieNativeAccent ?? document.createElement('style')
+      style.textContent = `
+        html:root { \(light) }
+        @media (prefers-color-scheme: dark) { html:root:not([data-theme="light"]) { \(dark) } }
+        html:root[data-theme="dark"] { \(dark) }
+      `
+      if (!style.isConnected) document.head.appendChild(style)
+      window.__magpieNativeAccent = style
+      return true
+    })()
+    """
+  }
+
   static func script(for appearance: NativeInterfaceAppearance) -> String {
     let requested: String = appearance == .system ? "null" : "\"\(appearance.rawValue)\""
     return template.replacingOccurrences(of: token, with: requested)
@@ -85,6 +117,7 @@ struct NativeWebScreen: View {
   @State private var openDetailedUsage: Bool = false
   @Environment(\.nativeMotion) private var motion
   @AppStorage(NativeInterfacePreferences.appearanceKey) private var appearance: NativeInterfaceAppearance = .system
+  @AppStorage(NativeInterfacePreferences.accentKey) private var accent: NativeAccentChoice = .indigo
 
   private var selection: NativePageCommand? {
     hasPageFailure ? nil : pageControls.selection(for: model)
@@ -103,7 +136,7 @@ struct NativeWebScreen: View {
         } else if session.pageURL != nil && !session.evicted {
           GeometryReader { area in
             let extensionHeight: CGFloat = NativeWebViewport.underlap(area.safeAreaInsets.bottom, immersive: immersive)
-            NativeMagpieWebView(model: model, session: session, bottom: immersive ? 0 : extensionHeight, appearance: appearance)
+            NativeMagpieWebView(model: model, session: session, bottom: immersive ? 0 : extensionHeight, appearance: appearance, accent: accent)
               .equatable()
               .id(session.generation)
               .frame(width: area.size.width, height: area.size.height + extensionHeight)
@@ -141,7 +174,6 @@ struct NativeWebScreen: View {
           .accessibilityIdentifier("magpie.web")
         }
       }
-      .magpieMotion(value: session.pluginDestination.mode)
       .ignoresSafeArea(.keyboard, edges: .bottom)
       .navigationTitle(session.showsWeb ? pageTitle : "插件")
       .navigationBarTitleDisplayMode(.inline)
@@ -169,7 +201,7 @@ struct NativeWebScreen: View {
           .accessibilityLabel("退出全屏")
           .accessibilityIdentifier("magpie.web.exitFullscreen")
           .padding(8)
-          .transition(.scale.combined(with: .opacity))
+          .transition(.opacity)
         }
       }
       .magpieSheet(isPresented: $showingContinuation) {
@@ -244,8 +276,7 @@ struct NativeWebScreen: View {
         .lineLimit(1)
         .minimumScaleFactor(0.8)
         .contentTransition(.opacity)
-        .magpieMotion(value: pageStatusSummary)
-        .magpieMotion(value: session.currentPageStatus)
+        .magpieMotion(value: [pageStatusSummary, session.currentPageStatus])
       }
       .magpieToolbarEntrance(pair: .principalTitle, page: toolbarPage)
       .accessibilityElement(children: .contain)
@@ -259,9 +290,9 @@ struct NativeWebScreen: View {
       } label: {
         ZStack {
           if session.pageIsLoading {
-            ProgressView().transition(.scale.combined(with: .opacity))
+            ProgressView().transition(.opacity)
           } else {
-            Image(systemName: "arrow.clockwise").transition(.scale.combined(with: .opacity))
+            Image(systemName: "arrow.clockwise").transition(.opacity)
           }
         }
         .frame(width: 28, height: 28)
@@ -574,16 +605,18 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
   let session: NativePageSession
   let bottom: CGFloat
   let appearance: NativeInterfaceAppearance
+  let accent: NativeAccentChoice
   private let url: URL?
   private let reload: Int
   private let generation: UUID
   private let failed: Bool
 
-  init(model: NativeHostModel, session: NativePageSession, bottom: CGFloat, appearance: NativeInterfaceAppearance = .system) {
+  init(model: NativeHostModel, session: NativePageSession, bottom: CGFloat, appearance: NativeInterfaceAppearance = .system, accent: NativeAccentChoice = .indigo) {
     self.model = model
     self.session = session
     self.bottom = bottom.rounded(.up)
     self.appearance = appearance
+    self.accent = accent
     url = session.pageURL
     reload = session.pageReloadRevision
     generation = session.generation
@@ -593,7 +626,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.model === rhs.model && lhs.session === rhs.session && lhs.generation == rhs.generation &&
       lhs.url == rhs.url && lhs.reload == rhs.reload && lhs.bottom == rhs.bottom && lhs.failed == rhs.failed &&
-      lhs.appearance == rhs.appearance
+      lhs.appearance == rhs.appearance && lhs.accent == rhs.accent
   }
   private static let nativeShellScript = NativePageControls.shellScript
   static func preload(_ model: NativeHostModel, session: NativePageSession) {
@@ -601,6 +634,11 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
     let web: WKWebView = build(link, session: session, appearance: NativeInterfacePreferences.appearance)
     web.frame = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.bounds }.first ?? CGRect(x: 0, y: 0, width: 390, height: 844)
     link.update(url: session.pageURL, reloadRevision: session.pageReloadRevision)
+  }
+
+  static func updateRetainedAccent(_ choice: NativeAccentChoice, in session: NativePageSession) {
+    guard let web: WKWebView = session.retained, let link: Coordinator = web.navigationDelegate as? Coordinator else { return }
+    link.applyAccent(choice)
   }
 
   func makeCoordinator() -> Coordinator {
@@ -656,7 +694,9 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
     if surface.overrideUserInterfaceStyle != appearance.interfaceStyle {
       surface.overrideUserInterfaceStyle = appearance.interfaceStyle
     }
+    surface.tintColor = UIColor(context.environment.magpieAccent)
     context.coordinator.applyAppearance(appearance)
+    context.coordinator.applyAccent(accent)
     context.coordinator.applyBottom(bottom)
     context.coordinator.update(url: url, reloadRevision: reload)
   }
@@ -706,6 +746,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
 
     private weak var session: NativePageSession?
     private var appearance: NativeInterfaceAppearance
+    private var accent: NativeAccentChoice = NativeInterfacePreferences.accent
     private var bottom: Int = 0
     private var appliedBottom: Int?
 
@@ -729,6 +770,13 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
         self.session?.fail(.stalled)
       }
       NotificationCenter.default.addObserver(self, selector: #selector(restoreViewport), name: UIResponder.keyboardDidHideNotification, object: nil)
+    }
+
+    func applyAccent(_ accent: NativeAccentChoice, newDocument: Bool = false) {
+      guard newDocument || self.accent != accent else { return }
+      self.accent = accent
+      guard canRefresh, isActive, let webView, let url: URL = webView.url, isTrustedOrigin(url) else { return }
+      webView.magpieScript("return " + NativeWebAppearance.accentScript(for: accent)) { _ in }
     }
 
     func applyAppearance(_ appearance: NativeInterfaceAppearance, newDocument: Bool = false) {
@@ -831,6 +879,7 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
       }
       canRefresh = true
       applyAppearance(appearance, newDocument: true)
+      applyAccent(accent, newDocument: true)
       appliedBottom = nil
       applyBottom(CGFloat(bottom))
       firstFrame.revealWhenPainted()
