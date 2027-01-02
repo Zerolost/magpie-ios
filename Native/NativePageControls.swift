@@ -155,7 +155,10 @@ final class NativePageControls: ObservableObject {
   @Published private var displayed: Display = Display()
   var current: NativePageCommand? { displayed.page }
 
+  @Published var annualPresented: Bool = false
+
   func reset() {
+    if annualPresented { annualPresented = false }
     if displayed != Display() { displayed = Display() }
     if !pluginPages.isEmpty { pluginPages = [] }
     if catalogStatus != .ready { catalogStatus = .ready }

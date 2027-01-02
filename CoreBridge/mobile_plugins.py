@@ -141,6 +141,79 @@ func compile(e plugin.Entry, file string) (*mw, error) {''')
   pluginRoutes.write_text(pluginRoutes.read_text().replace(installedCall, 'writeInstalled(rw,ctx)'))
   assets: Path = gui / 'assets'
   marker: str = 'document.getElementById("magpie-ios-native-shell")'
+  annual: Path = assets / 'plugins/usage/annual'
+  edit(annual / 'open.js', '  dialog.append(host);', f'''  dialog.append(host);
+  if ({marker}) {{
+    host.dataset.ios = "";
+    dialog.style.cssText = "position:fixed;inset:0;margin:0;padding:0;border:0;width:100%;height:100%;max-width:none;max-height:none;overflow:hidden;overscroll-behavior:none";
+  }}''')
+  edit(annual / 'pages.js', '    ui.dataset.page = view.page;', '''    if (player.root.host.hasAttribute("data-ios") && ui.dataset.page !== view.page) {
+      for (const id of ["#stage", "#copy", "#studio"]) $(id).scrollTop = 0;
+    }
+    ui.dataset.page = view.page;''')
+  anchor: str = '@media(max-width:760px){.yearPicker{justify-content:center;margin-top:8px}}'
+  edit(annual / 'player.css', anchor, anchor + '''
+:host([data-ios]){display:block;height:100%}
+:host([data-ios]) #review{overflow:auto;overscroll-behavior:contain;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) max(env(safe-area-inset-bottom,0px),var(--magpie-tab-inset,0px)) env(safe-area-inset-left,0px)}
+:host([data-ios]) .year-read{min-height:100%}
+:host([data-ios]) #review :is(#toEntry,#prev,#next,#transport,.iconbtn,.year-read button,.yearPicker button,.mutebtn){min-width:44px;min-height:44px}
+:host([data-ios]) .sheetHead h2{min-width:0;overflow-wrap:anywhere}
+:host([data-ios]) .toolbox{margin-right:0}
+:host([data-ios]) .sheetHead{position:sticky;top:0;background:var(--panel);z-index:2}
+:host([data-ios]) .yearPicker{flex-wrap:wrap;justify-content:center}
+:host([data-ios]) .choiceName{min-width:0;overflow:hidden;text-overflow:ellipsis}
+:host([data-ios]) .choiceName b{display:inline}
+:host([data-ios]) :is(.ranks,.startBtns,.tokenlist,.exports,.videoTools){flex-wrap:wrap}
+@media(max-width:800px),(max-height:600px),(max-aspect-ratio:9/11){
+  :host([data-ios]) #review #shell{--edge:clamp(12px,4vw,26px);height:100%;min-height:0;padding-block:0;grid-template:auto minmax(0,1fr) auto 50px/minmax(0,1fr)}
+  :host([data-ios]) footer{grid-row:4}
+  :host([data-ios]) :is(#stage,#studio){overflow:auto;overscroll-behavior:contain}
+  :host([data-ios]) header{flex-wrap:wrap;padding-block:2px}
+  :host([data-ios]) #trail{position:static;order:1;transform:none;width:100%;min-width:0}
+  :host([data-ios]) .pip{height:24px;flex:1;padding:0}
+  :host([data-ios]) .pip span{display:none}
+  :host([data-ios]) #review #stage{display:grid;grid-template:minmax(148px,1fr) auto/minmax(0,1fr);justify-items:center;padding-block:5px;gap:6px}
+  :host([data-ios]) #review #picture{grid-row:1;position:relative;inset:auto;transform:none;width:auto;height:100%;max-width:none;max-height:min(100%,90vw,460px);margin:0}
+  :host([data-ios]) #art{position:absolute;inset:0}
+  :host([data-ios]) #review #copy{width:100%;margin:0;text-align:center}
+  :host([data-ios]) #studio{grid-template-rows:minmax(160px,1fr) auto;align-items:start}
+  :host([data-ios]) #studio .editor button{min-height:36px}
+  :host([data-ios]) #studio .options button{white-space:normal;min-width:0;overflow-wrap:anywhere}
+  :host([data-ios]) .cell{min-height:44px;min-width:0}
+  :host([data-ios]) .monthGrid button{min-height:36px}
+  :host([data-ios]) .sourceList{gap:12px}
+  :host([data-ios]) .sourceList span:first-child{padding-right:12px}
+  :host([data-ios]) #manual{margin-left:10px}
+}
+@media(max-width:414px){
+  :host([data-ios]) #profiles i{display:none}
+  :host([data-ios]) #review #transport{padding:0}
+  :host([data-ios]) #pageBtns{gap:4px}
+  :host([data-ios]) :is(#profiles,#next,#language,#return){white-space:normal;line-height:1.2}
+}
+@media(max-height:600px) and (orientation:landscape){
+  :host([data-ios]) #review #stage,:host([data-ios]) #review #studio{grid-template:minmax(0,1fr)/minmax(0,43%) minmax(0,1fr);gap:12px;padding-block:4px;width:100%}
+  :host([data-ios]) #review #picture{grid-column:1;max-height:min(100%,38vw)}
+  :host([data-ios]) #review #copy,:host([data-ios]) #studio .editor{grid-column:2;grid-row:1;max-height:100%;overflow:auto;overscroll-behavior:contain;align-self:center}
+  :host([data-ios]) #review #trail{order:0;flex:1;margin-inline:12px}
+  :host([data-ios]) .pip{height:44px}
+  :host([data-ios]) .pip+.pip{margin-left:4px}
+  :host([data-ios]) .pip:before{width:100%}
+  :host([data-ios]) :is(.edition,.smallprint,#home span,.cell b){display:none}
+  :host([data-ios]) #copy :is(.big,.startBtns,.sourceList,.tokenlist){justify-content:center;gap:10px;margin-block:4px}
+  :host([data-ios]) #copy :is(.number,.workTime){font-size:clamp(33px,11vh,56px)}
+  :host([data-ios]) #review[data-page=routing] .number{font-size:min(11vh,calc(79vw / var(--amount-width)))}
+  :host([data-ios]) #copy .story{font-size:14px;line-height:1.45}
+  :host([data-ios]) #copy .favoriteList{width:100%;margin:6px auto 0}
+  :host([data-ios]) #copy .choiceLine{padding-block:5px}
+  :host([data-ios]) .year{font-size:clamp(42px,14vh,72px)}
+  :host([data-ios]) .lede{font-size:19px;margin:2px 0 6px}
+  :host([data-ios]) .yearPicker{margin-top:2px}
+  :host([data-ios]) .railTitles{padding-bottom:3px}
+  :host([data-ios]) .cell{padding:4px 0;gap:2px;justify-items:center}
+  :host([data-ios]) .cell svg{height:16px}
+}
+''')
   edit(assets / 'app.js', 'async function show(v) {', f'async function show(v) {{\n  if (v === "agents" && {marker}) v = "providers";')
   edit(assets / 'start.js', '  const asked = earlyView || params.get("view");', f'  const asked = earlyView || params.get("view");\n  if ({marker} && (!asked || asked === "agents")) return "providers";')
   edit(assets / 'plugins.js', '  let query = "";', f'  if ({marker}) tab = "installed";\n  let query = "";')

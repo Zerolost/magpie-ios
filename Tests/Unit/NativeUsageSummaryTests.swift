@@ -98,3 +98,45 @@ private final class UsagePageObserver: NSObject, WKNavigationDelegate {
     ready.fulfill()
   }
 }
+
+extension NativeUsageSummaryTests {
+  @MainActor
+  func testAnnualReviewKeepsDocumentAndPlaysOnce() async throws {
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    let web = WKWebView(frame: .zero, configuration: configuration)
+    let ready = expectation(description: "回顾入口")
+    let observer = UsagePageObserver(ready)
+    web.navigationDelegate = observer
+    web.loadHTMLString("""
+    <body class="web window">
+      <nav id="nav"><button data-view="usage" onclick="document.querySelector('main').hidden=false">Usage</button></nav>
+      <input id="draft" value="preserved">
+      <main id="view-usage" hidden>
+        <div id="usageTab"><button data-seg="usage" onclick="this.classList.add('on')">Overview</button></div>
+        <div id="usageYear"><button id="usageStory" onclick="document.querySelector('dialog').showModal();this.textContent+='1'"></button></div>
+      </main>
+      <dialog class="us-year-player"></dialog>
+    </body>
+    """, baseURL: nil)
+    await fulfillment(of: [ready], timeout: 15)
+    withExtendedLifetime(observer) {}
+    let action: String = "const location = new URL('https://instance.invalid/app/?view=home')\n" + NativeAnnualReview.open
+    let wrong = try await web.magpieScript(action, arguments: ["base": "https://instance.invalid/other"])
+    XCTAssertEqual(wrong as? Bool, false)
+    let hidden = try await web.magpieScript("return document.querySelector('main').hidden")
+    XCTAssertEqual(hidden as? Bool, true)
+    for _ in 0..<2 {
+      let ok = try await web.magpieScript(action, arguments: ["base": "https://instance.invalid/app"])
+      XCTAssertEqual(ok as? Bool, true)
+    }
+    let snapshot = try await web.magpieScript("return [document.querySelector('#draft').value,document.querySelector('#usageStory').textContent].join('/')")
+    XCTAssertEqual(snapshot as? String, "preserved/1")
+    let closed = try await web.magpieScript("document.querySelector('dialog').close();return !document.querySelector('dialog[open]')")
+    XCTAssertEqual(closed as? Bool, true)
+    let controls = NativePageControls()
+    controls.annualPresented = true
+    controls.reset()
+    XCTAssertFalse(controls.annualPresented)
+  }
+}

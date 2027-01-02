@@ -39,7 +39,7 @@ jobs:
           BID: ${{ inputs.bundle_id }}
         run: |
           test "$GITHUB_REPOSITORY" = Zerolost/magpie-ios
-          test "$GITHUB_REF" = refs/heads/verify/218-fix-0cf8fadc800bed8e
+          test "$GITHUB_REF" = refs/heads/verify/218-fix-a5d2b09555950f43
           test "$GITHUB_ACTOR" = Zerolost && test "$GITHUB_TRIGGERING_ACTOR" = Zerolost || exit 1
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$BASE" = "$CATALOG_BASELINE"
@@ -86,7 +86,7 @@ jobs:
         run: |
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "${RUNNER_DEBUG:-0}" != 1
-          test "$GITHUB_REF" = refs/heads/verify/218-fix-0cf8fadc800bed8e
+          test "$GITHUB_REF" = refs/heads/verify/218-fix-a5d2b09555950f43
           test "$GITHUB_TRIGGERING_ACTOR" = Zerolost
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -135,7 +135,7 @@ jobs:
           echo "Waiting for $entry"
           end=$((SECONDS+3600))
           while true; do
-            if git fetch --no-tags --quiet origin refs/heads/verify/218-fix-0cf8fadc800bed8e; then
+            if git fetch --no-tags --quiet origin refs/heads/verify/218-fix-a5d2b09555950f43; then
               tip=$(git rev-parse FETCH_HEAD)
               if [[ "$tip" != "$GITHUB_SHA" ]]; then
                 test "$(git rev-parse "$tip^")" = "$GITHUB_SHA"

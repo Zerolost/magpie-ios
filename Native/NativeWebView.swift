@@ -115,6 +115,11 @@ struct NativeWebScreen: View {
   @State private var showingContinuation: Bool = false
   @State private var showingUsage: Bool = false
   @State private var openDetailedUsage: Bool = false
+  @State private var annualDocument: UUID?
+
+  private var annualPlaying: Bool {
+    pageControls.annualPresented && !session.pageIsRemote && !session.pageIsLoading && !hasPageFailure && !session.evicted
+  }
   @Environment(\.nativeMotion) private var motion
   @AppStorage(NativeInterfacePreferences.appearanceKey) private var appearance: NativeInterfaceAppearance = .system
   @AppStorage(NativeInterfacePreferences.accentKey) private var accent: NativeAccentChoice = .indigo
@@ -135,7 +140,7 @@ struct NativeWebScreen: View {
           NativePluginSelection(model: model, session: session)
         } else if session.pageURL != nil && !session.evicted {
           GeometryReader { area in
-            let extensionHeight: CGFloat = NativeWebViewport.underlap(area.safeAreaInsets.bottom, immersive: immersive)
+            let extensionHeight: CGFloat = annualPlaying ? 0 : NativeWebViewport.underlap(area.safeAreaInsets.bottom, immersive: immersive)
             NativeMagpieWebView(model: model, session: session, bottom: immersive ? 0 : extensionHeight, appearance: appearance, accent: accent)
               .equatable()
               .id(session.generation)
@@ -186,10 +191,10 @@ struct NativeWebScreen: View {
           reloadTool
         }
       }
-      .toolbar(immersive ? .hidden : .automatic, for: .navigationBar)
-      .toolbar(immersive ? .hidden : NativeWebViewport.tabVisibility, for: .tabBar)
+      .toolbar(immersive || annualPlaying ? .hidden : .automatic, for: .navigationBar)
+      .toolbar(immersive || annualPlaying ? .hidden : NativeWebViewport.tabVisibility, for: .tabBar)
       .overlay(alignment: .topTrailing) {
-        if immersive {
+        if immersive && !annualPlaying {
           Button {
             motion.perform { immersive = false }
           } label: {
@@ -235,13 +240,19 @@ struct NativeWebScreen: View {
           .presentationDragIndicator(.visible)
       }
       .magpieSheet(isPresented: $showingUsage, onDismiss: {
-        if openDetailedUsage {
+        if let document: UUID = annualDocument {
+          annualDocument = nil
+          NativeAnnualReview.present(document: document, session: session, model: model)
+        } else if openDetailedUsage {
           openDetailedUsage = false
           pageControls.perform(.usage, model: model)
         }
       }) {
         NativeUsageSummary(model: model, session: session, controls: pageControls, showDetails: {
           openDetailedUsage = true
+          showingUsage = false
+        }, showAnnual: { document in
+          annualDocument = document
           showingUsage = false
         })
         .magpieSheet()
@@ -662,6 +673,8 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
     let scripts: WKUserContentController = configuration.userContentController
     scripts.addUserScript(WKUserScript(source: Self.nativeShellScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
     if !session.pageIsRemote {
+      scripts.add(link, contentWorld: .defaultClient, name: NativeAnnualReview.channel)
+      scripts.addUserScript(WKUserScript(source: NativeAnnualReview.watch, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
       scripts.add(link, contentWorld: .page, name: NativePageControls.catalogChannel)
       scripts.addScriptMessageHandler(session.usageBridge, contentWorld: .page, name: WebsiteUsageBridge.channel)
     }
@@ -709,7 +722,10 @@ struct NativeMagpieWebView: UIViewRepresentable, Equatable {
             instance == session.pageDataStoreIdentifier,
             let url = message.frameInfo.request.url, isTrustedOrigin(url) else { return }
       guard let raw = message.body as? String else { return }
-      if message.name == NativePageControls.channel {
+      if message.name == NativeAnnualReview.channel, !session.pageIsRemote, raw == "open" || raw == "closed" {
+        let active: Bool = raw == "open"
+        if pageControls?.annualPresented != active { pageControls?.annualPresented = active }
+      } else if message.name == NativePageControls.channel {
         if raw == "back-on" || raw == "back-off" {
           let allowed: Bool = raw == "back-on"
           if pageControls?.canGoBack != allowed { pageControls?.canGoBack = allowed }

@@ -87,6 +87,20 @@ final class NativeWidgetRenderTests: XCTestCase {
     }
   }
 
+  func testOverviewAndFleetShareNearlySquareBars() {
+    let chart: NativeWidgetTrendLayout = .init(values: [72, 166, 113, 361, 243, 331], size: CGSize(width: 138, height: 43))
+    for bucket: NativeWidgetTrendLayout.Bucket in chart.buckets {
+      let rect: CGRect = .init(x: 0, y: 0, width: chart.barWidth, height: bucket.height)
+      let path: Path = bucket.bar.path(in: rect)
+      for x: CGFloat in [1, chart.barWidth - 1] {
+        for y: CGFloat in [1, bucket.height - 1] {
+          XCTAssertTrue(path.contains(CGPoint(x: x, y: y)))
+        }
+      }
+      XCTAssertEqual(path.boundingRect, rect)
+    }
+  }
+
   func testOverviewBarsKeepStraightEdgesAndBaseline() {
     for width: CGFloat in [0, 24, 138] {
       let chart: NativeWidgetTrendLayout = .init(values: [0, 1, 100], size: CGSize(width: width, height: 43))

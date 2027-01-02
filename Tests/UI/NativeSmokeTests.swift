@@ -710,6 +710,32 @@ final class NativeSmokeTests: XCTestCase {
     capture(app, "Magpie-Settings-Sync")
   }
 
+  func testAnnualReviewOpensFromSummaryAndReturnsToUsage() throws {
+    let app: XCUIApplication = XCUIApplication()
+    app.launchEnvironment["MAGPIE_UI_TEST"] = "1"
+    app.launch()
+    let reload: XCUIElement = app.buttons["magpie.web.refresh"].firstMatch
+    XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 60))
+    XCTAssertTrue(reload.wait(for: \.isEnabled, toEqual: true, timeout: 90))
+    openPageMenu(app)
+    let usage: XCUIElement = app.buttons["magpie.web.usageSummary"].firstMatch
+    if usage.waitForExistence(timeout: 3) { usage.tap() } else { app.buttons["用量速览"].firstMatch.tap() }
+    let review: XCUIElement = app.buttons["magpie.usage.annual"].firstMatch
+    XCTAssertTrue(review.wait(for: \.isHittable, toEqual: true, timeout: 15))
+    XCTAssertTrue(review.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+    capture(app, "MagpieCheck-YearEntry")
+    review.tap()
+    let web: XCUIElement = app.webViews.firstMatch
+    let titles: [String] = ["关闭", "關閉", "Close", "返回用量", "Back to Usage", "閉じる", "使用量に戻る", "Schließen", "Zurück zur Nutzung", "닫기", "사용량으로 돌아가기"]
+    let close: XCUIElement = web.buttons.matching(NSPredicate(format: "label IN %@", titles)).firstMatch
+    XCTAssertTrue(reload.waitForNonExistence(timeout: 30))
+    XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 30))
+    capture(app, "MagpieCheck-YearPlayer")
+    close.tap()
+    XCTAssertTrue(reload.wait(for: \.isHittable, toEqual: true, timeout: 20))
+    XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
+  }
+
   func testDarkStartAndLocalUsage() throws {
     let app: XCUIApplication = XCUIApplication()
     app.launchEnvironment["MAGPIE_UI_TEST"] = "1"

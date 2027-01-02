@@ -159,6 +159,7 @@ struct NativeUsageSummary: View {
   @ObservedObject var session: NativePageSession
   @ObservedObject var controls: NativePageControls
   let showDetails: () -> Void
+  let showAnnual: (UUID) -> Void
   @Environment(\.dismiss) private var dismiss: DismissAction
   @Environment(\.scenePhase) private var phase: ScenePhase
   @State private var period: NativeUsagePeriod = .today
@@ -218,6 +219,21 @@ struct NativeUsageSummary: View {
         .listRowBackground(NativePalette.background)
         .listRowInsets(EdgeInsets())
         .accessibilityIdentifier("magpie.usage.period")
+        Button {
+          if let document = request?.document { showAnnual(document) }
+        } label: {
+          HStack {
+            Label("年度回顾", systemImage: "play.rectangle.fill")
+              .font(.body.weight(.medium))
+            Spacer()
+            Text(session.instanceLabel).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+          }
+          .frame(minHeight: 44)
+          .contentShape(Rectangle())
+        }
+        .disabled(request == nil)
+        .accessibilityIdentifier("magpie.usage.annual")
+        .listRowBackground(NativePalette.card)
         if let key: Request = request, owner == key, let result: Result<NativeUsageSnapshot, Error> = result {
           switch result {
           case .success(let value): statistics(value)
@@ -331,5 +347,95 @@ struct NativeUsageSummary: View {
     }
     .padding(.vertical, 4)
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+@MainActor
+enum NativeAnnualReview {
+  static let channel: String = "magpieAnnualReview"
+  static let watch: String = """
+  (() => {
+    if (!document.body?.matches('body.web.window')) return
+    const selector = 'dialog.us-year-player'
+    let active
+    const report = () => {
+      const open = !!document.querySelector('body > dialog.us-year-player[open]')
+      if (active === open) return
+      active = open
+      window.webkit.messageHandlers.magpieAnnualReview.postMessage(open ? 'open' : 'closed')
+    }
+    const watch = node => {
+      if (node.matches?.(selector)) observer.observe(node, {attributeFilter: ['open']})
+    }
+    const observer = new MutationObserver(records => {
+      for (const record of records) record.addedNodes.forEach(watch)
+      report()
+    })
+    observer.observe(document.body, {childList: true})
+    document.querySelectorAll('body > dialog.us-year-player').forEach(watch)
+    report()
+  })()
+  """
+
+  static let open: String = """
+  const target = new URL(base)
+  const valid = () => location.origin === target.origin &&
+    (location.pathname === target.pathname || location.pathname === target.pathname + '/') &&
+    document.body?.matches('body.web.window')
+  const find = selector => document.querySelector(selector)
+  const opened = () => !!find('body > dialog.us-year-player[open]')
+  if (!valid()) return false
+  if (opened()) return true
+  if (find('dialog[open]') || window.__magpieAnnualOpening) return false
+  window.__magpieAnnualOpening = true
+  try {
+    const page = '#view-usage:not([hidden])'
+    if (!find(page)) {
+      const button = find('#nav button[data-view="usage"]:enabled')
+      if (!button) return false
+      button.click()
+    }
+    let entered = false, selected = false, asked = false
+    const until = Date.now() + 12000
+    while (valid() && Date.now() < until) {
+      if (opened()) return true
+      if (find('dialog[open]')) return false
+      if (find(page)) {
+        entered = true
+        const tab = find('#usageTab button[data-seg="usage"]:enabled')
+        if (tab && !tab.classList.contains('on')) {
+          if (selected || asked) return false
+          selected = true
+          tab.click()
+          continue
+        }
+        const story = find('#usageYear:not([hidden]) button#usageStory:enabled')
+        if (tab && story && !asked) {
+          asked = true
+          if (!story.classList.contains('busy')) story.click()
+          if (opened()) return true
+        }
+      } else if (entered) return false
+      await new Promise(resolve => setTimeout(resolve, 80))
+    }
+    return false
+  } finally {
+    delete window.__magpieAnnualOpening
+  }
+  """
+
+  static func present(document: UUID, session: NativePageSession, model: NativeHostModel) {
+    guard session.canPresent, session.documentID == document, !session.pageIsLoading,
+          let web = session.controls.webView, !web.isLoading, session.owns(web),
+          let endpoint = NativeUsageEndpoint(session.pageURL), endpoint == NativeUsageEndpoint(web.url) else {
+      model.setNotice("当前页面已变化，请重新打开用量速览。")
+      return
+    }
+    web.magpieScript(open, arguments: ["base": endpoint.base]) { [weak session, weak web, weak model] result in
+      guard let session, let web, session.owns(web), session.documentID == document,
+            session.canPresent, endpoint == NativeUsageEndpoint(web.url) else { return }
+      if case .success(let value) = result, (value as? Bool) == true { return }
+      model?.setNotice("年度回顾未能打开，请在用量概览重试，或确认当前实例支持年度回顾。")
+    }
   }
 }
