@@ -52,8 +52,53 @@ struct FingerprintBatch: Codable, Identifiable, Sendable {
   }
 }
 
+enum FingerprintComparison: Equatable, Sendable {
+  case same, different, undecided
+
+  static func identity(_ raw: String) -> String {
+    let name: String = raw.components(separatedBy: "/").last ?? ""
+    return name.lowercased().filter { !$0.isWhitespace && $0 != "-" && $0 != "_" }
+  }
+}
+
+extension FingerprintRecord {
+  var comparison: FingerprintComparison {
+    guard result.decision == "scored", result.used == 3, result.samples.count == 3,
+          result.sequence?.model_like != false, target != "未公开模型",
+          let best: FingerprintResult.Candidate = result.candidates.first else { return .undecided }
+    let key: String = FingerprintComparison.identity(target)
+    let id: String = FingerprintComparison.identity(best.model)
+    guard !key.isEmpty, !id.isEmpty else { return .undecided }
+    if result.candidates.count > 1, let score: Double = best.score, score == result.candidates[1].score { return .undecided }
+    return key == id || key == FingerprintComparison.identity(best.display_name) ? .same : .different
+  }
+}
+
+struct FingerprintFeedback: Identifiable, Equatable, Sendable {
+  let id: UUID
+  let matched: Bool
+  let title: String
+  let detail: String
+
+  init?(_ batch: FingerprintBatch) {
+    let rows: [FingerprintRecord] = batch.rows
+    guard let first: FingerprintRecord = rows.first, rows.allSatisfy({ $0.comparison != .undecided }) else { return nil }
+    let same: Int = rows.filter { $0.comparison == .same }.count
+    id = batch.id
+    matched = same == rows.count
+    if rows.count == 1 {
+      title = matched ? "首位候选与所选模型相符" : "首位候选与所选模型不同"
+      detail = matched ? first.result.summary : "更接近 \(first.result.summary)"
+    } else {
+      title = matched ? "全部模型的首位候选相符" : "有 \(rows.count - same) 个模型的首位候选不同"
+      detail = "\(rows.count) 个模型中有 \(same) 个相符"
+    }
+  }
+}
+
 @MainActor
 final class NativeFingerprintStore: ObservableObject {
+  @Published var feedback: FingerprintFeedback?
   @Published var models: [FingerprintModel] = []
   @Published var bank: FingerprintBank?
   @Published var selected: [FingerprintModel] = []
@@ -143,7 +188,10 @@ final class NativeFingerprintStore: ObservableObject {
   func clear(_ id: UUID? = nil) {
     guard !busy else { return }
     save(history.filter { id != nil && $0.id != id })
-    if let current, !history.contains(where: { $0.id == current.id }) { self.current = nil }
+    if let current, !history.contains(where: { $0.id == current.id }) {
+      feedback = nil
+      self.current = nil
+    }
   }
 
   func choose(_ item: FingerprintModel) { select([item]) }
@@ -183,6 +231,7 @@ final class NativeFingerprintStore: ObservableObject {
   }
 
   func cancel(_ status: String = "cancelled") {
+    feedback = nil
     generation = UUID()
     task?.cancel()
     task = nil
@@ -222,6 +271,7 @@ final class NativeFingerprintStore: ObservableObject {
     guard let url else { issue = FingerprintIssue(code: "offline").errorDescription; return }
     issue = nil
     notice = nil
+    feedback = nil
     operation = action
     let mark: UUID = UUID()
     generation = mark
@@ -262,7 +312,11 @@ final class NativeFingerprintStore: ObservableObject {
             models = list
             selected = selected.compactMap { previous in list.first { $0.id == previous.id } }
           }
-          if step == "detect", !started || current?.rows.contains(where: { $0.result.decision == "running" }) == true { throw FingerprintIssue(code: "incomplete") }
+          if step == "detect" {
+            guard started, let batch: FingerprintBatch = current, batch.id == mark,
+                  !batch.rows.contains(where: { $0.result.decision == "running" }) else { throw FingerprintIssue(code: "incomplete") }
+            feedback = FingerprintFeedback(batch)
+          }
         } catch {
           guard generation == mark, !Task.isCancelled else { return }
           if step == "status" { bank = nil }

@@ -71,6 +71,8 @@ struct NativeWidgetTrendLayout {
     let id: Int
     let value: Int?
     let top: CGPoint
+    let height: CGFloat
+    let cornerRadius: CGFloat
   }
 
   let buckets: [Bucket]
@@ -97,7 +99,9 @@ struct NativeWidgetTrendLayout {
       let fraction: CGFloat = CGFloat(value ?? 0) / CGFloat(max(1, maximum))
       let x: CGFloat = column / 2 + CGFloat(index) * (column + gap)
       let y: CGFloat = height - inset - fraction * (height - 2 * inset)
-      return Bucket(id: index, value: value, top: CGPoint(x: x, y: y))
+      let barHeight: CGFloat = height - y
+      let radius: CGFloat = min(1.5, column / 8, barHeight / 4)
+      return Bucket(id: index, value: value, top: CGPoint(x: x, y: y), height: barHeight, cornerRadius: radius)
     }
   }
 }
@@ -335,14 +339,19 @@ struct NativeWidgetCard: View {
         let diameter: CGFloat = min(5.5, layout.barWidth)
         ZStack(alignment: .topLeading) {
           ForEach(layout.buckets) { bucket in
-            let height: CGFloat = area.size.height - bucket.top.y
             let count: Int = bucket.value ?? 0
             let opacity: Double = count == 0 ? 0.12 : count == layout.peak ? 0.42 : 0.26
             let label: String = bucket.value.map { "\($0) 次" } ?? "暂无数据"
-            Capsule().fill(tint.opacity(opacity))
-              .frame(width: layout.barWidth, height: height)
-              .position(x: bucket.top.x, y: bucket.top.y + height / 2)
-              .accessibilityLabel("\(bucket.id * 4) 点起 \(label)")
+            Group {
+              if panel == .overview {
+                RoundedRectangle(cornerRadius: bucket.cornerRadius, style: .circular).fill(tint.opacity(opacity))
+              } else {
+                Capsule().fill(tint.opacity(opacity))
+              }
+            }
+            .frame(width: layout.barWidth, height: bucket.height)
+            .position(x: bucket.top.x, y: bucket.top.y + bucket.height / 2)
+            .accessibilityLabel("\(bucket.id * 4) 点起 \(label)")
           }
           if points.count > 1 {
             Path { path in path.addLines(points) }

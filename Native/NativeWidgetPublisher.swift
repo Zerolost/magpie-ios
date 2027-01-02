@@ -96,11 +96,18 @@ struct NativeWidgetSettings: View {
   }
 }
 
-struct NativeWidgetPreviewSelection: Equatable {
+struct NativeWidgetPreviewSelection: Hashable {
   static let sizes: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
   private(set) var panel: NativeWidgetPanel = .overview
   private(set) var family: WidgetFamily = .systemMedium
   private(set) var forward: Bool = true
+  private(set) var changesSize: Bool = false
+
+  func insertionOffset(direction: LayoutDirection, motion: NativeMotionPolicy) -> CGFloat {
+    guard motion.enabled, !changesSize else { return 0 }
+    let distance: CGFloat = motion.style == .gentle ? 4 : 8
+    return forward == (direction == .leftToRight) ? distance : -distance
+  }
 
   var size: CGSize {
     CGSize(width: family == .systemSmall ? 162 : 352, height: family == .systemLarge ? 348 : 162)
@@ -113,22 +120,34 @@ struct NativeWidgetPreviewSelection: Equatable {
     guard next != panel, let from = panels.firstIndex(of: panel), let to = panels.firstIndex(of: next) else { return }
     forward = to > from
     panel = next
-    if !panel.families.contains(family) { family = .systemMedium }
+    changesSize = !next.families.contains(family)
+    if changesSize { family = .systemMedium }
   }
 
   mutating func select(family next: WidgetFamily) {
     guard next != family, panel.families.contains(next),
           let from = Self.sizes.firstIndex(of: family), let to = Self.sizes.firstIndex(of: next) else { return }
     forward = to > from
+    changesSize = true
     family = next
   }
 }
 
 struct NativeWidgetPreviewCard: View {
+  @Environment(\.nativeMotion) private var motion: NativeMotionPolicy
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
+  @Environment(\.layoutDirection) private var direction: LayoutDirection
   @Environment(\.magpieAccent) private var accent: Color
   @Environment(\.colorScheme) private var scheme: ColorScheme
   let selection: NativeWidgetPreviewSelection
   let entry: NativeWidgetEntry
+
+  private var transition: AnyTransition {
+    guard motion.enabled, !reduceMotion else { return .identity }
+    let offset: CGFloat = selection.insertionOffset(direction: direction, motion: motion)
+    guard offset != 0 else { return .opacity }
+    return .asymmetric(insertion: .opacity.combined(with: .offset(x: offset, y: 0)), removal: .opacity)
+  }
 
   var body: some View {
     let card: NativeWidgetCard = .init(panel: selection.panel, entry: entry, family: selection.family, previewAccent: accent)
@@ -138,10 +157,14 @@ struct NativeWidgetPreviewCard: View {
       .frame(maxWidth: selection.size.width)
       .frame(height: selection.size.height)
       .overlay {
-        ZStack {
-          card.padding(selection.family == .systemSmall ? 14 : 16)
-            .id("\(selection.panel.rawValue)-\(selection.family.rawValue)")
-            .transition(.opacity)
+        GeometryReader { area in
+          ZStack(alignment: .top) {
+            card.padding(selection.family == .systemSmall ? 14 : 16)
+              .frame(width: area.size.width, height: selection.size.height)
+              .id(selection)
+              .transition(transition)
+          }
+          .frame(width: area.size.width, height: selection.size.height, alignment: .top)
         }
       }
       .clipShape(shape)
@@ -150,6 +173,13 @@ struct NativeWidgetPreviewCard: View {
         shape.fill(Color(uiColor: .systemBackground))
           .shadow(color: .black.opacity(dark ? 0.18 : 0.07), radius: 7, y: 3)
       }
+      .transaction { transaction in
+        if reduceMotion {
+          transaction.animation = nil
+          transaction.disablesAnimations = true
+        }
+      }
+      .magpieMotion(value: selection)
   }
 }
 
@@ -192,20 +222,19 @@ private struct NativeWidgetPreview: View {
 
   var body: some View {
     Section {
-      VStack(spacing: 15) {
-        NativeWidgetSizePicker(selection: $selection)
-          .frame(maxWidth: 232, minHeight: 44)
-        NativeWidgetPreviewCard(selection: selection, entry: sample)
-          .magpieMotion(value: selection)
-      }
-      .frame(maxWidth: .infinity).padding(.horizontal, 7).padding(.vertical, 12)
-      .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
       Picker("小组件样式", selection: panel) {
         ForEach(NativeWidgetPanel.allCases) { kind in
           Label(kind.title, systemImage: kind.symbol).tag(kind)
         }
       }
       .listRowBackground(NativePalette.card)
+      VStack(spacing: 15) {
+        NativeWidgetSizePicker(selection: $selection)
+          .frame(maxWidth: 232, minHeight: 44)
+        NativeWidgetPreviewCard(selection: selection, entry: sample)
+      }
+      .frame(maxWidth: .infinity, alignment: .top).padding(.horizontal, 7).padding(.vertical, 12)
+      .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
     } header: {
       Text("外观预览 · 示例数据")
     }
